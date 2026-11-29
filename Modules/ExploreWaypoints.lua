@@ -530,6 +530,7 @@ local function ButtonClick(self, mouse)
         for _, q in ipairs(Places(p.id) or {}) do
             if not q.done then list[#list + 1] = q end
         end
+        if #list == 0 then JQ.Print("Everything here is explored.") return end
     end
     JQ.Try(WHERE, Go, list, not IsControlKeyDown())
 end

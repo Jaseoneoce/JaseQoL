@@ -1891,6 +1891,8 @@ local function Build()
             local d = self.data
             if mouse == "RightButton" and d and d.itemID then
                 AskKeep(d.itemID)
+            else
+                UI.ItemClick(self)
             end
         end)
         return row
@@ -3432,6 +3434,7 @@ local function BuildSide(parent)
         r.name:SetPoint("RIGHT", r.nums, "LEFT", -4, 0)
         r:SetScript("OnEnter", UI.ItemEnter)
         r:SetScript("OnLeave", UI.HideTip)
+        r:SetScript("OnClick", UI.ItemClick)
         side.rows[i] = r
     end
 
@@ -3446,7 +3449,7 @@ local function BuildSide(parent)
     side.request:SetScript("OnClick", function()
         local name, short = side.recipeName, side.short
         if not (short and next(short)) then return end
-        local n = tonumber(side.qty:GetText()) or 1
+        local n = math.max(1, math.floor(tonumber(side.qty:GetText()) or 1))
         local _, reagents = Reagents()
         PlanOwn(Alts.MyName(), (Breakdown(reagents or {}, n)))
         AddRequest(Alts.MyName(), short, (name or "?") .. " x" .. n)

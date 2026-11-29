@@ -920,7 +920,11 @@ local BossRow = {
         row.summon:SetScript("OnClick", function(self)
             if IsModifiedClick("CHATLINK") then return ItemClick(self) end
             local sc = self.chain
-            if not sc then return end
+            if not sc then
+                ItemClick(self)
+                if not IsModifiedClick() then JQ.Print("No quest chain known for this summoning item: shift-click links it.") end
+                return
+            end
             EnsureSideSteps()
             local target
             for qid, steps in pairs(sideSteps) do
@@ -932,6 +936,8 @@ local BossRow = {
                 state.openQuests[target] = true
                 state.scrollTo = target
                 SelectTab("quests")
+            else
+                JQ.Print("That quest chain isn't in the journal's quest list.")
             end
         end)
         row:SetScript("OnClick", function(self)

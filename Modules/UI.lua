@@ -318,7 +318,14 @@ end
 function UI.ItemClick(self)
     if not self.itemID then return end
     local _, link = GetItemInfoFn(self.itemID)
-    if link and IsModifiedClick("CHATLINK") then ChatEdit_InsertLink(link) end
+    if not link then return end
+    if HandleModifiedItemClick then
+        HandleModifiedItemClick(link)
+    elseif IsModifiedClick("CHATLINK") then
+        ChatEdit_InsertLink(link)
+    elseif IsModifiedClick("DRESSUP") and DressUpItemLink then
+        DressUpItemLink(link)
+    end
 end
 
 function UI.HideTip() GameTooltip:Hide() end

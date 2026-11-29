@@ -148,7 +148,12 @@ end
 
 local function Toggle(row)
     local spec = row.spec
-    if not spec or Blocked(row) then return end
+    if not spec then return end
+    if Blocked(row) then
+        local parent = JQ.byKey and JQ.byKey[row.parent]
+        JQ.Print(("%s needs %s switched on first."):format(spec.label or spec.key, parent and parent.label or row.parent))
+        return
+    end
     JQ.SetEnabled(spec.key, not JQ.IsEnabled(spec.key))
     if spec.needsReload then reloadPending = true end
     win:Refresh()

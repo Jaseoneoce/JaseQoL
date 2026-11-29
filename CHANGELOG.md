@@ -2,6 +2,19 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.13.1 - 2026-11-29
+
+### Changed
+- **Market: Make fills in the Professions window** - **Make 15** opens the profession that makes it with the recipe picked and the Crafts box filled in, and plans whatever materials your bags are short of. Items an alt makes have **Plan N** instead of a dead **Alt** button: it plans the materials for that alt.
+- **Market: sort by any column** - click a heading to sort by it, again to reverse, a third time for the usual ranking. Each view remembers its sort.
+- **Professions window: click a material to make it** - clicking a material or sub-material row the open profession makes crafts it right there (what's short, or one craft). Shift-click still links it, ctrl-click previews it, right-click still sets "always buy".
+- **Item rows everywhere** - shift-click links and ctrl-click previews on every item row, including Send mats, mail setup, the plan sidebar and the Requests list.
+
+### Fixed
+- Buttons that did nothing now say why: Make in combat, a Summon item with no known quest chain, a Hub tab that's switched off, shift-click on Explore when everything is explored, and a Settings switch that needs another one on first.
+- The sidebar **Request** button no longer makes an "x0" request from a Crafts box of 0.
+- Pressing K or the micro-menu button no longer tries to open your last profession twice.
+
 ## v1.13.0 - 2026-11-29
 
 ### New

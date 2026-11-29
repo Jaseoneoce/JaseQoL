@@ -399,6 +399,7 @@ local function BuildPanel()
         row.name:SetPoint("RIGHT", row.count, "LEFT", -6, 0)
         row:SetScript("OnEnter", UI.ItemEnter)
         row:SetScript("OnLeave", UI.HideTip)
+        row:SetScript("OnClick", UI.ItemClick)
         return row
     end, function(row, d)
         row.itemID = d.id
@@ -741,6 +742,7 @@ local function BuildSetup()
         row.name:SetPoint("RIGHT", row.del, "LEFT", -6, 0)
         row:SetScript("OnEnter", UI.ItemEnter)
         row:SetScript("OnLeave", UI.HideTip)
+        row:SetScript("OnClick", UI.ItemClick)
         return row
     end, function(row, d)
         row.itemID = d.id
@@ -782,6 +784,7 @@ local function BuildSetup()
         row.name:SetPoint("RIGHT", row.add, "LEFT", -6, 0)
         row:SetScript("OnEnter", UI.ItemEnter)
         row:SetScript("OnLeave", UI.HideTip)
+        row:SetScript("OnClick", UI.ItemClick)
         return row
     end, function(row, d)
         row.data = d

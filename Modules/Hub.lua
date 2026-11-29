@@ -53,12 +53,13 @@ function Hub.IsOpen() return CurrentFrame() ~= nil end
 function Hub.Show(key)
     local spec = Hub.byKey[key]
     if not spec or (spec.enabled and not spec.enabled()) then
+        if spec then JQ.Print(("%s is switched off: turn it on in Settings (/jq)."):format(spec.label or key)) end
         -- fall back to the first tab that's switched on
         spec = nil
         for _, t in ipairs(Hub.tabs) do
             if not t.enabled or t.enabled() then spec = t; break end
         end
-        if not spec then JQ.Print("Inventory and Send mats are both switched off (/jq).") return end
+        if not spec then JQ.Print("Every JaseTools tab is switched off (/jq).") return end
     end
     local cur = CurrentFrame()
     local target = spec.open()

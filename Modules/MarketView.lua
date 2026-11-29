@@ -24,6 +24,7 @@ local UI = JQ.UI
 local KEY = "salesLedger"
 
 local win, db
+local MarketMake   -- forward (below)
 local ROW_H = 26
 local Money, Hours = M.Money, M.Hours
 
@@ -89,8 +90,11 @@ local function EvRows(list, upside)
                     Pct(ev.p),
                     ("%d|cff9e9ea8/%d|r"):format((ev.have or 0) + (ev.listedMine or 0), ev.target or 0),
                 },
+                keys = { upside and ev.gpdHigh or ev.gpd, ev.profitU, ev.price, ev.hours, ev.p, (ev.have or 0) + (ev.listedMine or 0) },
+                whoKey = ev.makers and ev.makers[1] or "",
                 make = ev.mine and (ev.toMake or 0) > 0 and ev.toMake or nil,
-                makeAlt = not ev.mine and (ev.toMake or 0) > 0,
+                makeAlt = not ev.mine and (ev.toMake or 0) > 0 and ev.toMake or nil,
+                maker = not ev.mine and ev.makers and ev.makers[1] or nil,
             }
         end
     end
@@ -105,6 +109,8 @@ local function StopRows(list)
         if it and Matches(name) then
             out[#out + 1] = {
                 id = ev.id, name = name, q = q, ev = ev, who = "|cffffb040" .. table.concat(ev.reasons, "; ") .. "|r",
+                whoKey = table.concat(ev.reasons, "; "),
+                keys = { it.soldN, it.depLost, it.profitU > 0 and it.profit or nil },
                 cols = {
                     ("%d/%d"):format(it.soldN, it.soldN + it.expN + it.canN),
                     it.depLost > 0 and Red(Money(it.depLost)) or Muted("-"),
@@ -126,6 +132,9 @@ local function ItemRows()
             local med = M.Median(it.hours)
             out[#out + 1] = {
                 id = id, name = name, q = q, item = it, who = Muted(M.Ago(it.lastSale)), sortKey = it.net,
+                whoKey = it.lastSale or 0,
+                keys = { it.soldN, done > 0 and it.soldN / done or nil, med, it.soldN > 0 and it.rev / it.soldN or nil,
+                    it.profitU > 0 and it.profit or nil, it.live },
                 cols = {
                     ("%d/%d"):format(it.soldN, done),
                     done > 0 and Pct(it.soldN / done) or Muted("-"),
@@ -170,6 +179,8 @@ local function LogRows()
             local _, q = L.id and UI.ItemNameQuality(L.id)
             out[#out + 1] = {
                 id = L.id, name = name, q = q, L = L, who = Status(L), t = L.t or 0,
+                whoKey = (Status(L):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")),
+                keys = { L.q, L.u, L.t or 0, L.who or "" },
                 cols = {
                     tostring(L.q or "?"),
                     Money(L.u),
@@ -247,6 +258,109 @@ local function SummaryRows()
 end
 
 -------------------------------------------------------------------------------
+--  Make: fill in the Professions window (recipe picked, Crafts box set) and
+--  plan what the bags are short of. Made by an alt: plan it for that alt.
+-------------------------------------------------------------------------------
+-- Plan n of an item from the recipe on record (read from a profession window once).
+local function PlanFromIndex(id, n, who)
+    local R = JQ.Requests
+    local plan = R and (R.PlanConfirm or R.PlanFor)
+    local rec = JaseQoLDB.recipeIndex and JaseQoLDB.recipeIndex[id]
+    local name = UI.ItemNameQuality(id) or "it"
+    if not (plan and type(rec) == "table" and type(rec.r) == "table" and next(rec.r)) then
+        JQ.Print(("No recipe on record for %s: open the profession that makes it once, so JaseTools reads it."):format(name))
+        return false
+    end
+    local per = math.max(1, rec.n or 1)
+    local crafts = math.max(1, math.ceil(n / per))
+    local list = {}
+    for rid, q in pairs(rec.r) do list[#list + 1] = { id = rid, per = q } end
+    table.sort(list, function(a, b) return a.id < b.id end)
+    plan((crafts > 1 and (crafts .. "x ") or "") .. name, list, crafts, name, { id = id, n = crafts * per }, who)
+    return true
+end
+
+-- The Professions window is open with the recipe: fill it in. -> true when done
+local function Prefill(id, n)
+    local PV = JQ.ProfView
+    if not (PV and PV.Prefill and PV.Active and PV.Active()) then return false end
+    local name, crafts, can = PV.Prefill(id, n, true)
+    if not name then return false end
+    local s = crafts == 1 and "" or "s"
+    if can >= crafts then
+        JQ.Print(("%s: %d craft%s in the Crafts box, materials in your bags. Press Make."):format(name, crafts, s))
+    else
+        JQ.Print(("%s: %d craft%s in the Crafts box. Your bags have the materials for %d: the rest go on a plan."):format(name, crafts, s, can))
+    end
+    return true
+end
+
+function MarketMake(btn)
+    local id = btn.id
+    if not id or InCombatLockdown() then return end
+    local n, altN, maker = btn.n, btn.altN, btn.maker
+    if n then
+        if Prefill(id, n) then return end
+        -- open the profession that makes it, then fill it in once it's up
+        local R = JQ.Requests
+        if R and R.MakePrepare then R.MakePrepare(id) end
+        local tries = 0
+        local function wait()
+            tries = tries + 1
+            if Prefill(id, n) then return end
+            if tries < 10 then C_Timer.After(0.25, wait) return end
+            -- no JaseTools Professions window to fill (Classic view, or it's off): plan it
+            PlanFromIndex(id, n)
+        end
+        C_Timer.After(0.25, wait)
+    elseif altN then
+        PlanFromIndex(id, altN, maker)
+    else
+        JQ.Print(("%s is stocked: you and your alts hold or have up enough for a listing period."):format(UI.ItemNameQuality(id) or "It"))
+    end
+end
+
+-------------------------------------------------------------------------------
+--  Sorting: click a heading to sort by it, again to reverse, a third time for
+--  the view's own order (the ranking). Kept per view.
+-------------------------------------------------------------------------------
+local ARROW_DOWN = "|TInterface\\Buttons\\Arrow-Down-Up:12:12|t"
+local ARROW_UP = "|TInterface\\Buttons\\Arrow-Up-Up:12:12|t"
+
+local function SortKey(d, col)
+    if col == "name" then return (d.name or ""):lower() end
+    if col == "who" then
+        local k = d.whoKey
+        return type(k) == "string" and k:lower() or k
+    end
+    return d.keys and d.keys[col]
+end
+
+local function SortRows(items, view)
+    local s = db.sort and db.sort[view]
+    if not s or #items < 2 or items[1].text then return end
+    for i, d in ipairs(items) do d._i = i end
+    table.sort(items, function(a, b)
+        local x, y = SortKey(a, s.col), SortKey(b, s.col)
+        if x == nil and y == nil then return a._i < b._i end
+        if x == nil then return false end   -- blanks last either way
+        if y == nil then return true end
+        if type(x) ~= type(y) then x, y = tostring(x), tostring(y) end
+        if x ~= y then
+            if s.desc then return x > y end
+            return x < y
+        end
+        return a._i < b._i
+    end)
+end
+
+local function HeadLabel(text, view, col)
+    local s = db.sort and db.sort[view]
+    if text == "" or not (s and s.col == col) then return text end
+    return ("|cff%s%s|r%s"):format(UI.AccentHex(), text, s.desc and ARROW_DOWN or ARROW_UP)
+end
+
+-------------------------------------------------------------------------------
 --  Window
 -------------------------------------------------------------------------------
 local function Layout(row, view)
@@ -309,10 +423,11 @@ local function RowEnter(self)
         end
         if d.make then
             GameTooltip:AddLine(" ")
-            GameTooltip:AddLine(("Make: makes %d now (opens the profession if it has to: click again if it does)."):format(d.make), 0.35, 0.85, 0.35, true)
+            GameTooltip:AddLine(("Make %d: opens the profession with this recipe picked and the Crafts box filled in. Materials your bags are short of are planned (your alts send them, the rest is a buy list)."):format(d.make), 0.35, 0.85, 0.35, true)
         elseif d.makeAlt then
             GameTooltip:AddLine(" ")
-            GameTooltip:AddLine("Made by an alt: log onto them to make it.", 0.62, 0.62, 0.66, true)
+            GameTooltip:AddLine(("Plan %d: plans the materials for %s, who makes it (your other alts send theirs)."):format(d.makeAlt,
+                d.maker and (JQ.Alts.Display and JQ.Alts.Display(d.maker) or d.maker) or "the alt"), 0.35, 0.85, 0.35, true)
         end
     elseif ev and ev.noPrice then
         GameTooltip:AddLine("No auction price yet: scan the auction house.", 0.62, 0.62, 0.66, true)
@@ -335,12 +450,7 @@ local function CreateRow(L)
     row.c = {}
     for i = 1, 6 do row.c[i] = UI.Text(row, 11, 0.92, 0.92, 0.94, "RIGHT") end
     row.make = UI.Button(row, "Make", 64, 20)
-    row.make:SetScript("OnMouseDown", function(self)
-        if self.id and JQ.Requests and JQ.Requests.MakePrepare then JQ.Try("market: make", JQ.Requests.MakePrepare, self.id) end
-    end)
-    row.make:SetScript("OnClick", function(self)
-        if self.id and self.n and JQ.Requests and JQ.Requests.MakeNow then JQ.Try("market: make", JQ.Requests.MakeNow, self.id, self.n) end
-    end)
+    row.make:SetScript("OnClick", function(self) JQ.Try("market: make", MarketMake, self) end)
     row.text = UI.Text(row, 12)
     row.text:SetPoint("LEFT", 10, 0)
     row.right = UI.Text(row, 12, 1, 1, 1, "LEFT")
@@ -379,11 +489,16 @@ local function UpdateRow(row, d, i)
     if view == "make" or view == "test" then
         row.make.id = d.id
         row.make.n = d.make
+        row.make.altN = d.makeAlt
+        row.make.maker = d.maker
         if d.make then
             row.make.text:SetText("Make " .. d.make)
             row.make:SetEnabledLook(true)
+        elseif d.makeAlt then
+            row.make.text:SetText("Plan " .. d.makeAlt)
+            row.make:SetEnabledLook(true)
         else
-            row.make.text:SetText(d.makeAlt and "Alt" or "Stocked")
+            row.make.text:SetText("Stocked")
             row.make:SetEnabledLook(false)
         end
     end
@@ -398,14 +513,17 @@ local function Refresh()
     win.durBtn.text:SetText("Listing: " .. set.dur .. "h")
     -- headings
     local spec = COLS[view]
-    win.headName:SetText(view == "summary" and "" or "Item")
-    win.head.who:SetText(spec.who or "")
+    win.headName:SetText(view == "summary" and "" or HeadLabel("Item", view, "name"))
+    win.head.who:SetText(HeadLabel(spec.who or "", view, "who"))
     Layout(win.head, view)
     win.head.make:Hide()
     for _, c in ipairs(win.head.c) do
-        c:SetText(c.slot and spec[c.slot] and spec[c.slot][1] or "")
+        c:SetText(c.slot and spec[c.slot] and HeadLabel(spec[c.slot][1], view, c.slot) or "")
     end
     win.head:SetShown(view ~= "summary")
+    for _, b in ipairs(win.headBtns) do
+        b:SetShown(view ~= "summary" and b.fs:IsShown() and (b.fs:GetText() or "") ~= "" and (b.col ~= "c" or b.fs.slot ~= nil))
+    end
 
     local items
     local ok, err = pcall(function()
@@ -418,6 +536,7 @@ local function Refresh()
         elseif view == "log" then items = LogRows()
         else items = SummaryRows() end
     end)
+    if ok and view ~= "summary" then SortRows(items, view) end
     if not ok then
         JQ.Error("market window", err)
         items = { { text = Red("Something went wrong building this view (logged: /jq errors).") } }
@@ -503,6 +622,43 @@ local function Build()
     win.head.text:Hide(); win.head.right:Hide()
     win.headName = win.head.name
     for _, fs in ipairs({ win.head.name, win.head.who, unpack(win.head.c) }) do fs:SetTextColor(0.62, 0.62, 0.66) end
+    -- every heading sorts
+    win.headBtns = {}
+    local function HeadClick(self)
+        local view = db.view
+        local col = self.col == "c" and self.fs.slot or self.col
+        if view == "summary" or not col then return end
+        db.sort = db.sort or {}
+        local s = db.sort[view]
+        if s and s.col == col then
+            if s.desc == s.first then s.desc = not s.desc else db.sort[view] = nil end
+        else
+            local first = not (col == "name" or col == "who")   -- numbers: biggest first; words: A-Z
+            db.sort[view] = { col = col, desc = first, first = first }
+        end
+        win.list.offset = 0
+        Refresh()
+    end
+    local function HeadEnter(self)
+        local label = (self.fs:GetText() or ""):gsub("|T.-|t", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText("Sort by " .. label)
+        GameTooltip:AddLine("Click to sort, again to reverse, a third time for the usual order.", 0.85, 0.85, 0.88, true)
+        GameTooltip:Show()
+    end
+    local heads = { { win.head.name, "name" }, { win.head.who, "who" } }
+    for _, c in ipairs(win.head.c) do heads[#heads + 1] = { c, "c" } end
+    for _, h in ipairs(heads) do
+        local b = CreateFrame("Button", nil, win.head)
+        b.fs, b.col = h[1], h[2]
+        b:SetPoint("TOPLEFT", h[1], "TOPLEFT", -2, 3)
+        b:SetPoint("BOTTOMRIGHT", h[1], "BOTTOMRIGHT", 2, -3)
+        UI.Fill(b, 1, 1, 1, 0.08, "HIGHLIGHT")
+        b:SetScript("OnClick", HeadClick)
+        b:SetScript("OnEnter", HeadEnter)
+        b:SetScript("OnLeave", UI.HideTip)
+        win.headBtns[#win.headBtns + 1] = b
+    end
 
     win.list = UI.List(panel, ROW_H, CreateRow, UpdateRow)
     win.list:SetPoint("TOPLEFT", 4, -4)

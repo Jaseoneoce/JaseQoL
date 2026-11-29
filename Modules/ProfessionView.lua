@@ -496,6 +496,10 @@ local function RowEnter(self)
                 GameTooltip:AddLine("No auction price yet.", 0.62, 0.62, 0.66)
             end
         end
+        if self.sub then
+            local crafts = math.max(1, math.ceil((self.makeQty or 1) / math.max(1, self.sub.per or 1)))
+            GameTooltip:AddLine(("Click: make %d here (%d craft%s)."):format(crafts * math.max(1, self.sub.per or 1), crafts, crafts == 1 and "" or "s"), 0.35, 0.85, 0.35, true)
+        end
         -- can be made: plans may make it, or always buy it (right-click)
         local R = JQ.Requests
         if R.MakeRecipe(self.itemID, JQ.Alts.MyName()) and R.BuyOnly then
@@ -585,6 +589,12 @@ function RefreshDetail()
                 tag = ICON.bank .. " |cffffd25ayour bank / mail|r"
             end
             row.need = e.need
+            -- made in this window: a click makes what's short in your bags (or one craft)
+            row.sub = byOut[e.id]
+            row.makeQty = ((e.makeQty or 0) > 0 and e.makeQty)
+                or (e.need > inBags and (e.need - inBags))
+                or (row.sub and row.sub.per) or 1
+            if row.sub and e.kind ~= "make" then tag = tag .. (tag ~= "" and "  " or "") .. ICON.make end
             local cost, how = BestCost(e.id, e.need, 0, {})
             local price = (how == "vendor" and "|cff9e9ea8vendor|r")
                 or (cost and ((how == "make" and "|cffffd25acheaper made:|r " or "") .. Gold(cost)))
@@ -727,13 +737,37 @@ end
 local function Make(all)
     local r = selected and byID[selected]
     local t = T()
-    if not (r and t and t.CraftRecipe) or InCombatLockdown() then return end
+    if InCombatLockdown() then JQ.Print("You can't craft in combat.") return end
+    if not r then JQ.Print("Pick a recipe first.") return end
+    if not (t and t.CraftRecipe) then return end
     local can = CanMake(r)
     if can < 1 then JQ.Print(("You can't make %s yet: the materials aren't in your bags."):format(r.name)) return end
     local miss = Missing(r)
     if miss then JQ.Print(("You can't make %s here: %s."):format(r.name, MissingText(miss):lower())) return end
     lastMake = { id = r.id, at = GetTime() }
+    PickInGame(r.id)
     CraftNow(r.id, all and can or math.min(Crafts(), can), r.name)
+end
+
+-- A material made in this window: make what the recipe is short of (a click led here).
+local function MakeSub(row)
+    local sub = row.sub
+    if not sub then
+        local R = JQ.Requests
+        if row.itemID and R and R.MakeRecipe and R.MakeRecipe(row.itemID, JQ.Alts.MyName()) then
+            JQ.Print(("%s is made in another profession: open that one to make it."):format(UI.ItemNameQuality(row.itemID) or "It"))
+        end
+        return
+    end
+    if InCombatLockdown() then JQ.Print("You can't craft in combat.") return end
+    local can = CanMake(sub)
+    if can < 1 then JQ.Print(("You can't make %s yet: its materials aren't in your bags."):format(sub.name)) return end
+    local miss = Missing(sub)
+    if miss then JQ.Print(("You can't make %s here: %s."):format(sub.name, MissingText(miss):lower())) return end
+    local crafts = math.min(can, math.max(1, math.ceil((row.makeQty or 1) / math.max(1, sub.per or 1))))
+    lastMake = { id = sub.id, at = GetTime() }
+    PickInGame(sub.id)
+    CraftNow(sub.id, crafts, sub.name)
 end
 
 -- who: plan it for that character (its alts send to it, it makes it); this one by default
@@ -1031,7 +1065,8 @@ end
 
 local function MakeOrderEntry(e)
     local t = T()
-    if InCombatLockdown() or not e then return end
+    if not e then return end
+    if InCombatLockdown() then JQ.Print("You can't craft in combat.") return end
     if e.main or e.recipe then
         local r = e.recipe
         local can = CanMake(r)
@@ -1794,8 +1829,11 @@ local function Build()
         row:SetScript("OnClick", function(self, button)
             if button == "RightButton" then
                 JQ.Try("professions window: buy, don't make", RowRightClick, self)
-            else
+            elseif IsModifiedClick() or not self.sub then
                 UI.ItemClick(self)
+                if not IsModifiedClick() then JQ.Try("professions window: make material", MakeSub, self) end
+            else
+                JQ.Try("professions window: make material", MakeSub, self)
             end
         end)
         d.rows[i] = row
@@ -1979,6 +2017,9 @@ local function FirstLine()
     return data and data.profs and data.profs.Mining and LINES.Mining or nil
 end
 
+-- set once ToggleProfessionsBook is hooked: from then on BookToggled does the work
+local toggleHooked = false
+
 local function BookShown(book)
     Dbg("professions book: OnShow (allowBook=%s wanted=%s combat=%s)", tostring(allowBook), tostring(Wanted()), tostring(InCombatLockdown()))
     if toggleHooked then return end   -- (the toggle hook does it)
@@ -2038,7 +2079,6 @@ local function BookToggled()
     end
 end
 
-local toggleHooked = false
 local function HookToggle()
     if toggleHooked or not (hooksecurefunc and type(_G.ToggleProfessionsBook) == "function") then return end
     toggleHooked = true
@@ -2245,6 +2285,22 @@ JQ.ProfView = { Active = function() return win ~= nil and win:IsShown() end, Wan
         local r = byOut[itemID]
         if r then Select(r.id); win.list:SetItems(ListItems(), true) end
         return r ~= nil
+    end,
+    -- pick the recipe that makes an item with the Crafts box set for n of it;
+    -- plan = true also plans the materials when the bags can't make them all.
+    -- -> recipe name, crafts, crafts makeable now (nil when it isn't in this window)
+    Prefill = function(itemID, n, plan)
+        if not (win and win:IsShown()) then return nil end
+        ReadRecipes()
+        local r = byOut[itemID]
+        if not r then return nil end
+        local crafts = math.max(1, math.ceil((n or 1) / math.max(1, r.per or 1)))
+        if db and db.tab == "guide" then JQ.Try("professions window: tab", SetTab, "plan") end
+        Select(r.id, crafts)
+        win.list:SetItems(ListItems(), true)
+        local can = CanMake(r)
+        if plan and can < crafts then Plan() end
+        return r.name, crafts, can
     end,
     Line = function(prof) return db and db.lines and db.lines[prof] end }
 
