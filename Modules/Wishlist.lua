@@ -1,0 +1,534 @@
+-------------------------------------------------------------------------------
+--  JaseTools: Loot wishlist
+--
+--  A ranked list of the drops you want, per gear slot and per character (like
+--  a best-in-slot sheet). Items are added from the Dungeon Journal's new view
+--  (right-click a loot card, or search in its Wishlist page).
+--
+--  When a wishlist item drops - a loot roll starts, or it is in the loot
+--  window you open - an alert says where it sits on your list and whether to
+--  roll Need: your #1 for the slot, a lower pick, or one you no longer need
+--  because you already have a higher pick.
+--
+--  Data: JaseQoLDB.wishlist.chars[character][slot] = { entry, ... } in rank
+--  order; entry = { id, name, q (quality), slotText ("Head, Cloth"), from }.
+-------------------------------------------------------------------------------
+local _, JQ = ...
+local KEY = "wishlist"
+
+JQ.AddModule({
+    key = KEY,
+    label = "Loot wishlist",
+    description = "A ranked wishlist of dungeon drops per gear slot. Right-click loot in the Dungeon Journal (new view) to add it, or use its Wishlist page. When a wishlist item drops you get an alert that says whether to roll Need.",
+    default = true,
+})
+
+local W = {}
+JQ.Wishlist = W
+
+W.SLOTS = { "Head", "Neck", "Shoulder", "Back", "Chest", "Wrist", "Hands", "Waist", "Legs", "Feet",
+    "Finger", "Trinket", "Weapon", "Off hand", "Ranged", "Other" }
+local SLOT_OF = {
+    Head = "Head", Neck = "Neck", Shoulder = "Shoulder", Back = "Back", Chest = "Chest", Wrist = "Wrist",
+    Hands = "Hands", Waist = "Waist", Legs = "Legs", Feet = "Feet", Finger = "Finger", Trinket = "Trinket",
+    ["One-Hand"] = "Weapon", ["Main Hand"] = "Weapon", ["Two-Hand"] = "Weapon",
+    ["Off Hand"] = "Off hand", ["Held In Off-hand"] = "Off hand", ["Held In Off-Hand"] = "Off hand",
+    Ranged = "Ranged", Thrown = "Ranged", Relic = "Ranged",
+}
+
+-- "Head, Cloth" -> "Head"; what isn't gear -> "Other"
+function W.SlotOf(slotText)
+    local s = tostring(slotText or ""):match("^%s*([^,]*)") or ""
+    s = s:gsub("%s+$", "")
+    return SLOT_OF[s] or "Other"
+end
+
+function W.On() return JQ.IsEnabled(KEY) end
+
+local function Secret(v) return issecretvalue ~= nil and issecretvalue(v) or false end
+
+local charKey
+local function CharKey()
+    if charKey then return charKey end
+    local name = JQ.Alts and JQ.Alts.MyName and JQ.Alts.MyName()
+    if type(name) ~= "string" or name == "" then
+        local n = UnitName and UnitName("player")
+        local r = GetRealmName and GetRealmName()
+        if type(n) == "string" and not Secret(n) and n ~= "" then
+            name = n .. ((type(r) == "string" and not Secret(r)) and ("-" .. r) or "")
+        end
+    end
+    if type(name) == "string" and name ~= "" then charKey = name end
+    return charKey or "?"
+end
+
+-- A wishlist per spec. The spec you're looking at (and that the character
+-- sheet and the dungeon ranking use) is picked on the Wishlist page and
+-- remembered per character; drop alerts look at every spec's list.
+local CLASS_SPECS = {
+    WARRIOR = { "Arms", "Fury", "Protection" }, PALADIN = { "Holy", "Protection", "Retribution" },
+    HUNTER = { "Beast Mastery", "Marksmanship", "Survival" }, ROGUE = { "Assassination", "Combat", "Subtlety" },
+    PRIEST = { "Discipline", "Holy", "Shadow" }, SHAMAN = { "Elemental", "Enhancement", "Restoration" },
+    MAGE = { "Arcane", "Fire", "Frost" }, WARLOCK = { "Affliction", "Demonology", "Destruction" },
+    DRUID = { "Balance", "Feral", "Restoration" },
+}
+local SLOT_NAME = {}
+for _, s in ipairs(W.SLOTS) do SLOT_NAME[s] = true end
+
+function W.Specs()
+    local class
+    if UnitClass then class = select(2, UnitClass("player")) end
+    return (type(class) == "string" and not Secret(class) and CLASS_SPECS[class]) or { "Main" }
+end
+
+-- This character's record: { spec = the one picked, specs = { [spec] = { [slot] = { entry, ... } } } }
+local function Char()
+    JaseQoLDB.wishlist = JaseQoLDB.wishlist or {}
+    local db = JaseQoLDB.wishlist
+    db.chars = db.chars or {}
+    local key = CharKey()
+    local c = db.chars[key]
+    if not c then c = { specs = {} }; db.chars[key] = c end
+    if not c.specs then
+        -- a list from before specs: it becomes the first spec's
+        local old = {}
+        for k, v in pairs(c) do
+            if SLOT_NAME[k] then old[k] = v; c[k] = nil end
+        end
+        c.specs = { [W.Specs()[1]] = old }
+    end
+    return c
+end
+
+function W.Spec()
+    local c = Char()
+    local specs = W.Specs()
+    for _, s in ipairs(specs) do
+        if s == c.spec then return s end
+    end
+    c.spec = specs[1]
+    return c.spec
+end
+
+-- A spec's lists (the picked spec's when none is named): { [slot] = { entry, ... } }
+function W.Lists(spec)
+    local c = Char()
+    spec = spec or W.Spec()
+    c.specs[spec] = c.specs[spec] or {}
+    return c.specs[spec]
+end
+
+local listeners = {}
+function W.OnChange(fn) listeners[#listeners + 1] = fn end
+local function Changed()
+    for _, fn in ipairs(listeners) do JQ.Try("wishlist: refresh", fn) end
+end
+
+function W.SetSpec(spec)
+    for _, s in ipairs(W.Specs()) do
+        if s == spec then
+            Char().spec = s
+            Changed()
+            return
+        end
+    end
+end
+
+-- slot, rank, how many in that slot, the entry (nil when it isn't listed)
+function W.Find(id, spec)
+    if not id then return nil end
+    for slot, list in pairs(W.Lists(spec)) do
+        for i, e in ipairs(list) do
+            if e.id == id then return slot, i, #list, e end
+        end
+    end
+end
+
+function W.Count(spec)
+    local n = 0
+    for _, list in pairs(W.Lists(spec)) do n = n + #list end
+    return n
+end
+
+local function Link(e)
+    local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[e.q or 1]
+    local hex = c and c.hex or "|cffffffff"
+    return hex .. "[" .. tostring(e.name or ("item " .. tostring(e.id))) .. "]|r"
+end
+
+-- Where an item the journal doesn't list comes from, as learned at a vendor
+-- ("Pix Xizzix (Stranglethorn Vale): 50 Pix"), or nil.
+W.NO_SOURCE = "not in the journal"
+function W.Source(id)
+    local db = JaseQoLDB and JaseQoLDB.wishlist
+    return db and db.sources and db.sources[id] or nil
+end
+
+-- entry = { id, name, q, slotText, from }; slot = the list it goes on (its own slot when nil)
+function W.Add(entry, slot)
+    if not (entry and type(entry.id) == "number") or W.Find(entry.id) then return end
+    slot = slot or W.SlotOf(entry.slotText)
+    local lists = W.Lists()
+    lists[slot] = lists[slot] or {}
+    local list = lists[slot]
+    local from, vendor = entry.from, nil
+    if not from or from == W.NO_SOURCE or entry.vendor then
+        local src = W.Source(entry.id)
+        if src then from, vendor = src, true end
+    end
+    list[#list + 1] = { id = entry.id, name = entry.name, q = entry.q, slotText = entry.slotText, from = from, vendor = vendor }
+    JQ.Print(("Wishlist: added %s as pick #%d for %s%s."):format(Link(entry), #list, slot,
+        #W.Specs() > 1 and (" (" .. W.Spec() .. ")") or ""))
+    Changed()
+    return #list
+end
+
+function W.Remove(id)
+    local slot, rank, _, e = W.Find(id)
+    if not slot then return end
+    local lists = W.Lists()
+    table.remove(lists[slot], rank)
+    if #lists[slot] == 0 then lists[slot] = nil end
+    JQ.Print(("Wishlist: removed %s."):format(Link(e)))
+    Changed()
+end
+
+function W.Toggle(entry, slot)
+    if not entry then return end
+    if W.Find(entry.id) then W.Remove(entry.id) else W.Add(entry, slot) end
+end
+
+-- Mark a pick as best in slot, or take the mark off.
+function W.ToggleBis(id)
+    local _, _, _, e = W.Find(id)
+    if not e then return end
+    e.bis = (not e.bis) or nil
+    Changed()
+end
+
+-- An item the journal doesn't list, from the game's own item data:
+-- { id, name, q, slotText } or nil while the game hasn't loaded it yet (it is
+-- asked to). slotText uses the journal's words ("One-Hand, Sword").
+local EQUIP = {
+    INVTYPE_HEAD = "Head", INVTYPE_NECK = "Neck", INVTYPE_SHOULDER = "Shoulder", INVTYPE_CLOAK = "Back",
+    INVTYPE_CHEST = "Chest", INVTYPE_ROBE = "Chest", INVTYPE_WRIST = "Wrist", INVTYPE_HAND = "Hands",
+    INVTYPE_WAIST = "Waist", INVTYPE_LEGS = "Legs", INVTYPE_FEET = "Feet", INVTYPE_FINGER = "Finger",
+    INVTYPE_TRINKET = "Trinket", INVTYPE_WEAPON = "One-Hand", INVTYPE_WEAPONMAINHAND = "Main Hand",
+    INVTYPE_2HWEAPON = "Two-Hand", INVTYPE_WEAPONOFFHAND = "Off Hand", INVTYPE_SHIELD = "Off Hand",
+    INVTYPE_HOLDABLE = "Held In Off-hand", INVTYPE_RANGED = "Ranged", INVTYPE_RANGEDRIGHT = "Ranged",
+    INVTYPE_THROWN = "Thrown", INVTYPE_RELIC = "Relic",
+}
+local InfoFn = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+function W.EntryFromGame(id)
+    if not InfoFn then return nil end
+    local ok, name, link, q, _, _, _, sub, _, equipLoc = pcall(InfoFn, id)
+    if not ok or type(name) ~= "string" or Secret(name) then
+        if type(id) == "number" and C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+        return nil
+    end
+    local itemID = type(id) == "number" and id or (type(link) == "string" and tonumber(link:match("item:(%d+)")))
+    if not itemID then return nil end
+    local word = EQUIP[equipLoc or ""]
+    local hasSub = type(sub) == "string" and sub ~= "" and sub ~= "Miscellaneous"
+    local slotText = word and (word .. (hasSub and (", " .. sub) or "")) or (hasSub and sub or nil)
+    return { id = itemID, name = name, q = type(q) == "number" and q or 1, slotText = slotText }
+end
+
+-- delta = -1 (a rank up) or 1 (a rank down)
+function W.Move(id, delta)
+    local slot, rank, count = W.Find(id)
+    if not slot then return end
+    local to = rank + delta
+    if to < 1 or to > count then return end
+    local list = W.Lists()[slot]
+    list[rank], list[to] = list[to], list[rank]
+    Changed()
+end
+
+local CountFn = (C_Item and C_Item.GetItemCount) or GetItemCount
+function W.Owned(id)
+    if not CountFn then return false end
+    local ok, n = pcall(CountFn, id, true)
+    return ok and type(n) == "number" and not Secret(n) and n > 0
+end
+
+-- For a listed item: slot, rank, count, and the higher pick of that slot you
+-- already have (its entry and rank), if any. You wear two rings and two
+-- trinkets: there it takes two higher picks before a lower one isn't needed.
+local WORN = { Finger = 2, Trinket = 2 }
+function W.Verdict(id, spec)
+    local slot, rank, count = W.Find(id, spec)
+    if not slot then return nil end
+    local list = W.Lists(spec)[slot]
+    -- what beats it: a higher pick you have, or a BIS you have wherever it's ranked
+    local have, first, firstRank = 0, nil, nil
+    for i = 1, #list do
+        if i ~= rank and (i < rank or list[i].bis) and W.Owned(list[i].id) then
+            have = have + 1
+            if not first then first, firstRank = list[i], i end
+        end
+    end
+    if have >= (WORN[slot] or 1) then return slot, rank, count, first, firstRank end
+    return slot, rank, count
+end
+
+-- Still worth getting: on the list, not owned, and not beaten by higher picks you have.
+function W.Needed(id)
+    local slot, _, _, better = W.Verdict(id)
+    return slot ~= nil and not better and not W.Owned(id)
+end
+
+-- What a pick is worth when ranking where to go: BIS 5, #1 3, #2 2, lower 1.
+function W.Points(entry, rank)
+    return entry.bis and 5 or (rank == 1 and 3) or (rank == 2 and 2) or 1
+end
+
+-------------------------------------------------------------------------------
+--  Alerts
+-------------------------------------------------------------------------------
+local alerted = {}   -- [id] = GetTime() of the last alert (a roll and the loot window both see a drop)
+
+local function Alert(id, link)
+    -- the picked spec's list first, then any other spec that lists it
+    local spec = W.Spec()
+    local slot, rank, count, better, betterRank = W.Verdict(id, spec)
+    if not slot then
+        for _, s in ipairs(W.Specs()) do
+            if s ~= spec then
+                slot, rank, count, better, betterRank = W.Verdict(id, s)
+                if slot then spec = s; break end
+            end
+        end
+    end
+    if not slot then return end
+    local now = GetTime()
+    if alerted[id] and now - alerted[id] < 20 then return end
+    alerted[id] = now
+    local _, _, _, e = W.Find(id, spec)
+    if #W.Specs() > 1 then slot = slot .. ", " .. spec end
+    local item = (type(link) == "string" and not Secret(link) and link) or Link(e)
+    local have = W.Owned(id)
+    local what, verdict
+    if have then
+        what = ("pick #%d of %d for %s"):format(rank, count, slot)
+        verdict = "|cff9e9ea8you already have it|r"
+    elseif better then
+        what = ("pick #%d of %d for %s"):format(rank, count, slot)
+        verdict = ("|cffffd233you already have your %s (%s): no need|r"):format(
+            better.bis and "BIS" or ("#" .. betterRank .. " pick"), tostring(better.name))
+    elseif e.bis then
+        what = ("your BIS for %s"):format(slot)
+        verdict = "|cff59d959roll NEED|r"
+    elseif rank == 1 then
+        what = ("your #1 for %s"):format(slot)
+        verdict = "|cff59d959roll NEED|r"
+    else
+        what = ("pick #%d of %d for %s"):format(rank, count, slot)
+        verdict = "|cff59d959roll NEED|r |cff9e9ea8(nothing higher on your list yet)|r"
+    end
+    JQ.Print(("|cffffd233WISHLIST DROP|r %s - %s: %s"):format(item, what, verdict))
+    if RaidNotice_AddMessage and RaidWarningFrame then
+        pcall(RaidNotice_AddMessage, RaidWarningFrame, ("Wishlist: %s - %s: %s"):format(item, what, verdict),
+            (ChatTypeInfo and ChatTypeInfo.RAID_WARNING) or { r = 1, g = 0.82, b = 0.2 })
+    end
+    if PlaySound then pcall(PlaySound, (SOUNDKIT and SOUNDKIT.RAID_WARNING) or 8959, "Master") end
+end
+
+local function IDOf(link)
+    if type(link) ~= "string" or Secret(link) then return nil end
+    return tonumber(link:match("item:(%d+)"))
+end
+
+local function OnRoll(rollID)
+    if Secret(rollID) or not GetLootRollItemLink then return end
+    local link = GetLootRollItemLink(rollID)
+    local id = IDOf(link)
+    if id then Alert(id, link) end
+end
+
+local function OnLoot()
+    if not (GetNumLootItems and GetLootSlotLink) then return end
+    local n = GetNumLootItems()
+    if type(n) ~= "number" or Secret(n) then return end
+    for i = 1, n do
+        local link = GetLootSlotLink(i)
+        local id = IDOf(link)
+        if id then Alert(id, link) end
+    end
+end
+
+-------------------------------------------------------------------------------
+--  Vendors: opening one that sells a wishlist item records it as that item's
+--  source, with what it costs ("Pix Xizzix (Stranglethorn Vale): 50 Pix").
+--  The gear a vendor sells is remembered too (JaseQoLDB.wishlist.sources), so
+--  an item added later already knows where it comes from.
+-------------------------------------------------------------------------------
+local function Coins(c)
+    local g, s, k = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
+    local t = {}
+    if g > 0 then t[#t + 1] = g .. "g" end
+    if s > 0 then t[#t + 1] = s .. "s" end
+    if k > 0 or #t == 0 then t[#t + 1] = k .. "c" end
+    return table.concat(t, " ")
+end
+
+local function MerchantCost(i)
+    local price
+    if C_MerchantFrame and C_MerchantFrame.GetItemInfo then
+        local info = C_MerchantFrame.GetItemInfo(i)
+        price = info and info.price
+    elseif GetMerchantItemInfo then
+        price = select(3, GetMerchantItemInfo(i))
+    end
+    local parts = {}
+    if GetMerchantItemCostInfo and GetMerchantItemCostItem then
+        local n = GetMerchantItemCostInfo(i)
+        if type(n) == "number" and not Secret(n) then
+            for j = 1, n do
+                local _, value, link, currency = GetMerchantItemCostItem(i, j)
+                if type(value) == "number" and not Secret(value) and value > 0 then
+                    local name = (type(currency) == "string" and not Secret(currency) and currency ~= "" and currency)
+                        or (type(link) == "string" and not Secret(link) and link:match("%[(.-)%]")) or nil
+                    parts[#parts + 1] = value .. (name and (" " .. name) or "")
+                end
+            end
+        end
+    end
+    if type(price) == "number" and not Secret(price) and price > 0 then parts[#parts + 1] = Coins(price) end
+    return #parts > 0 and table.concat(parts, " + ") or nil
+end
+
+local toldVendor = {}   -- [item id] = true: already said this session
+local function OnMerchant()
+    if not (GetMerchantNumItems and GetMerchantItemLink) then return end
+    local n = GetMerchantNumItems()
+    if type(n) ~= "number" or Secret(n) or n == 0 then return end
+    local who = UnitName and UnitName("npc")
+    if type(who) ~= "string" or Secret(who) or who == "" then who = "A vendor" end
+    local zone = GetRealZoneText and GetRealZoneText()
+    local where = who .. ((type(zone) == "string" and not Secret(zone) and zone ~= "") and (" (" .. zone .. ")") or "")
+    W.Lists()
+    local db = JaseQoLDB.wishlist
+    db.sources = db.sources or {}
+    local changed = false
+    for i = 1, n do
+        local link = GetMerchantItemLink(i)
+        local id = IDOf(link)
+        if id then
+            local cost = MerchantCost(i)
+            local text = where .. (cost and (": " .. cost) or "")
+            -- on the picked spec's list, or else any other spec's
+            local slot, rank, _, e = W.Find(id)
+            for _, s in ipairs(W.Specs()) do
+                local s2, r2, _, e2 = W.Find(id, s)
+                if e2 and e2 ~= e and (not e2.from or e2.from == W.NO_SOURCE or e2.vendor) and e2.from ~= text then
+                    e2.from, e2.vendor, changed = text, true, true
+                end
+                if e2 and not e then slot, rank, e = s2, r2, e2 end
+            end
+            local gear = e ~= nil
+            if not gear then
+                local g = W.EntryFromGame(id)
+                gear = g ~= nil and W.SlotOf(g.slotText) ~= "Other"
+            end
+            if gear then db.sources[id] = text end
+            -- a listed item with no source of its own (or an older vendor note) takes this one
+            if e and (not e.from or e.from == W.NO_SOURCE or e.vendor) then
+                if e.from ~= text then e.from, e.vendor, changed = text, true, true end
+                if not toldVendor[id] then
+                    toldVendor[id] = true
+                    JQ.Print(("Wishlist: this vendor sells %s (%s for %s)%s."):format(Link(e),
+                        e.bis and "your BIS" or ("pick #" .. rank), slot, cost and (" for " .. cost) or ""))
+                end
+            end
+        end
+    end
+    if changed then Changed() end
+end
+
+-------------------------------------------------------------------------------
+--  Character sheet: what you're wearing that is on the list gets its rank
+--  ("#2") in the corner of its slot, or "BIS" when it's marked best in slot.
+-------------------------------------------------------------------------------
+local SHEET = {
+    [1] = "Head", [2] = "Neck", [3] = "Shoulder", [15] = "Back", [5] = "Chest", [9] = "Wrist", [10] = "Hands",
+    [6] = "Waist", [7] = "Legs", [8] = "Feet", [11] = "Finger0", [12] = "Finger1", [13] = "Trinket0",
+    [14] = "Trinket1", [16] = "MainHand", [17] = "SecondaryHand", [18] = "Ranged",
+}
+local marks = {}   -- [slot id] = the font string on that slot's button
+local sheetHooked = false
+
+local function UpdateSheet()
+    if not (PaperDollFrame and PaperDollFrame:IsShown() and JaseQoLDB) then return end
+    local on = W.On()
+    for slotID, name in pairs(SHEET) do
+        local btn = _G["Character" .. name .. "Slot"]
+        if btn then
+            local text = ""
+            if on and GetInventoryItemID then
+                local id = GetInventoryItemID("player", slotID)
+                if type(id) == "number" and not Secret(id) then
+                    local slot, rank, _, e = W.Find(id)
+                    if slot then text = e.bis and "|cff59d959BIS|r" or ("|cffffd233#" .. rank .. "|r") end
+                end
+            end
+            local fs = marks[slotID]
+            if text ~= "" and not fs then
+                fs = btn:CreateFontString(nil, "OVERLAY")
+                fs:SetFont(STANDARD_TEXT_FONT, 11, "OUTLINE")
+                fs:SetPoint("TOPLEFT", 2, -2)
+                marks[slotID] = fs
+            end
+            if fs then fs:SetText(text) end
+        end
+    end
+end
+
+local function HookSheet()
+    if sheetHooked or not PaperDollFrame then return end
+    sheetHooked = true
+    PaperDollFrame:HookScript("OnShow", function() JQ.Try("wishlist: character sheet", UpdateSheet) end)
+end
+W.OnChange(UpdateSheet)
+JQ.byKey[KEY].onEnable = function() JQ.Try("wishlist: character sheet", UpdateSheet) end
+JQ.byKey[KEY].onDisable = function() JQ.Try("wishlist: character sheet", UpdateSheet) end
+
+-- Vendor sources are shared by every character (JaseQoLDB.wishlist.sources):
+-- at login, this character's picks take any source another character learned.
+local function PullSources()
+    if not (W.On() and JaseQoLDB) then return end
+    for _, spec in ipairs(W.Specs()) do
+        for _, list in pairs(W.Lists(spec)) do
+            for _, e in ipairs(list) do
+                local src = W.Source(e.id)
+                if src and e.from ~= src and (not e.from or e.from == W.NO_SOURCE or e.vendor) then
+                    e.from, e.vendor = src, true
+                end
+            end
+        end
+    end
+end
+
+local ev = CreateFrame("Frame")
+ev:SetScript("OnEvent", function(_, event, a1)
+    HookSheet()
+    if event == "PLAYER_LOGIN" then JQ.Try("wishlist: vendor sources", PullSources) end
+    if event == "PLAYER_EQUIPMENT_CHANGED" or event == "PLAYER_LOGIN" then
+        JQ.Try("wishlist: character sheet", UpdateSheet)
+        return
+    end
+    if not W.On() or not JaseQoLDB then return end
+    if event == "START_LOOT_ROLL" then
+        JQ.Try("wishlist: loot roll", OnRoll, a1)
+    elseif event == "MERCHANT_SHOW" then
+        -- (a moment for the vendor's list to arrive)
+        C_Timer.After(0.4, function() JQ.Try("wishlist: vendor", OnMerchant) end)
+    else
+        JQ.Try("wishlist: loot window", OnLoot)
+    end
+end)
+for _, e in ipairs({ "START_LOOT_ROLL", "LOOT_OPENED", "MERCHANT_SHOW", "PLAYER_LOGIN", "PLAYER_EQUIPMENT_CHANGED" }) do pcall(ev.RegisterEvent, ev, e) end
+W._OnMerchant = OnMerchant
+
+-- for tests
+W._Alert = Alert

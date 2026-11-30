@@ -658,12 +658,33 @@ local function ItemEnter(self)
         elseif self.probable then
             GameTooltip:AddLine("Not confirmed, but a probable drop", 0.62, 0.62, 0.66, true)
         end
+        -- loot wishlist: where it sits, or how to add it
+        local wl = JQ.Wishlist
+        if wl and wl.On() then
+            local slot, rank, count, we = wl.Find(self.itemID)
+            if slot then
+                GameTooltip:AddLine(("On your wishlist: pick #%d of %d for %s%s. Right-click to remove."):format(rank, count, slot,
+                    we.bis and ", marked BIS" or ""), 1, 0.82, 0.2, true)
+            else
+                GameTooltip:AddLine("Right-click: add to your wishlist (alerts you when it drops)", 0.62, 0.62, 0.66, true)
+            end
+        end
     end
     GameTooltip:Show()
 end
 
-local function ItemClick(self)
+local function ItemClick(self, button)
     if not self.itemID then return end
+    if button == "RightButton" then
+        -- a loot card: on or off the wishlist
+        local wl = JQ.Wishlist
+        if wl and wl.On() and type(self.item) == "table" then
+            wl.Toggle({ id = self.itemID, name = self.item[2], q = self.item[4], slotText = self.item[3],
+                from = (state.dungeon or "?") .. (self.source and (": " .. self.source) or "") })
+            if GameTooltip:IsOwned(self) then ItemEnter(self) end
+        end
+        return
+    end
     local _, link = GetItemInfoFn(self.itemID)
     if not link then return end
     if IsModifiedClick("CHATLINK") then
@@ -1050,6 +1071,7 @@ local function MakeCard(row)
     c.sub:SetPoint("RIGHT", -6, 0)
     c:SetScript("OnEnter", ItemEnter)
     c:SetScript("OnLeave", HideTip)
+    c:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     c:SetScript("OnClick", ItemClick)
     return c
 end
@@ -1079,7 +1101,15 @@ local CardRow = {
                 local r, g, b = QualityColor(it[4])
                 c.iconBorder:SetColorTexture(r * 0.8, g * 0.8, b * 0.8, 1)
                 c.icon:SetTexture(ItemIcon(it[1]))
-                c.name:SetText(it[2] or "?")
+                -- on the wishlist: its rank in front of the name
+                local wl, rank = JQ.Wishlist, nil
+                local wished
+                if wl and wl.On() then
+                    local _, wr, _, we = wl.Find(it[1])
+                    rank, wished = wr, we
+                end
+                c.name:SetText((rank and ("|cffffd233#%d|r "):format(rank) or "")
+                    .. ((wished and wished.bis) and "|cff59d959BIS|r " or "") .. (it[2] or "?"))
                 c.name:SetTextColor(r, g, b)
                 local parts = { it[3] or "" }
                 local src = (it.sourceTip and (Call("LocalizeSourceTip", it.sourceTip) or it.sourceTip))
@@ -1098,6 +1128,128 @@ local CardRow = {
             elseif c then
                 c:Hide()
             end
+        end
+    end,
+}
+
+-- Wishlist page: a slot heading with its "+ Add" button
+local WishHeadRow = {
+    create = function(L)
+        local row = CreateFrame("Frame", nil, L)
+        row.text = Text(row, 12, 1, 1, 1)
+        row.text:SetPoint("BOTTOMLEFT", 4, 6)
+        row.line = row:CreateTexture(nil, "ARTWORK")
+        row.line:SetColorTexture(1, 1, 1, 0.08)
+        row.line:SetPoint("BOTTOMLEFT", 0, 2); row.line:SetPoint("BOTTOMRIGHT", 0, 2); row.line:SetHeight(1)
+        row.add = FlatButton(row, "+ Add", 60, 18)
+        row.add:SetPoint("BOTTOMRIGHT", -2, 5)
+        row.add:SetScript("OnClick", function(self)
+            state.wishAdd = self.slot
+            Refresh("header")
+            if win.wishSearch then win.wishSearch:SetFocus() end
+        end)
+        return row
+    end,
+    update = function(row, data)
+        local r, g, b = Accent()
+        row.text:SetText(data.text)
+        row.text:SetTextColor(r, g, b)
+        row.add.slot = data.slot
+        row.add:SetShown(data.slot ~= nil)
+    end,
+}
+
+-- Wishlist page: one item. mode "list" = a ranked pick (Up / Down / remove),
+-- mode "add" = a search result (click to put it on the list or take it off).
+local WishRow = {
+    create = function(L)
+        local row = RowBase(L, 38)
+        row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        row.rank = Text(row, 13, 1, 0.82, 0.2, "CENTER")
+        row.rank:SetPoint("LEFT", 2, 0)
+        row.rank:SetWidth(30)
+        row.iconBorder = row:CreateTexture(nil, "ARTWORK", nil, 0)
+        row.iconBorder:SetSize(30, 30)
+        row.iconBorder:SetPoint("LEFT", 34, 0)
+        row.icon = row:CreateTexture(nil, "ARTWORK", nil, 1)
+        row.icon:SetPoint("TOPLEFT", row.iconBorder, 1, -1)
+        row.icon:SetPoint("BOTTOMRIGHT", row.iconBorder, -1, 1)
+        row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        row.check = row:CreateTexture(nil, "OVERLAY")
+        row.check:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
+        row.check:SetSize(14, 14)
+        row.check:SetPoint("BOTTOMRIGHT", row.iconBorder, 4, -4)
+        row.name = Text(row, 12)
+        row.name:SetPoint("TOPLEFT", row.iconBorder, "TOPRIGHT", 8, -1)
+        row.name:SetPoint("RIGHT", -180, 0)
+        row.sub = Text(row, 10, C_MUTED[1], C_MUTED[2], C_MUTED[3])
+        row.sub:SetPoint("BOTTOMLEFT", row.iconBorder, "BOTTOMRIGHT", 8, 1)
+        row.sub:SetPoint("RIGHT", -180, 0)
+        row.tag = Text(row, 11, C_MUTED[1], C_MUTED[2], C_MUTED[3], "RIGHT")
+        row.tag:SetPoint("RIGHT", -8, 0)
+        row.tag:SetWidth(160)
+        row.del = FlatButton(row, "×", 22, 20)
+        row.del:SetPoint("RIGHT", -6, 0)
+        row.del:SetScript("OnClick", function() if row.entry then JQ.Wishlist.Remove(row.entry.id) end end)
+        row.down = FlatButton(row, "Down", 46, 20)
+        row.down:SetPoint("RIGHT", row.del, "LEFT", -4, 0)
+        row.down:SetScript("OnClick", function() if row.entry then JQ.Wishlist.Move(row.entry.id, 1) end end)
+        row.up = FlatButton(row, "Up", 36, 20)
+        row.up:SetPoint("RIGHT", row.down, "LEFT", -4, 0)
+        row.up:SetScript("OnClick", function() if row.entry then JQ.Wishlist.Move(row.entry.id, -1) end end)
+        row.bis = FlatButton(row, "BIS", 38, 20)
+        row.bis:SetPoint("RIGHT", row.up, "LEFT", -4, 0)
+        row.bis:SetScript("OnClick", function() if row.entry then JQ.Wishlist.ToggleBis(row.entry.id) end end)
+        row.bis:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText("Best in slot", 1, 1, 1)
+            GameTooltip:AddLine("Mark this pick as your best in slot. It shows as BIS here, on loot cards, in the drop alert and on your character sheet when you wear it.", 0.85, 0.85, 0.88, true)
+            GameTooltip:Show()
+        end)
+        row.bis:SetScript("OnLeave", HideTip)
+        row:SetScript("OnEnter", ItemEnter)
+        row:SetScript("OnLeave", HideTip)
+        row:SetScript("OnClick", function(self, button)
+            local e = self.entry
+            if not e then return end
+            if IsModifiedClick("CHATLINK") or IsModifiedClick("DRESSUP") then return ItemClick(self, "LeftButton") end
+            if self.mode == "add" then
+                JQ.Wishlist.Toggle(e, state.wishAdd)
+            elseif button == "RightButton" then
+                JQ.Wishlist.Remove(e.id)
+            end
+        end)
+        return row
+    end,
+    update = function(row, data)
+        local e = data.entry
+        row.entry, row.mode = e, data.mode
+        row.itemID, row.source, row.item = e.id, e.from, nil
+        local r, g, b = QualityColor(e.q)
+        row.iconBorder:SetColorTexture(r * 0.8, g * 0.8, b * 0.8, 1)
+        row.icon:SetTexture(ItemIcon(e.id))
+        local _, _, _, listed = JQ.Wishlist.Find(e.id)
+        local bis = listed and listed.bis
+        row.name:SetText((bis and "|cff59d959BIS|r " or "") .. (e.name or ("item " .. tostring(e.id))))
+        row.name:SetTextColor(r, g, b)
+        local sub = {}
+        if e.slotText and e.slotText ~= "" then sub[#sub + 1] = e.slotText end
+        if e.from then sub[#sub + 1] = e.from end
+        row.sub:SetText(table.concat(sub, "  •  "))
+        local owned = JQ.Wishlist.Owned(e.id)
+        row.check:SetShown(owned)
+        local list = data.mode == "list"
+        row.up:SetShown(list); row.down:SetShown(list); row.del:SetShown(list); row.bis:SetShown(list)
+        row.bis:SetOn(bis)
+        row.tag:SetShown(not list)
+        if list then
+            row.rank:SetText("#" .. data.rank)
+            row.up:SetAlpha(data.rank > 1 and 1 or 0.3)
+            row.down:SetAlpha(data.rank < data.count and 1 or 0.3)
+        else
+            local slot, rank = JQ.Wishlist.Find(e.id)
+            row.rank:SetText(rank and ("#" .. rank) or "")
+            row.tag:SetText(slot and ("|cffffd233on your list: #%d for %s|r"):format(rank, slot) or "click to add")
         end
     end,
 }
@@ -1804,6 +1956,357 @@ local function LootItems(d, needle, width)
     return items
 end
 
+-- Wishlist page. Every gear drop the journal knows, once each:
+-- { {id, name, q, slotText, from, slot, lower}, ... }
+local wishIndex
+local wishInJournal = {}   -- [item id] = true: the journal lists it
+local wishDrops = {}       -- [item id] = { {dn = dungeon, boss = name}, ... }
+local function WishIndex()
+    if wishIndex then return wishIndex end
+    wishIndex = {}
+    local seen = wishInJournal
+    local W = JQ.Wishlist
+    for _, dn in ipairs(FDJ.ORDER or {}) do
+        local d = FDJ.DB[dn]
+        for _, b in ipairs((d and d.bosses) or {}) do
+            local function take(loot)
+                for _, it in ipairs(type(loot) == "table" and loot or {}) do
+                    if type(it[1]) == "number" then
+                        -- every place it drops (the dungeons-by-value view)
+                        wishDrops[it[1]] = wishDrops[it[1]] or {}
+                        table.insert(wishDrops[it[1]], { dn = dn, boss = b.name })
+                    end
+                    if type(it[1]) == "number" and type(it[2]) == "string" and not seen[it[1]] then
+                        seen[it[1]] = true
+                        wishIndex[#wishIndex + 1] = { id = it[1], name = it[2], q = it[4], slotText = it[3],
+                            from = dn .. (b.name and (": " .. b.name) or ""), slot = W.SlotOf(it[3]), lower = it[2]:lower() }
+                    end
+                end
+            end
+            take(b.loot); take(b.probableLoot)
+        end
+    end
+    return wishIndex
+end
+
+local function WishNeedle()
+    local s = (win and win.wishSearch and win.wishSearch:GetText() or ""):lower()
+    return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+-- Adding (a slot's "+ Add" was pressed, or something is typed in the search)?
+local function WishAdding()
+    return state.wishAdd ~= nil or WishNeedle() ~= ""
+end
+
+local WISH_MAX = 200
+local InstantFn = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+local wishTries, wishTriesFor = 0, nil   -- re-draws while the game loads a looked-up item
+
+-- Items the journal doesn't list that match the search: an item ID (or a
+-- pasted item link), the exact name of an item the game knows, or part of the
+-- name of an item JaseTools has seen. Returns the entries, and a note to show
+-- ("Looking up item 1234...", "No item has the ID 1234").
+local function WishOutside(needle, slot)
+    local W = JQ.Wishlist
+    local out, seen, note = {}, {}, nil
+    local function add(id, forced)
+        if wishInJournal[id] or seen[id] then return end
+        seen[id] = true
+        local e = W.EntryFromGame(id)
+        if not e then
+            local known = JaseQoLDB.items and JaseQoLDB.items[id]
+            if type(known) == "table" and type(known.n) == "string" then
+                e = { id = id, name = known.n, q = known.q }
+            elseif forced then
+                note = ("Looking up item %d..."):format(id)
+                return
+            else
+                return
+            end
+        end
+        e.from = W.Source(id) or W.NO_SOURCE   -- a vendor it was seen at, when known
+        e.slot = W.SlotOf(e.slotText)
+        -- an ID you typed goes on whatever slot you're adding to
+        if forced or not slot or e.slot == slot then out[#out + 1] = e end
+    end
+    local id = tonumber(needle) or tonumber(needle:match("item:(%d+)"))
+    if id then
+        id = math.floor(id)
+        local ok, instant = pcall(InstantFn or function() return true end, id)
+        if ok and instant == nil then
+            note = ("No item has the ID %d"):format(id)
+        else
+            add(id, true)
+        end
+        return out, note, id
+    end
+    if #needle >= 3 then
+        local exact = W.EntryFromGame(needle)
+        if exact then add(exact.id) end
+        for iid, it in pairs(JaseQoLDB.items or {}) do
+            if type(it) == "table" and type(it.n) == "string" and it.n:lower():find(needle, 1, true) then add(iid) end
+        end
+    end
+    return out, note
+end
+
+-- Dungeons by value: where the picks you still need drop. A pick counts for
+-- every dungeon it drops in; BIS is worth 5, a #1 pick 3, #2 2, lower 1.
+-- What you already have, or have a higher pick for, doesn't count.
+local WISH_ELSEWHERE = "Vendors and other sources"
+local WISH_COLS = {   -- key, heading, width, sorts high-first by default
+    { "name", "Dungeon", nil, false }, { "value", "Value", 60, true }, { "items", "Items", 56, true },
+    { "bis", "BIS", 50, true }, { "top", "#1 picks", 66, true },
+}
+local function WishDungeons()
+    local W = JQ.Wishlist
+    WishIndex()
+    local by, rows = {}, {}
+    for slot, list in pairs(W.Lists()) do
+        for rank, e in ipairs(list) do
+            if W.Needed(e.id) then
+                local pts = W.Points(e, rank)
+                local seenDn = {}
+                for _, d in ipairs(wishDrops[e.id] or { { dn = WISH_ELSEWHERE, boss = e.from } }) do
+                    if not seenDn[d.dn] then
+                        seenDn[d.dn] = true
+                        local g = by[d.dn]
+                        if not g then
+                            g = { name = d.dn, value = 0, items = 0, bis = 0, top = 0, list = {} }
+                            by[d.dn] = g
+                            rows[#rows + 1] = g
+                        end
+                        g.value, g.items = g.value + pts, g.items + 1
+                        if e.bis then g.bis = g.bis + 1 end
+                        if rank == 1 then g.top = g.top + 1 end
+                        g.list[#g.list + 1] = { e = e, rank = rank, slot = slot, boss = d.boss, pts = pts }
+                    end
+                end
+            end
+        end
+    end
+    for _, g in ipairs(rows) do
+        table.sort(g.list, function(a, b)
+            if a.pts ~= b.pts then return a.pts > b.pts end
+            return (a.e.name or "") < (b.e.name or "")
+        end)
+    end
+    local s = state.wishSort or { col = "value", desc = true }
+    table.sort(rows, function(a, b)
+        local x, y = a[s.col], b[s.col]
+        if x == y then
+            if a.value ~= b.value then return a.value > b.value end
+            return a.name < b.name
+        end
+        if s.desc then return x > y end
+        return x < y
+    end)
+    local items = { { kind = "wdhead", height = 26, data = {} } }
+    for _, g in ipairs(rows) do
+        items[#items + 1] = { kind = "wdung", height = 44, data = g }
+    end
+    if #rows == 0 then
+        items[#items + 1] = { kind = "empty", height = 80, data = {
+            text = W.Count() == 0 and "Your wishlist is empty" or "Nothing you still need is left on your wishlist" } }
+    end
+    return items
+end
+
+-- The number columns sit at the right; fn(col, index) makes each one's frame.
+local function WishCols(row, fn)
+    local x = -8
+    for i = #WISH_COLS, 2, -1 do
+        local c = WISH_COLS[i]
+        local f = fn(c, i)
+        f:SetPoint("RIGHT", row, "RIGHT", x, 0)
+        f:SetWidth(c[3])
+        x = x - c[3] - 4
+    end
+    return x
+end
+
+-- Dungeons by value: the headings. Each one sorts on click (again: the other way).
+local WishDungHeadRow = {
+    create = function(L)
+        local row = CreateFrame("Frame", nil, L)
+        row.btns = {}
+        local function click(self)
+            local s = state.wishSort
+            if s and s.col == self.col then
+                s.desc = not s.desc
+            else
+                state.wishSort = { col = self.col, desc = self.first }
+            end
+            Refresh("content")
+        end
+        local function make(c, i)
+            local b = CreateFrame("Button", nil, row)
+            b:SetHeight(22)
+            Fill(b, C_HOVER, "HIGHLIGHT")
+            b.text = Text(b, 11, C_MUTED[1], C_MUTED[2], C_MUTED[3], i == 1 and "LEFT" or "RIGHT")
+            b.text:SetAllPoints()
+            b.col, b.label, b.first = c[1], c[2], c[4]
+            b:SetScript("OnClick", click)
+            row.btns[#row.btns + 1] = b
+            return b
+        end
+        local x = WishCols(row, make)
+        local nameBtn = make(WISH_COLS[1], 1)
+        nameBtn:SetPoint("LEFT", 6, 0)
+        nameBtn:SetPoint("RIGHT", row, "RIGHT", x, 0)
+        row.line = row:CreateTexture(nil, "ARTWORK")
+        row.line:SetColorTexture(1, 1, 1, 0.08)
+        row.line:SetPoint("BOTTOMLEFT", 0, 1); row.line:SetPoint("BOTTOMRIGHT", 0, 1); row.line:SetHeight(1)
+        return row
+    end,
+    update = function(row)
+        local s = state.wishSort or { col = "value", desc = true }
+        local r, g, b = Accent()
+        for _, btn in ipairs(row.btns) do
+            if btn.col == s.col then
+                btn.text:SetText(btn.label .. (s.desc and "|TInterface\\Buttons\\Arrow-Down-Up:12:12|t" or "|TInterface\\Buttons\\Arrow-Up-Up:12:12|t"))
+                btn.text:SetTextColor(r, g, b)
+            else
+                btn.text:SetText(btn.label)
+                btn.text:SetTextColor(C_MUTED[1], C_MUTED[2], C_MUTED[3])
+            end
+        end
+    end,
+}
+
+-- Dungeons by value: one dungeon, with the picks it drops underneath. Click opens its loot.
+local WishDungRow = {
+    create = function(L)
+        local row = RowBase(L, 44)
+        row.cols = {}
+        local x = WishCols(row, function(c)
+            local fs = Text(row, 12, 0.9, 0.9, 0.92, "RIGHT")
+            row.cols[c[1]] = fs
+            return fs
+        end)
+        row.name = Text(row, 13)
+        row.name:SetPoint("TOPLEFT", 8, -6)
+        row.name:SetPoint("RIGHT", row, "RIGHT", x, 0)
+        row.sub = Text(row, 10, C_MUTED[1], C_MUTED[2], C_MUTED[3])
+        row.sub:SetPoint("BOTTOMLEFT", 8, 7)
+        row.sub:SetPoint("RIGHT", row, "RIGHT", x, 0)
+        row:SetScript("OnClick", function(self)
+            if self.dungeon and FDJ.DB[self.dungeon] then
+                state.tab = "loot"
+                SelectDungeon(self.dungeon)
+            end
+        end)
+        row:SetScript("OnEnter", function(self)
+            local g = self.group
+            if not g then return end
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText(g.name, 1, 1, 1)
+            for _, p in ipairs(g.list) do
+                local r, gg, b = QualityColor(p.e.q)
+                GameTooltip:AddDoubleLine((p.e.bis and "|cff59d959BIS|r " or ("|cffffd233#" .. p.rank .. "|r ")) .. (p.e.name or "?"),
+                    (p.slot or "") .. (p.boss and ("  " .. p.boss) or ""), r, gg, b, 0.62, 0.62, 0.66)
+            end
+            if FDJ.DB[g.name] then GameTooltip:AddLine("Click: open this dungeon's loot", 0.62, 0.62, 0.66) end
+            GameTooltip:Show()
+        end)
+        row:SetScript("OnLeave", HideTip)
+        return row
+    end,
+    update = function(row, g)
+        row.group = g
+        row.dungeon = g.name
+        local d = FDJ.DB[g.name]
+        local lvl = ""
+        if d and d.level then
+            local lo, hi = ParseRange(d.level)
+            local r, gg, b = 0.62, 0.62, 0.66
+            if lo and hi then r, gg, b = LevelColor(math.floor((lo + hi) / 2)) end
+            lvl = ("   |cff%02x%02x%02x%s|r"):format(r * 255, gg * 255, b * 255, d.level)
+        end
+        row.name:SetText(g.name .. lvl)
+        local parts = {}
+        for i, p in ipairs(g.list) do
+            if i > 6 then parts[#parts + 1] = ("+%d more"):format(#g.list - 6); break end
+            parts[#parts + 1] = (p.e.bis and "|cff59d959BIS|r " or ("|cffffd233#" .. p.rank .. "|r ")) .. (p.e.name or "?")
+        end
+        row.sub:SetText(table.concat(parts, "  •  "))
+        local r, gg, b = Accent()
+        row.cols.value:SetText(g.value)
+        row.cols.value:SetTextColor(r, gg, b)
+        row.cols.items:SetText(g.items)
+        row.cols.bis:SetText(g.bis > 0 and ("|cff59d959" .. g.bis .. "|r") or "|cff6a6a70-|r")
+        row.cols.top:SetText(g.top > 0 and g.top or "|cff6a6a70-|r")
+    end,
+}
+
+local function WishItems()
+    local W = JQ.Wishlist
+    local items = {}
+    if not WishAdding() and state.wishView == "dungeons" then return WishDungeons() end
+    if WishAdding() then
+        -- search results: this slot's drops (every slot when none is picked) that match
+        local needle, slot = WishNeedle(), state.wishAdd
+        local index = WishIndex()
+        local outside, note, idNeedle = {}, nil, nil
+        if needle ~= "" then outside, note, idNeedle = WishOutside(needle, slot) end
+        local found = {}
+        for _, e in ipairs(index) do
+            if idNeedle then
+                if e.id == idNeedle then found[#found + 1] = e end
+            elseif (not slot or e.slot == slot) and (needle == "" or e.lower:find(needle, 1, true))
+                and not (state.usable and not CanUse(e.slotText)) then
+                found[#found + 1] = e
+            end
+        end
+        for _, e in ipairs(outside) do found[#found + 1] = e end
+        table.sort(found, function(a, b)
+            if (a.q or 0) ~= (b.q or 0) then return (a.q or 0) > (b.q or 0) end
+            return a.name < b.name
+        end)
+        items[#items + 1] = { kind = "wishhead", height = 30, data = {
+            text = ("Add to %s  (%d found)"):format(slot or "your wishlist", #found) } }
+        if note then
+            items[#items + 1] = { kind = "empty", height = 40, data = { text = note } }
+            -- the game is loading it: look again shortly (a few times)
+            if note:find("^Looking up") then
+                wishTries = (wishTriesFor == needle) and wishTries + 1 or 1
+                wishTriesFor = needle
+                if wishTries <= 8 then
+                    C_Timer.After(0.4, function()
+                        if state.wish and win and win:IsShown() and WishNeedle() == needle then Refresh("content", true) end
+                    end)
+                else
+                    items[#items].data.text = ("Item %d isn't known to the game yet"):format(idNeedle or 0)
+                end
+            end
+        end
+        for i = 1, math.min(#found, WISH_MAX) do
+            items[#items + 1] = { kind = "wish", height = 40, data = { entry = found[i], mode = "add" } }
+        end
+        if #found > WISH_MAX then
+            items[#items + 1] = { kind = "empty", height = 40, data = {
+                text = ("%d more: type more of the name to narrow it down"):format(#found - WISH_MAX) } }
+        elseif #found == 0 and not note then
+            items[#items + 1] = { kind = "empty", height = 60, data = {
+                text = "Nothing matches. For an item that isn't a dungeon drop, type its item ID or its exact name." } }
+        end
+        return items
+    end
+    local lists = W.Lists()
+    for _, slot in ipairs(W.SLOTS) do
+        local list = lists[slot] or {}
+        if slot ~= "Other" or #list > 0 then
+            items[#items + 1] = { kind = "wishhead", height = 30, data = { slot = slot,
+                text = slot .. (#list > 0 and ("  (" .. #list .. ")") or "  |cff6a6a70nothing yet|r") } }
+            for i, e in ipairs(list) do
+                items[#items + 1] = { kind = "wish", height = 40, data = { entry = e, mode = "list", rank = i, count = #list } }
+            end
+        end
+    end
+    return items
+end
+
 local function QuestItems(d, needle, width)
     local items = {}
     local list = QuestsFor(d, state.dungeon)
@@ -1825,7 +2328,77 @@ end
 -------------------------------------------------------------------------------
 local TABS = { { key = "bosses", label = "Bosses" }, { key = "loot", label = "Loot" }, { key = "quests", label = "Quests" } }
 
+-- The wishlist page takes the main area over: its own header, and its search
+-- in place of the tabs.
+local function UpdateWishHeader()
+    local W = JQ.Wishlist
+    local adding = WishAdding()
+    win.hIcon:SetTexture("Interface\\Icons\\INV_Misc_Note_01")
+    win.hName:SetText("Wishlist")
+    local n = W.Count()
+    local specs, spec = W.Specs(), W.Spec()
+    win.hMeta:SetText(("%s%d item%s   |cff9e9ea8ranked per slot: #1 is the one you want most|r"):format(
+        #specs > 1 and (spec .. ": ") or "", n, n == 1 and "" or "s"))
+    -- a list per spec: its buttons sit where Map / Track are on a dungeon's page
+    win.wishSpecs = win.wishSpecs or {}
+    local prevSpec
+    for i, s in ipairs(specs) do
+        local b = win.wishSpecs[i]
+        if not b then
+            b = FlatButton(win.mapBtn:GetParent(), "", 100, 22)
+            b:SetScript("OnClick", function(self) JQ.Wishlist.SetSpec(self.spec); Refresh("header") end)
+            b:SetScript("OnEnter", function(self)
+                GameTooltip:SetOwner(self, "ANCHOR_TOP")
+                GameTooltip:SetText(self.spec .. " wishlist", 1, 1, 1)
+                GameTooltip:AddLine("Each spec has its own ranked list. The one picked here is what loot cards, your character sheet and the dungeon ranking show; drop alerts check every spec's list.", 0.85, 0.85, 0.88, true)
+                GameTooltip:Show()
+            end)
+            b:SetScript("OnLeave", HideTip)
+            win.wishSpecs[i] = b
+        end
+        b.spec = s
+        local count = W.Count(s)
+        b.text:SetText(s .. (count > 0 and ("  |cff8a8a90" .. count .. "|r") or ""))
+        b:SetOn(s == spec)
+        b:ClearAllPoints()
+        if prevSpec then b:SetPoint("LEFT", prevSpec, "RIGHT", 4, 0) end
+        b:SetShown(#specs > 1)
+        prevSpec = b
+    end
+    -- (laid out from the right edge: the first button is placed so the row ends there)
+    if win.wishSpecs[1] then
+        win.wishSpecs[1]:SetPoint("TOPRIGHT", win.mapBtn:GetParent(), "TOPRIGHT", -14 - (#specs - 1) * 104, -14)
+    end
+    for i = #specs + 1, #win.wishSpecs do win.wishSpecs[i]:Hide() end
+    win.hDesc:SetText("Right-click loot in any dungeon to add it, or press + Add on a slot and search. When a wishlist item drops, an alert says where it is on your list and whether to roll Need.")
+    win.mapBtn:Hide(); win.trackBtn:Hide()
+    for _, t in ipairs(win.tabs) do t:Hide() end
+    win.chipOwned:Hide(); win.chipDone:Hide(); win.chipFaction:Hide(); win.chipParty:Hide(); win.chipBoss:Hide()
+    -- (on this page it sits at the far right, clear of the search and its buttons)
+    win.chipUsable:ClearAllPoints()
+    win.chipUsable:SetPoint("RIGHT", win.chipUsable:GetParent(), "RIGHT", 0, 1)
+    win.chipUsable:SetShown(adding)
+    win.chipUsable:SetOn(state.usable)
+    win.wishSearch:Show()
+    win.wishSlot:SetShown(adding)
+    win.wishSlot.text:SetText(state.wishAdd and (state.wishAdd .. "  ×") or "Any slot")
+    win.wishSlot:SetOn(state.wishAdd ~= nil)
+    win.wishDone:SetShown(adding)
+    win.wishViewBtn:SetShown(not adding)
+    win.wishViewBtn:SetOn(state.wishView == "dungeons")
+end
+
 local function UpdateHeader()
+    if win.wishBtn then
+        win.wishBtn:SetOn(state.wish)
+        local on = state.wish and true or false
+        win.wishSearch:SetShown(on); win.wishSlot:SetShown(on); win.wishDone:SetShown(on); win.wishViewBtn:SetShown(on)
+        for _, t in ipairs(win.tabs) do t:SetShown(not on) end
+        if on then return UpdateWishHeader() end
+        for _, b in ipairs(win.wishSpecs or {}) do b:Hide() end
+        win.chipUsable:ClearAllPoints()
+        win.chipUsable:SetPoint("RIGHT", win.chipOwned, "LEFT", -6, 0)
+    end
     local d = FDJ.DB[state.dungeon]
     if not d then return end
     win.hIcon:SetTexture(d.icon or BOSS_ICON)
@@ -1886,6 +2459,7 @@ end
 local function UpdateContent(keepScroll)
     local d = FDJ.DB[state.dungeon]
     local L = win.content
+    if state.wish and win.wishBtn then L:SetItems(WishItems(), keepScroll); return end
     if not d then L:SetItems({}); return end
     local needle = Needle()
     local width = L:GetWidth()
@@ -1926,6 +2500,7 @@ function SelectDungeon(name)
     if not FDJ.DB[name] then return end
     state.dungeon = name
     state.boss = nil
+    state.wish, state.wishAdd = nil, nil
     Refresh()
 end
 
@@ -2028,6 +2603,26 @@ local function Build()
         end)
     end)
     win.search = search
+
+    -- Wishlist page (Loot wishlist module): its button here, its controls on the tab bar below
+    if JQ.Wishlist and JQ.Wishlist.On() then
+        win.wishBtn = FlatButton(win, "Wishlist", 76, 20)
+        win.wishBtn:SetPoint("RIGHT", search, "LEFT", -10, 0)
+        win.wishBtn:SetScript("OnClick", function()
+            state.wish = (not state.wish) or nil
+            state.wishAdd = nil
+            if win.wishSearch then win.wishSearch:SetText("") end
+            Refresh()
+        end)
+        win.wishBtn:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+            GameTooltip:SetText("Wishlist", 1, 1, 1)
+            GameTooltip:AddLine("The drops you want, ranked per gear slot. You're alerted when one drops.", 0.85, 0.85, 0.88, true)
+            GameTooltip:Show()
+        end)
+        win.wishBtn:SetScript("OnLeave", HideTip)
+        JQ.Wishlist.OnChange(function() Refresh("content", true) end)
+    end
 
     -- Sidebar
     local side = CreateFrame("Frame", nil, win)
@@ -2165,9 +2760,79 @@ local function Build()
         Refresh("content")
     end)
 
+    -- Wishlist page: search for drops to add, the slot being added to, and back to the list
+    if win.wishBtn then
+        local ws = CreateFrame("EditBox", nil, tabBar)
+        ws:SetSize(180, 22)
+        ws:SetPoint("LEFT", 2, 1)
+        ws:SetAutoFocus(false)
+        ws:SetTextInsets(8, 8, 0, 0)
+        SetF(ws, 12)
+        Fill(ws, { 0, 0, 0, 0.5 })
+        Border(ws)
+        local wsHint = Text(ws, 12, 0.45, 0.45, 0.5)
+        wsHint:SetPoint("LEFT", 8, 0)
+        wsHint:SetText("Item name or item ID to add")
+        ws:SetScript("OnEscapePressed", function(self)
+            if self:GetText() ~= "" then self:SetText("") else self:ClearFocus() end
+        end)
+        ws:SetScript("OnEnterPressed", ws.ClearFocus)
+        local wsPending
+        ws:SetScript("OnTextChanged", function(self)
+            wsHint:SetShown(self:GetText() == "")
+            if wsPending then wsPending:Cancel() end
+            wsPending = C_Timer.NewTimer(0.15, function()
+                wsPending = nil
+                Refresh("content")
+            end)
+        end)
+        ws:Hide()
+        win.wishSearch = ws
+        win.wishSlot = FlatButton(tabBar, "Any slot", 96, 22)
+        win.wishSlot:SetPoint("LEFT", ws, "RIGHT", 6, 0)
+        win.wishSlot:SetScript("OnClick", function()
+            state.wishAdd = nil
+            Refresh("content")
+        end)
+        win.wishSlot:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText(state.wishAdd and ("Adding to " .. state.wishAdd) or "Any slot", 1, 1, 1)
+            GameTooltip:AddLine(state.wishAdd and "Only this slot's drops are listed. Click to search every slot."
+                or "Every slot's drops are listed: each goes on its own slot's list.", 0.85, 0.85, 0.88, true)
+            GameTooltip:Show()
+        end)
+        win.wishSlot:SetScript("OnLeave", HideTip)
+        win.wishSlot:Hide()
+        win.wishDone = FlatButton(tabBar, "Back to my list", 104, 22)
+        win.wishDone:SetPoint("LEFT", win.wishSlot, "RIGHT", 6, 0)
+        win.wishDone:SetScript("OnClick", function()
+            state.wishAdd = nil
+            ws:SetText("")
+            ws:ClearFocus()
+            Refresh("content")
+        end)
+        win.wishDone:Hide()
+        -- my list per slot, or the dungeons ranked by what they still hold for me
+        win.wishViewBtn = FlatButton(tabBar, "Dungeons by value", 130, 22)
+        win.wishViewBtn:SetPoint("RIGHT", tabBar, "RIGHT", 0, 1)
+        win.wishViewBtn:SetScript("OnClick", function()
+            state.wishView = state.wishView ~= "dungeons" and "dungeons" or nil
+            Refresh("content")
+        end)
+        win.wishViewBtn:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText("Dungeons by value", 1, 1, 1)
+            GameTooltip:AddLine("Ranks the dungeons by the wishlist picks you still need from them: BIS counts 5, a #1 pick 3, #2 2, lower picks 1. What you already have, or have a higher pick for, doesn't count. Click a heading to sort.", 0.85, 0.85, 0.88, true)
+            GameTooltip:Show()
+        end)
+        win.wishViewBtn:SetScript("OnLeave", HideTip)
+        win.wishViewBtn:Hide()
+    end
+
     -- Content list
     win.content = NewList(main, {
         boss = BossRow, header = HeaderRow, cards = CardRow, quest = QuestRow, empty = EmptyRow,
+        wishhead = WishHeadRow, wish = WishRow, wdhead = WishDungHeadRow, wdung = WishDungRow,
     })
     win.content:SetPoint("TOPLEFT", tabBar, "BOTTOMLEFT", 0, -8)
     win.content:SetPoint("BOTTOMRIGHT", main, "BOTTOMRIGHT", -8, 8)
@@ -2255,6 +2920,7 @@ JQ.byKey[KEY].onLoad = function()
     state.tab = state.tab or "bosses"
     state.openQuests = {}     -- expanded quests: per session only
     state.boss = nil
+    state.wish, state.wishAdd = nil, nil
 
     if EllesmereUI and EllesmereUI.RegisterSkin then
         EllesmereUI.RegisterSkin("JaseTools Dungeon Journal", function(facade) S = facade end)

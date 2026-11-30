@@ -677,7 +677,8 @@ end
 --  Events and hooks
 -------------------------------------------------------------------------------
 local function OnSystem(msg)
-    if not On() or type(msg) ~= "string" then return end
+    -- (the game may hand chat lines to addons as secret strings: those can't be read)
+    if not On() or (issecretvalue and issecretvalue(msg)) or type(msg) ~= "string" then return end
     local name = SOLD_MSG and msg:match(SOLD_MSG)
     if name then return SaleHint(Plain(name)) end
     name = EXPIRED_MSG and msg:match(EXPIRED_MSG)

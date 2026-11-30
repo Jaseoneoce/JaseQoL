@@ -2,6 +2,21 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.14.0 - 2026-11-30
+
+### New
+- **Loot wishlist** - a ranked list of the gear you want, per slot and per spec, like a best-in-slot sheet. Right-click any loot card in the Dungeon Journal (new view) to add it; the **Wishlist** button opens the page, where each slot has its picks with Up / Down, a **BIS** mark and **+ Add** with a search over every dungeon's drops. Items that aren't dungeon drops can be added by item ID or name.
+- **Wishlist drop alert** - when a wishlist item comes up for a loot roll, or is in a loot window you open, a chat line, an on-screen warning and a sound say where it is on your list and whether to roll Need: your BIS, your #1, a lower pick, or no need because you already have a better one. Every spec's list is checked.
+- **Wishlist on the character sheet** - gear you're wearing that is on the picked spec's list shows its rank (#2) or BIS in the corner of its slot.
+- **Wishlist: Dungeons by value** - ranks the dungeons by the picks you still need from them (BIS 5, #1 3, #2 2, lower 1), with items, BIS and #1 counts. Click a heading to sort, click a dungeon to open its loot. What you own, or own a better pick or the BIS for, doesn't count.
+- **Wishlist: vendor sources** - opening a vendor that sells a wishlist item saves the vendor, zone and cost as that item's source, for every character.
+- **Professions window: My stock** - a toggle next to Can make and Skill ups. On, materials you and your alts already have count as free, so the profit of a craft is what it sells for less only what you'd still buy.
+
+### Fixed
+- **Plans see what you buy at the auction house again** - the game now hides the "You won an auction" chat line from addons, so the plan never counted a purchase and said "Nothing from the buy list was bought". Purchases are now picked up from the buy itself.
+- **A plan no longer disappears once its materials are in** - it stays, with what's left to make, until the last item is made.
+- The sales ledger no longer logs an error on every system chat line the game hides from addons.
+
 ## v1.13.1 - 2026-11-29
 
 ### Changed

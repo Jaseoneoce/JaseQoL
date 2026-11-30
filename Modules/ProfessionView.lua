@@ -391,12 +391,43 @@ end
 -- whichever is cheaper): cost or nil when nothing is priced, and how many
 -- materials had no price. Kept until the next refresh.
 local costCache = {}
+
+-- "My stock" (db.ownStock): materials you already have - this character's and
+-- your alts' bags, bank and mail - count as free, so a craft only costs what
+-- would still be bought. Short(id, qty) = how many of qty that doesn't cover.
+local ownStock
+local function Short(id, qty)
+    if not db.ownStock then return qty end
+    if not ownStock then
+        ownStock = {}
+        local R = JQ.Requests
+        if R and R.Holdings and JQ.Alts then
+            local me = JQ.Alts.MyName()
+            local realm = JQ.Alts.RealmTable() or {}
+            local faction = realm[me] and realm[me].faction
+            local function add(...)
+                for _, t in ipairs({ ... }) do
+                    for iid, n in pairs(t or {}) do ownStock[iid] = (ownStock[iid] or 0) + n end
+                end
+            end
+            add(R.Holdings(me))
+            -- alts that can mail it over (same faction), as last recorded
+            for name, data in pairs(realm) do
+                if name ~= me and (not faction or not data.faction or data.faction == faction) then
+                    add(data.bags, data.bank, data.mail)
+                end
+            end
+        end
+    end
+    return math.max(0, qty - (ownStock[id] or 0))
+end
+
 local function RecipeCost(r)
     local c = costCache[r.id]
     if c then return c.cost, c.unpriced end
     local total, unpriced, priced = 0, 0, 0
     for _, g in ipairs(r.reagents) do
-        local cost, how = BestCost(g.id, g.per, 0, {})
+        local cost, how = BestCost(g.id, Short(g.id, g.per), 0, {})
         if how == "vendor" then
             -- no auction price counted
         elseif cost then
@@ -461,9 +492,19 @@ local function CostLines(r, n, rows)
     -- what it makes
     local worth = r.out and JQ.CostToBuy and JQ.CostToBuy(r.out, r.per * n)
     if worth and all > 0 and unpriced == 0 then
-        local diff = worth - all
-        lines[#lines + 1] = ("Sells for about |cffffffff%s|r: |cff%s%s %s|r"):format(Gold(worth),
-            diff >= 0 and "59d959" or "ff7070", diff >= 0 and "profit" or "loss", Gold(math.abs(diff)))
+        local spend, note2 = all, ""
+        if db.ownStock then
+            -- only what this character's own stock doesn't cover is paid for
+            spend = 0
+            for _, g in ipairs(r.reagents) do
+                local c, how = BestCost(g.id, Short(g.id, g.per * n), 0, {})
+                if how ~= "vendor" and c then spend = spend + c end
+            end
+            note2 = "  |cff9e9ea8(your and your alts' stock counted as free)|r"
+        end
+        local diff = worth - spend
+        lines[#lines + 1] = ("Sells for about |cffffffff%s|r: |cff%s%s %s|r%s"):format(Gold(worth),
+            diff >= 0 and "59d959" or "ff7070", diff >= 0 and "profit" or "loss", Gold(math.abs(diff)), note2)
     end
     return lines
 end
@@ -1285,7 +1326,7 @@ local function Refresh()
     pending = false
     if not (win and win:IsShown()) then return end
     ReadRecipes()
-    costCache = {}
+    costCache, ownStock = {}, nil
     if not (selected and byID[selected]) then selected = recipes[1] and recipes[1].id or nil end
     RefreshHeader()
     win.list:SetItems(ListItems(), true)
@@ -1302,11 +1343,12 @@ end
 
 local SORT_LABEL = { desc = "Profit: high first", asc = "Profit: low first", gpd = "Gold a day: best" }
 
-local function Chip(parent, label, key)
-    local b = UI.Button(parent, label, 80, 20)
+local function Chip(parent, label, key, width, after)
+    local b = UI.Button(parent, label, width or 80, 20)
     b:SetScript("OnClick", function(self)
         db[key] = not db[key] or nil
         self:SetOn(db[key])
+        if after then after() end
         win.list:SetItems(ListItems())
     end)
     b:SetOn(db[key])
@@ -1333,13 +1375,27 @@ local function Build()
     left:SetPoint("TOPLEFT", 10, -58)
     left:SetPoint("BOTTOMLEFT", 10, 36)
     left:SetWidth(LEFT_W)
-    win.chipCan = Chip(left, "Can make", "canMake")
+    win.chipCan = Chip(left, "Can make", "canMake", 66)
     win.chipCan:SetPoint("TOPLEFT", 6, -6)
-    win.chipUps = Chip(left, "Skill ups", "skillUps")
+    win.chipUps = Chip(left, "Skill ups", "skillUps", 62)
     win.chipUps:SetPoint("LEFT", win.chipCan, "RIGHT", 4, 0)
+    -- profit with the materials you already have counted as free
+    win.chipOwn = Chip(left, "My stock", "ownStock", 62, function()
+        costCache, ownStock = {}, nil
+        RefreshDetail()
+    end)
+    win.chipOwn:SetPoint("LEFT", win.chipUps, "RIGHT", 4, 0)
+    win.chipOwn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Profit using my stock", 1, 1, 1)
+        GameTooltip:AddLine("On: materials you and your alts already have (bags, bank and mail) count as free, so profit is what a craft sells for less only what you'd still have to buy.", 0.9, 0.9, 0.9, true)
+        GameTooltip:AddLine("Off: every material is priced at the auction house, as if bought.", 0.9, 0.9, 0.9, true)
+        GameTooltip:Show()
+    end)
+    win.chipOwn:SetScript("OnLeave", UI.HideTip)
     -- sorting: the game's order with its headings, or one list by the profit of a craft
-    win.sortBtn = UI.Button(left, SORT_LABEL[db.sort] or "Sort: game order", 130, 20)
-    win.sortBtn:SetPoint("LEFT", win.chipUps, "RIGHT", 4, 0)
+    win.sortBtn = UI.Button(left, SORT_LABEL[db.sort] or "Sort: game order", 116, 20)
+    win.sortBtn:SetPoint("LEFT", win.chipOwn, "RIGHT", 4, 0)
     win.sortBtn:SetOn(db.sort ~= nil)
     win.sortBtn:SetScript("OnClick", function(self)
         local advisor = JQ.Market and JQ.Market.On()
@@ -1383,7 +1439,7 @@ local function Build()
             -- gold: what one craft costs in materials, and what it sells for
             local cost, unpriced = RecipeCost(r)
             if cost then
-                GameTooltip:AddDoubleLine("Materials for one craft", Gold(cost), 0.9, 0.9, 0.9, 1, 1, 1)
+                GameTooltip:AddDoubleLine(db.ownStock and "Still to buy for one craft" or "Materials for one craft", Gold(cost), 0.9, 0.9, 0.9, 1, 1, 1)
                 local worth = JQ.CostToBuy and JQ.CostToBuy(r.out, r.per)
                 if worth then
                     GameTooltip:AddDoubleLine(r.per > 1 and ("Sells for (%d made)"):format(r.per) or "Sells for", Gold(worth), 0.9, 0.9, 0.9, 1, 1, 1)

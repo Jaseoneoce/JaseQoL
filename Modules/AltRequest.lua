@@ -2688,10 +2688,18 @@ local function CheckCollected()
             if (mail[id] or 0) > 0 then return end
         end
     end
-    if r.own and next(r.own) then
-        -- the mail is in; the bank run is still to do
+    local hasOwn, hasMake = r.own and next(r.own), r.make and next(r.make)
+    if hasOwn or hasMake then
+        -- the mail is in; the bank run and what's to be made stay on the plan.
+        -- What alts sent of something to be made is in hand now: it goes into
+        -- that item's starting count, as r.done no longer says so (MakeLeft).
+        for id, m in pairs(r.make or {}) do
+            for _, sent in pairs(r.done) do m.base = (m.base or 0) + (sent[id] or 0) end
+        end
         r.done = nil
-        JQ.Print("Everything sent has been collected. Your own bank run is still on the plan.")
+        JQ.Print(hasOwn and "Everything sent has been collected. Your own bank run is still on the plan."
+            or "All the materials are in. What's left to make is still on the plan.")
+        QueueMini()
         return
     end
     FinishRequest("Request finished: everything has been collected.")
@@ -3592,33 +3600,110 @@ local function HasJobs() return #MyJobs() > 0 end
 -- bought and what's still to buy (the plan drops what's bought by itself).
 local questQueued, ahBefore = false, nil
 
--- "You won an auction for Mithril Ore (x7)": it's in the mailbox now. Put it in
+-- Something was bought at the auction house: it's in the mailbox now. Put it in
 -- this character's recorded mail, so the plan counts it as bought straight away.
-local WON = ERR_AUCTION_WON_S and ("^" .. ERR_AUCTION_WON_S:gsub("([%(%)%.%-%+%*%?%[%]%^%$])", "%%%1"):gsub("%%s", "(.+)") .. "$") or nil
-local function IDForName(name)
-    local lower = name:lower()
-    local me = Alts.MyName()
-    local toBuy = BuyList(me)
-    for id in pairs(toBuy or {}) do
-        if ItemName(id):lower() == lower then return id end
-    end
-    local id = NameIndex()[lower]
-    if id then return id end
-    local ok, _, link = pcall(ItemInfoFn, name)
-    return ok and link and tonumber(link:match("item:(%d+)")) or nil
-end
-local function AuctionWon(msg)
-    if not (WON and type(msg) == "string") then return end
-    local what = msg:match(WON)
-    if not what then return end
-    local n = tonumber(what:match("%(x(%d+)%)%s*$")) or 1
-    local name = what:gsub("%s*%(x%d+%)%s*$", "")
-    local id = IDForName(name)
-    if not id then return end
+-- (Not read from the "You won an auction" chat line: the game hands that to
+-- addons as a secret string that can't be looked into. The purchase itself is
+-- watched instead.)
+local function IsSecret(v) return issecretvalue ~= nil and issecretvalue(v) or false end
+local function Bought(id, n)
+    if IsSecret(id) or IsSecret(n) or type(id) ~= "number" then return end
+    n = tonumber(n) or 1
+    if n <= 0 then return end
     Alts.AddMail(Alts.MyName(), { [id] = n })
     QueueMini()
     if win and win:IsShown() then win:Refresh() end
 end
+
+local buysHooked = false
+local buyCommodity          -- { id, n }: the commodity purchase just confirmed
+local buyAuction = {}       -- [auctionID] = { id, n }: buyouts waiting for the game's "done"
+local buyClassic = {}       -- { {id, n, paid, money, at}, ... }: old-style buyouts, counted once the gold has left
+local function HookBuys()
+    if buysHooked or not hooksecurefunc then return end
+    buysHooked = true
+    local AH = C_AuctionHouse
+    if AH and AH.ConfirmCommoditiesPurchase then
+        hooksecurefunc(AH, "ConfirmCommoditiesPurchase", function(itemID, quantity)
+            if IsSecret(itemID) or IsSecret(quantity) then return end
+            buyCommodity = { id = itemID, n = quantity }
+        end)
+    end
+    if AH and AH.PlaceBid then
+        hooksecurefunc(AH, "PlaceBid", function(auctionID, bid)
+            if IsSecret(auctionID) or IsSecret(bid) then return end
+            pcall(function()
+                local info = AH.GetAuctionInfoByID and AH.GetAuctionInfoByID(auctionID)
+                local key = info and info.itemKey
+                if not (key and key.itemID) then return end
+                local qty, buyout = nil, info.buyoutAmount
+                local count = AH.GetNumItemSearchResults and AH.GetNumItemSearchResults(key) or 0
+                for i = 1, count do
+                    local r = AH.GetItemSearchResultInfo(key, i)
+                    if r and r.auctionID == auctionID then qty, buyout = r.quantity, r.buyoutAmount or buyout; break end
+                end
+                -- a buyout only: a bid may still be outbid
+                if buyout and buyout > 0 and bid and bid >= buyout then
+                    buyAuction[auctionID] = { id = key.itemID, n = qty or info.quantity or 1 }
+                end
+            end)
+        end)
+    end
+    if PlaceAuctionBid and GetAuctionItemInfo then
+        hooksecurefunc("PlaceAuctionBid", function(listType, index, bid)
+            pcall(function()
+                local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID = GetAuctionItemInfo(listType, index)
+                local money = GetMoney and GetMoney()
+                if IsSecret(itemID) or IsSecret(count) or IsSecret(buyout) or IsSecret(bid) or IsSecret(money) then return end
+                if itemID and money and buyout and buyout > 0 and bid and bid >= buyout then
+                    buyClassic[#buyClassic + 1] = { id = itemID, n = count or 1, paid = buyout, money = money, at = GetTime() }
+                end
+            end)
+        end)
+    end
+end
+
+-- Old-style buyouts: the gold leaving your bags is what says it went through.
+local function ClassicPaid()
+    if #buyClassic == 0 or not GetMoney then return end
+    local now, t = GetMoney(), GetTime()
+    if IsSecret(now) then return end
+    while buyClassic[1] do
+        local p = buyClassic[1]
+        if p.money - now >= p.paid then
+            table.remove(buyClassic, 1)
+            Bought(p.id, p.n)
+            local nxt = buyClassic[1]
+            if nxt then nxt.money = math.min(nxt.money, p.money - p.paid) end
+        elseif t - p.at > 10 then
+            table.remove(buyClassic, 1)
+        else
+            break
+        end
+    end
+end
+
+local function BuyEvent(event, a1, a2)
+    if event == "PLAYER_MONEY" then
+        ClassicPaid()
+    elseif event == "AUCTION_HOUSE_PURCHASE_COMPLETED" then
+        if IsSecret(a1) then return end
+        local b = buyAuction[a1]
+        if b then
+            buyAuction[a1] = nil
+            Bought(b.id, b.n)
+        end
+    elseif event == "COMMODITY_PURCHASE_SUCCEEDED" or event == "COMMODITY_PURCHASED" then
+        -- (clients differ in which of the two they send: the first one counts it, once)
+        local b = buyCommodity
+        buyCommodity = nil
+        if b then Bought(b.id, b.n) end
+    elseif event == "COMMODITY_PURCHASE_FAILED" then
+        buyCommodity = nil
+    end
+end
+local BUY_EVENTS = { PLAYER_MONEY = true, AUCTION_HOUSE_PURCHASE_COMPLETED = true, COMMODITY_PURCHASE_SUCCEEDED = true,
+    COMMODITY_PURCHASED = true, COMMODITY_PURCHASE_FAILED = true }
 local function AHOpened()
     local me = Alts.MyName()
     local toBuy = BuyList(me)
@@ -3741,9 +3826,10 @@ ev:SetScript("OnEvent", function(_, event, ...)
                 if win and win:IsShown() then win:Refresh() end
             end)
         end
-    elseif event == "CHAT_MSG_SYSTEM" then
-        JQ.Try("requests: auction won", AuctionWon, ...)
+    elseif BUY_EVENTS[event] then
+        JQ.Try("requests: auction bought", BuyEvent, event, ...)
     elseif event == "AUCTION_HOUSE_SHOW" then
+        HookBuys()
         JQ.Try("requests: buy list at the auction house", AHOpened)
     elseif event == "AUCTION_HOUSE_CLOSED" then
         C_Timer.After(0.5, function() JQ.Try("requests: what you bought", AHClosed) end)
@@ -3848,9 +3934,12 @@ JQ.byKey[KEY].onLoad = function()
         "CRAFT_SHOW", "CRAFT_CLOSE", "CRAFT_UPDATE", "MAIL_SHOW", "MAIL_CLOSED", "MAIL_INBOX_UPDATE", "MAIL_SEND_SUCCESS", "MAIL_FAILED",
         "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_FAILED",
         "BANKFRAME_OPENED", "BANKFRAME_CLOSED", "BAG_UPDATE_DELAYED", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW",
-        "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "QUEST_LOG_UPDATE", "CHAT_MSG_SYSTEM" }) do
+        "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "QUEST_LOG_UPDATE",
+        "PLAYER_MONEY", "AUCTION_HOUSE_PURCHASE_COMPLETED", "COMMODITY_PURCHASE_SUCCEEDED", "COMMODITY_PURCHASED",
+        "COMMODITY_PURCHASE_FAILED" }) do
         pcall(ev.RegisterEvent, ev, e)
     end
+    HookBuys()
     Alts.OnChange(function()
         if win and win:IsShown() then win:Refresh() end
         QueueMini()
@@ -4173,7 +4262,7 @@ JQ.Requests = {
 JQ._AltRequest = { Breakdown = Breakdown, ScanRecipes = ScanRecipes, IsVendor = IsVendor, Plan = Plan, MyJobs = MyJobs, AddRequest = AddRequest, Remaining = Remaining,
     PullFromBank = PullFromBank, StartSend = StartSend, Rows = Rows, FillableCrates = FillableCrates,
     MailWants = MailWants, BankPulls = BankPulls, AutoRun = AutoRun, MakeNow = MakeNow, MakePrepare = MakePrepare,
-    MakeLeft = MakeLeft, GoalLeft = GoalLeft, TidyOwn = TidyOwn, AuctionWon = function(m) return AuctionWon(m) end,
+    MakeLeft = MakeLeft, GoalLeft = GoalLeft, TidyOwn = TidyOwn, Bought = function(id, n) return Bought(id, n) end,
     NextMake = function(w) return NextMake(w) end, AHOpened = function() return AHOpened() end, AHClosed = function() return AHClosed() end, MiniLines = function() return MiniLines() end, QuestRows = function() return QuestPlanRows() end,
     Making = function() return making end, StartMaking = StartMaking, CastEvent = CastEvent,
     BarFrame = function() return craftBar end,
