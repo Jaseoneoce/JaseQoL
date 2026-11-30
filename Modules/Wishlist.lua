@@ -284,6 +284,114 @@ function W.Points(entry, rank)
 end
 
 -------------------------------------------------------------------------------
+--  Toast: a small card near the top of the screen for a wishlist drop - the
+--  item's icon and name, where it is on the list, and the verdict. Up to
+--  three stack downwards; each fades after a while, or on a click.
+-------------------------------------------------------------------------------
+local TOAST_W, TOAST_H, TOAST_TIME, TOAST_MAX = 360, 58, 10, 3
+local toasts = {}   -- the cards, top one first
+local shown = {}    -- the ones on screen, in the order they came up
+
+local function PlaceToasts()
+    for i, t in ipairs(shown) do
+        t:ClearAllPoints()
+        t:SetPoint("TOP", UIParent, "TOP", 0, -150 - (i - 1) * (TOAST_H + 6))
+    end
+end
+
+local function HideToast(t)
+    t:Hide()
+    for i, s in ipairs(shown) do
+        if s == t then table.remove(shown, i); break end
+    end
+    PlaceToasts()
+end
+
+local function NewToast()
+    local t = CreateFrame("Button", nil, UIParent)
+    t:SetSize(TOAST_W, TOAST_H)
+    t:SetFrameStrata("HIGH")
+    t.bg = t:CreateTexture(nil, "BACKGROUND")
+    t.bg:SetAllPoints()
+    t.bg:SetColorTexture(0.045, 0.045, 0.05, 0.94)
+    t.edge = t:CreateTexture(nil, "BORDER")       -- the coloured strip down the left: green = roll Need
+    t.edge:SetPoint("TOPLEFT"); t.edge:SetPoint("BOTTOMLEFT"); t.edge:SetWidth(3)
+    t.icon = t:CreateTexture(nil, "ARTWORK")
+    t.icon:SetSize(40, 40)
+    t.icon:SetPoint("LEFT", 12, 0)
+    t.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    local function text(size)
+        local fs = t:CreateFontString(nil, "OVERLAY")
+        fs:SetFont(STANDARD_TEXT_FONT, size, "")
+        fs:SetShadowOffset(1, -1)
+        fs:SetJustifyH("LEFT")
+        fs:SetWordWrap(false)
+        return fs
+    end
+    t.title = text(10)
+    t.title:SetPoint("TOPLEFT", t.icon, "TOPRIGHT", 10, 1)
+    t.title:SetTextColor(1, 0.82, 0.2)
+    t.name = text(13)
+    t.name:SetPoint("TOPLEFT", t.title, "BOTTOMLEFT", 0, -2)
+    t.name:SetPoint("RIGHT", -10, 0)
+    t.line = text(11)
+    t.line:SetPoint("BOTTOMLEFT", t.icon, "BOTTOMRIGHT", 10, -1)
+    t.line:SetPoint("RIGHT", -10, 0)
+    t:SetScript("OnClick", function(self) HideToast(self) end)
+    t:SetScript("OnUpdate", function(self, elapsed)
+        self.left = (self.left or 0) - elapsed
+        if self.left <= 0 then
+            HideToast(self)
+        elseif self.left < 1 then
+            self:SetAlpha(self.left)
+        end
+    end)
+    t:Hide()
+    return t
+end
+
+local IconFn = (C_Item and C_Item.GetItemIconByID) or GetItemIcon
+-- entry = the wishlist pick; what = "your BIS for Head, Holy"; verdict = the coloured advice
+function W.Toast(entry, what, verdict, need)
+    if not (CreateFrame and UIParent) then return end
+    local t
+    for _, c in ipairs(toasts) do
+        if not c:IsShown() then t = c; break end
+    end
+    if not t then
+        if #toasts < TOAST_MAX then
+            t = NewToast()
+            toasts[#toasts + 1] = t
+        else
+            t = shown[1]          -- all three are up: the oldest makes way
+            HideToast(t)
+        end
+    end
+    local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[entry.q or 1]
+    t.title:SetText("WISHLIST DROP")
+    t.name:SetText(tostring(entry.name or ("item " .. tostring(entry.id))))
+    t.name:SetTextColor(c and c.r or 1, c and c.g or 1, c and c.b or 1)
+    t.line:SetText(what:gsub("^%l", string.upper) .. ": " .. verdict)
+    t.line:SetTextColor(0.9, 0.9, 0.92)
+    if need then t.edge:SetColorTexture(0.35, 0.85, 0.35, 1) else t.edge:SetColorTexture(0.5, 0.5, 0.55, 1) end
+    local ok, icon = pcall(IconFn or function() end, entry.id)
+    t.icon:SetTexture((ok and icon) or 134400)
+    t.left = TOAST_TIME
+    t:SetAlpha(1)
+    shown[#shown + 1] = t
+    PlaceToasts()
+    t:Show()
+end
+
+-- /jwishtoast: a sample toast, to see what a drop looks like
+if SlashCmdList then
+    SLASH_JASEQOLWISHTOAST1 = "/jwishtoast"
+    SlashCmdList.JASEQOLWISHTOAST = function()
+        W.Toast({ id = 2319, name = "Sample wishlist item", q = 3 }, "your BIS for Head", "|cff59d959roll NEED|r", true)
+    end
+end
+
+-------------------------------------------------------------------------------
 --  Alerts
 -------------------------------------------------------------------------------
 local alerted = {}   -- [id] = GetTime() of the last alert (a roll and the loot window both see a drop)
@@ -327,10 +435,8 @@ local function Alert(id, link)
         verdict = "|cff59d959roll NEED|r |cff9e9ea8(nothing higher on your list yet)|r"
     end
     JQ.Print(("|cffffd233WISHLIST DROP|r %s - %s: %s"):format(item, what, verdict))
-    if RaidNotice_AddMessage and RaidWarningFrame then
-        pcall(RaidNotice_AddMessage, RaidWarningFrame, ("Wishlist: %s - %s: %s"):format(item, what, verdict),
-            (ChatTypeInfo and ChatTypeInfo.RAID_WARNING) or { r = 1, g = 0.82, b = 0.2 })
-    end
+    local need = not have and not better
+    JQ.Try("wishlist: toast", W.Toast, e, what, verdict, need)
     if PlaySound then pcall(PlaySound, (SOUNDKIT and SOUNDKIT.RAID_WARNING) or 8959, "Master") end
 end
 

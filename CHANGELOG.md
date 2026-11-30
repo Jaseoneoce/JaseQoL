@@ -2,6 +2,11 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.14.1 - 2026-11-30
+
+### Changed
+- **Wishlist drop alert is a toast** - a small card near the top of the screen with the item's icon, its name, where it is on your list and whether to roll Need (a green edge means Need). It fades after ten seconds or on a click, and up to three stack. It replaces the raid-warning text; the chat line and sound stay. `/jwishtoast` shows a sample.
+
 ## v1.14.0 - 2026-11-30
 
 ### New
