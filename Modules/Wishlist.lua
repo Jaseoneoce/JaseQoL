@@ -273,8 +273,8 @@ function W.Verdict(id, spec)
 end
 
 -- Still worth getting: on the list, not owned, and not beaten by higher picks you have.
-function W.Needed(id)
-    local slot, _, _, better = W.Verdict(id)
+function W.Needed(id, spec)
+    local slot, _, _, better = W.Verdict(id, spec)
     return slot ~= nil and not better and not W.Owned(id)
 end
 
@@ -635,6 +635,205 @@ ev:SetScript("OnEvent", function(_, event, a1)
 end)
 for _, e in ipairs({ "START_LOOT_ROLL", "LOOT_OPENED", "MERCHANT_SHOW", "PLAYER_LOGIN", "PLAYER_EQUIPMENT_CHANGED" }) do pcall(ev.RegisterEvent, ev, e) end
 W._OnMerchant = OnMerchant
+
+-------------------------------------------------------------------------------
+--  Dungeon tracker: the Dungeon Journal's in-dungeon window (its boss
+--  portraits) gets a panel underneath listing, boss by boss, the wishlist
+--  picks you still need from this dungeon, and a small count on each
+--  portrait. Nothing of the journal's is changed: the panel is our own frame
+--  hung under its window, redrawn after each of its updates (once a second).
+--  Its own switch: "Wishlist in the dungeon tracker".
+-------------------------------------------------------------------------------
+local TRACK_KEY = "wishlistTracker"
+JQ.AddModule({
+    key = TRACK_KEY,
+    label = "Wishlist in the dungeon tracker",
+    description = "In a dungeon, the Dungeon Journal's boss tracker gets a list underneath of the wishlist picks you still need from each boss, and a count on each boss portrait.",
+    default = true,
+})
+
+local trackPanel
+local trackVersion = 0          -- goes up when the wishlist changes
+local trackCache = {}           -- { dungeon, version, bosses = { {name, items = {...}}, ... } }
+W.OnChange(function() trackVersion = trackVersion + 1 end)
+
+-- { {name = boss, items = { {id, name, q, rank, bis, spec}, ... }}, ... } in the journal's boss order
+local function TrackBosses(FDJ, dungeon)
+    if trackCache.dungeon == dungeon and trackCache.version == trackVersion then return trackCache.bosses end
+    local d = FDJ.DB and FDJ.DB[dungeon]
+    local picked, specs = W.Spec(), W.Specs()
+    local out = {}
+    for _, b in ipairs((d and d.bosses) or {}) do
+        if type(b) == "table" and type(b.name) == "string" then
+            local items, seen = {}, {}
+            local function take(loot)
+                for _, it in ipairs(type(loot) == "table" and loot or {}) do
+                    local id = it[1]
+                    if type(id) == "number" and not seen[id] then
+                        -- the picked spec's list first, then the others (named)
+                        for pass = 1, 2 do
+                            for _, s in ipairs(specs) do
+                                if (pass == 1) == (s == picked) and not seen[id] then
+                                    local slot, rank, _, e = W.Find(id, s)
+                                    if slot then
+                                        seen[id] = true
+                                        items[#items + 1] = { id = id, name = it[2] or e.name, q = it[4] or e.q, rank = rank,
+                                            bis = e.bis, spec = s ~= picked and s or nil, forSpec = s }
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            take(b.loot); take(b.probableLoot)
+            if #items > 0 then
+                table.sort(items, function(x, y)
+                    if (x.bis and 1 or 0) ~= (y.bis and 1 or 0) then return x.bis ~= nil end
+                    if x.rank ~= y.rank then return x.rank < y.rank end
+                    return tostring(x.name) < tostring(y.name)
+                end)
+                out[#out + 1] = { name = b.name, items = items }
+            end
+        end
+    end
+    trackCache.dungeon, trackCache.version, trackCache.bosses = dungeon, trackVersion, out
+    return out
+end
+
+local function TrackLine(panel, i)
+    local line = panel.lines[i]
+    if line then return line end
+    line = CreateFrame("Button", nil, panel)
+    line:SetHeight(14)
+    line.text = line:CreateFontString(nil, "OVERLAY")
+    line.text:SetFont(STANDARD_TEXT_FONT, 11, "")
+    line.text:SetShadowOffset(1, -1)
+    line.text:SetJustifyH("LEFT")
+    line.text:SetWordWrap(false)
+    line.text:SetAllPoints()
+    line:SetScript("OnEnter", function(self)
+        if not self.itemID then return end
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:SetItemByID(self.itemID)
+        GameTooltip:Show()
+    end)
+    line:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    panel.lines[i] = line
+    return line
+end
+
+local function ClearBadges(t)
+    for _, f in ipairs((t and t.portraits) or {}) do
+        if f.jqWish then f.jqWish:SetText("") end
+    end
+end
+
+local function UpdateTrackPanel()
+    local FDJ = _G.ForeverDungeonJournal_NS
+    local t = _G.ForeverDungeonJournalRunTracker
+    if not (FDJ and t) then return end
+    local dungeon = t.run and t.run.dungeon
+    if not (t:IsShown() and JaseQoLDB and W.On() and JQ.IsEnabled(TRACK_KEY) and type(dungeon) == "string") then
+        if trackPanel then trackPanel:Hide() end
+        ClearBadges(t)
+        return
+    end
+    -- which bosses are down, and their portraits (for the counts)
+    local killed, portrait = {}, {}
+    for _, f in ipairs(t.portraits or {}) do
+        if f:IsShown() and type(f.boss) == "table" and type(f.boss.name) == "string" then
+            portrait[f.boss.name] = f
+            if f.kill then killed[f.boss.name] = true end
+        end
+    end
+    ClearBadges(t)
+    -- what is still needed, boss by boss
+    local rows = {}
+    for _, b in ipairs(TrackBosses(FDJ, dungeon)) do
+        local need, bis = {}, false
+        for _, it in ipairs(b.items) do
+            if W.Needed(it.id, it.forSpec) then
+                need[#need + 1] = it
+                if it.bis then bis = true end
+            end
+        end
+        if #need > 0 then
+            rows[#rows + 1] = { name = b.name, items = need, dead = killed[b.name] }
+            local f = portrait[b.name]
+            if f then
+                if not f.jqWish then
+                    f.jqWish = f:CreateFontString(nil, "OVERLAY")
+                    f.jqWish:SetFont(STANDARD_TEXT_FONT, 12, "OUTLINE")
+                    f.jqWish:SetPoint("BOTTOMRIGHT", 2, -2)
+                end
+                f.jqWish:SetText((bis and "|cff59d959" or "|cffffd233") .. #need .. "|r")
+            end
+        end
+    end
+    if #rows == 0 then
+        if trackPanel then trackPanel:Hide() end
+        return
+    end
+    local p = trackPanel
+    if not p or p:GetParent() ~= t then
+        p = CreateFrame("Frame", nil, t)
+        p.bg = p:CreateTexture(nil, "BACKGROUND")
+        p.bg:SetAllPoints()
+        p.bg:SetColorTexture(0.07, 0.065, 0.06, 0.88)
+        p.head = p:CreateFontString(nil, "OVERLAY")
+        p.head:SetFont(STANDARD_TEXT_FONT, 10, "")
+        p.head:SetPoint("TOPLEFT", 8, -6)
+        p.head:SetTextColor(1, 0.82, 0.2)
+        p.lines = {}
+        trackPanel = p
+    end
+    p:ClearAllPoints()
+    p:SetPoint("TOPLEFT", t, "BOTTOMLEFT", 0, -3)
+    p:SetPoint("TOPRIGHT", t, "BOTTOMRIGHT", 0, -3)
+    p.head:SetText("WISHLIST" .. (#W.Specs() > 1 and ("  |cff9e9ea8" .. W.Spec() .. "|r") or ""))
+    local n, y = 0, 20
+    local function put(text, indent, itemID, alpha)
+        n = n + 1
+        local line = TrackLine(p, n)
+        line:ClearAllPoints()
+        line:SetPoint("TOPLEFT", 8 + indent, -y)
+        line:SetPoint("RIGHT", -6, 0)
+        line.text:SetText(text)
+        line.itemID = itemID
+        line:EnableMouse(itemID ~= nil)
+        line:SetAlpha(alpha)
+        line:Show()
+        y = y + 14
+    end
+    for _, r in ipairs(rows) do
+        local alpha = r.dead and 0.45 or 1
+        put((r.dead and "|cff9e9ea8" or "|cffffffff") .. r.name .. (r.dead and "  (killed)" or "") .. "|r", 0, nil, alpha)
+        for _, it in ipairs(r.items) do
+            local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[it.q or 1]
+            put((it.bis and "|cff59d959BIS|r " or ("|cffffd233#" .. it.rank .. "|r "))
+                .. ((c and c.hex) or "|cffffffff") .. tostring(it.name) .. "|r"
+                .. (it.spec and ("  |cff9e9ea8" .. it.spec .. "|r") or ""), 10, it.id, alpha)
+        end
+        y = y + 3
+    end
+    for i = n + 1, #p.lines do p.lines[i]:Hide() end
+    p:SetHeight(y + 4)
+    p:Show()
+end
+W._UpdateTrackPanel = UpdateTrackPanel
+
+local trackHooked = false
+local function HookTracker()
+    local FDJ = _G.ForeverDungeonJournal_NS
+    if trackHooked or not (hooksecurefunc and type(FDJ) == "table" and type(FDJ.UpdateRunTracker) == "function") then return end
+    trackHooked = true
+    hooksecurefunc(FDJ, "UpdateRunTracker", function() JQ.Try("wishlist: dungeon tracker", UpdateTrackPanel) end)
+end
+local trackEv = CreateFrame("Frame")
+trackEv:SetScript("OnEvent", function() HookTracker() end)
+pcall(trackEv.RegisterEvent, trackEv, "PLAYER_LOGIN")
+pcall(trackEv.RegisterEvent, trackEv, "PLAYER_ENTERING_WORLD")
 
 -- for tests
 W._Alert = Alert

@@ -2,6 +2,11 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.15.0 - 2026-11-30
+
+### New
+- **Wishlist in the dungeon tracker** - in a dungeon, the Dungeon Journal's boss tracker gets a list underneath of the wishlist picks you still need from each boss (BIS or rank, hover for the item), and a count on each boss portrait, green when one is your BIS. Killed bosses stay listed, dimmed. Picks on your other specs' lists are shown with the spec. Its own switch, on by default.
+
 ## v1.14.1 - 2026-11-30
 
 ### Changed
