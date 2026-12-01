@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## AllowLoadGameType: camelot
 ## Title: |cff0cd29fJaseTools|r
-## Notes: XP colours and chat XP, Dungeon Journal view with a loot wishlist, alt inventory, mats and crates from alts, one-window professions with gold costs, craft and quest plans, Market advisor, BoE/quest/AH warnings, escort guard, Explore waypoints, skins. Each one can be switched on or off (/jq).
+## Notes: XP colours and chat XP, Dungeon Journal view with a loot wishlist, alt inventory, mats and crates from alts, one-window professions with gold costs, craft and quest plans, Market advisor, BoE/quest/AH warnings, escort guard, hand-in counter with rep bars, Explore waypoints, skins. Each one can be switched on or off (/jq).
 ## Author: jasone
 ## X-AI-Assisted: Built with AI assistance (Claude Code, Anthropic); directed and tested by Jase
 ## X-Website: https://github.com/Jaseoneoce/JaseQoL
@@ -35,6 +35,7 @@ Modules\QuestItemGuard.lua
 Modules\AHCopperWarn.lua
 Modules\AHDebug.lua
 Modules\EscortGuard.lua
+Modules\HandInCounter.lua
 Data\ExploreSpots.lua
 Modules\ExploreWaypoints.lua
 Modules\MastercraftSkin.lua

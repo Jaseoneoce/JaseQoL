@@ -2,6 +2,13 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.16.0 - 2026-12-02
+
+### New
+- **Hand-in counter** - `/jhandin` opens a small window that counts the items and currencies you pick: from your bags or currencies with **+ Add**, by dropping an item on it, or by ID for things you don't hold yet. Give a counter its hand-in size (say 8 beads a hand-in) and it shows how many hand-ins you hold, how many more you need for the next, and the reputation and XP they pay. Click a row to set items, rep and XP per hand-in and the faction; with **Update these when I hand in** ticked they are learned when you complete the quest.
+- **Reputation bars in the counter** - under the counters is a bar for each faction they hand in to, with your standing and the hand-ins in your bags drawn as a lighter stretch after the fill. **+ Add > Reputations** adds a bar for any other faction, so several reputations can be watched at once; right-click a bar you added to take it away.
+- **Hand-ins on the reputation bar** - for the faction you are watching, the hand-ins in your bags are drawn on EllesmereUI's reputation bar up to where it will be once they are handed in, with the count and rep on the bar and in its tooltip. Its own switch, on by default.
+
 ## v1.15.0 - 2026-11-30
 
 ### New

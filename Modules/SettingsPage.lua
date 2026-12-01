@@ -18,8 +18,9 @@ local UI = JQ.UI
 local GROUPS = {
     { "Experience", "XP in chat and XP colours", {
         { "xpChat", { "xpBreakdown", "xpMissedRested", "xpMissedFood" } }, "xpLevelColor" } },
-    { "Quests", "Quest items and escorts", {
-        "questItemGuard", "questBagCategory", "questPlan", { "escortGuard", { "escortAnnounce" } } } },
+    { "Quests", "Quest items, escorts and hand-ins", {
+        "questItemGuard", "questBagCategory", "questPlan", { "escortGuard", { "escortAnnounce" } },
+        { "handInCounter", { "handInRepBar" } } } },
     { "Dungeon Journal", "The new journal view and its skin", { "djOverhaul", "djSkin", "wishlist", "wishlistTracker" } },
     { "Exploring", "Legacy Challenges and the map", {
         { "exploreWaypoints", { "exploreShowZone", "exploreShowAll" } } } },
@@ -33,6 +34,7 @@ local GROUPS = {
 }
 local SLASH = {
     djOverhaul = "/jdj", altInventory = "/jinv", bankMail = "/jmats", ahDebug = "/jahlog", errorNotify = "/jq errors",
+    handInCounter = "/jhandin",
 }
 
 local win, db
