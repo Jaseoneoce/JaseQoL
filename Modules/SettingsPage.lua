@@ -28,13 +28,14 @@ local GROUPS = {
         { "altTracker", { "altTooltip", "altInventory", "bankMail", "altRequest", "requestMini" } } } },
     { "Professions", "The one-window professions view, plans and crafting", { "profView", "mcRequest", "planConfirm", { "planSubMats", { "planMakeCheaper" } }, "craftProgress" } },
     { "Selling & auction house", "Sell warnings, auction house help and the craft advisor", { "salesLedger", "boeGuard", "ahCopperWarn" } },
+    { "Specs & gear", "Dual spec with its gear set and UI profile", { "specSwap" } },
     { "Skins", "EllesmereUI look for other addons", { "mcSkin", "gosSkin" } },
     { "Buttons", "Where to open JaseTools from", { "hubButton", "minimapButton" } },
     { "Troubleshooting", "Error log and debug tools", { "errorNotify", "ahDebug" } },
 }
 local SLASH = {
     djOverhaul = "/jdj", altInventory = "/jinv", bankMail = "/jmats", ahDebug = "/jahlog", errorNotify = "/jq errors",
-    handInCounter = "/jhandin",
+    handInCounter = "/jhandin", specSwap = "/jspec",
 }
 
 local win, db

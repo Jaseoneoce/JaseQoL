@@ -2,6 +2,11 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.17.0 - 2026-12-02
+
+### New
+- **Spec swap** - `/jspec` opens a small window with a button for each of your two specs. Click the one you aren't in and JaseTools switches to it, then equips the gear set, switches to the EllesmereUI profile and sets the group role (tank, healer or damage) you picked for it. **Set up** in the window picks a gear set, a profile and a role for each spec; clicking the spec you are in puts them back on. They also follow a switch made from the talent window. The role is set while you are in a party or raid, and again when you join one. `/jspec swap` switches to the other spec.
+
 ## v1.16.1 - 2026-12-02
 
 ### New
