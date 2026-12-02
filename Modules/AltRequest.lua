@@ -379,6 +379,31 @@ local function MakeLeft(recipient)
     return out
 end
 
+-- Vendor items what's left to make still needs: { {id, n = to buy, need, have}, ... }
+-- by name. Vendor items are never requested from alts or put on the auction
+-- list, so this is the only place a plan counts them. (have: bags, bank and mail)
+local function VendorLeft(recipient, makes)
+    local need = {}
+    for _, m in ipairs(makes or MakeLeft(recipient)) do
+        local rec = MakeRecipe(m.id, recipient)
+        if rec and rec.r then
+            local crafts = math.ceil(m.n / math.max(1, rec.n or 1))
+            for rid, q in pairs(rec.r) do
+                if (rec.vendor and rec.vendor[rid]) or IsVendor(rid) then need[rid] = (need[rid] or 0) + crafts * q end
+            end
+        end
+    end
+    local out = {}
+    if not next(need) then return out end
+    local bags, bank, mail = Holdings(recipient)
+    for id, k in pairs(need) do
+        local have = (bags[id] or 0) + (bank[id] or 0) + (mail[id] or 0)
+        if have < k then out[#out + 1] = { id = id, n = k - have, need = k, have = have } end
+    end
+    table.sort(out, function(a, b) return UI.ItemNameQuality(a.id) < UI.ItemNameQuality(b.id) end)
+    return out
+end
+
 -- Items of id this character's plan still has it make as a goal (nil: none).
 local function GoalLeft(id)
     local me = Alts and Alts.MyName()
@@ -671,7 +696,13 @@ function SendNext()
     job.batch = batch
     job.mails = job.mails + 1
     Status(("Sending mail %d to %s..."):format(job.mails, Alts.Display(job.to)), true)
-    SendMail(Alts.MailName(job.to), "Requested mats", "Sent by JaseTools (Request from alts)")
+    -- (no body text: a mail with a body stays in the inbox after its items are taken)
+    -- (the name and subject also go on the page: if the game refuses the send,
+    -- the mail is ready and one press of Send finishes it)
+    local to, subject = Alts.MailName(job.to), "Requested mats (JaseTools)"
+    if SendMailNameEditBox and SendMailNameEditBox.SetText then SendMailNameEditBox:SetText(to) end
+    if SendMailSubjectEditBox and SendMailSubjectEditBox.SetText then SendMailSubjectEditBox:SetText(subject) end
+    SendMail(to, subject, "")
 end
 
 local function StartSend(recipient)
@@ -1766,6 +1797,15 @@ local function Rows()
         end
     end
 
+    -- What the plan needs from a vendor (never requested, never on the auction list).
+    local vend = VendorLeft(me)
+    if #vend > 0 then
+        local list = {}
+        for _, v in ipairs(vend) do list[#list + 1] = ItemText(v.id, v.n) end
+        add({ head = "Buy from a vendor" })
+        add({ text = table.concat(list, ", "), indent = true })
+    end
+
     -- Requests other characters have made (as information).
     for recipient, r in pairs(RealmRequests()) do
         if recipient ~= me and next(r.items) then
@@ -2492,6 +2532,14 @@ local function MarkCurrent(lines, first)
     end
 end
 
+-- A step's heading: what to do is the part to see ("Vendor run"), then who does
+-- it: muted for this character, "log in on ..." when it's another one.
+local function StepHead(n, what, mine, recipient)
+    what = what:sub(1, 1):upper() .. what:sub(2)
+    if mine then return ("%d. |cffffd25a%s|r  |cff9e9ea8this character|r"):format(n, what) end
+    return ("%d. |cffffd25a%s|r  log in on %s"):format(n, what, NameOf(recipient))
+end
+
 -- { {text, now, head, sub, gap, item, tag, auto}, ... } for every open request on
 -- this realm: a line per step, under it a row per item (where it is) and what
 -- to do with them
@@ -2516,12 +2564,26 @@ local function MiniLines()
         end
         table.sort(sent)
         local own = OwnFetch(recipient)
-        local collect = #steps > 0 or #sent > 0
+        -- collecting is a step while an alt still has something to send, or while
+        -- something sent is still in the mailbox (as last recorded: the sender
+        -- adds it, the inbox takes it off) - not once it has all been taken out
+        local collect = #steps > 0
+        if not collect and #sent > 0 then
+            local data = Alts.RealmTable()[recipient]
+            local inMail = (data and data.mail) or {}
+            for _, list in pairs(r.done or {}) do
+                for id in pairs(list) do
+                    if (inMail[id] or 0) > 0 then collect = true end
+                end
+            end
+        end
         local makes = MakeLeft(recipient)
         local buy = {}
         for id, k in pairs(short or {}) do buy[#buy + 1] = { id = id, n = k } end
         table.sort(buy, function(a, b) return ItemName(a.id) < ItemName(b.id) end)
-        local total = #sent + #steps + (#own > 0 and 1 or 0) + (collect and 1 or 0) + (#buy > 0 and 1 or 0) + (#makes > 0 and 1 or 0)
+        local vend = VendorLeft(recipient, makes)
+        local total = #sent + #steps + (#own > 0 and 1 or 0) + (collect and 1 or 0) + (#buy > 0 and 1 or 0)
+            + (#vend > 0 and 1 or 0) + (#makes > 0 and 1 or 0)
         do
             lines[#lines + 1] = { head = true, text = total > 0 and ("For %s  |cff9e9ea8step %d of %d|r"):format(
                 NameOf(recipient), math.min(#sent + 1, total), total) or ("For " .. NameOf(recipient)),
@@ -2535,8 +2597,7 @@ local function MiniLines()
                 n = n + 1
                 local mineStep = recipient == me
                 lines[#lines + 1] = { now = true, gap = true, what = mineStep and "your bank run" or ("bank run on " .. NameOf(recipient)),
-                    text = ("%d. %s  |cff9e9ea8bank run|r"):format(n,
-                    mineStep and "|cffffd25aThis character|r" or ("Log in on " .. NameOf(recipient))) }
+                    text = StepHead(n, "bank run", mineStep, recipient) }
                 local fromBank = 0
                 for _, e in ipairs(own) do
                     if e.bank > 0 then
@@ -2601,8 +2662,7 @@ local function MiniLines()
                 n = n + 1
                 local mineStep = recipient == me
                 local bags, bank, mail = Holdings(recipient)
-                lines[#lines + 1] = { now = true, gap = true, what = "buy at the auction house", text = ("%d. %s  |cff9e9ea8auction house|r"):format(n,
-                    mineStep and "|cffffd25aThis character|r" or ("Log in on " .. NameOf(recipient))) }
+                lines[#lines + 1] = { now = true, gap = true, what = "buy at the auction house", text = StepHead(n, "auction house", mineStep, recipient) }
                 local cost, priced, priceFrom = 0, 0, nil
                 for i, b in ipairs(buy) do
                     if i > 6 then
@@ -2625,11 +2685,28 @@ local function MiniLines()
                     (priced > 0 and ("  |cff9e9ea8about %s%s|r"):format(Money(cost), priceFrom and (" (" .. priceFrom .. ")") or "") or "")
                     .. (api and (mineStep and "  |cff9e9ea8(press Shopping list there)|r" or "") or "  |cff9e9ea8(or farm it)|r")) }
             end
+            -- what a vendor sells: nobody is asked for it and it isn't on the auction list
+            if #vend > 0 then
+                n = n + 1
+                local mineStep = recipient == me
+                lines[#lines + 1] = { now = true, gap = true, what = "buy from a vendor", text = StepHead(n, "vendor run", mineStep, recipient) }
+                local count = 0
+                for i, v in ipairs(vend) do
+                    count = count + v.n
+                    if i <= 6 then
+                        lines[#lines + 1] = { sub = true, now = true, item = v.id, text = ItemText(v.id, v.n),
+                            tag = ("|cff9e9ea8need %d, have %d|r"):format(v.need, v.have) }
+                    elseif i == 7 then
+                        lines[#lines + 1] = { sub = true, text = ("and %d more - see Details"):format(#vend - 6) }
+                    end
+                end
+                lines[#lines + 1] = { sub = true, now = true, text = ("|cffffffffVendor:|r buy %s"):format(
+                    (#vend == 1 and count == 1) and "it" or "them") }
+            end
             -- last: what the requester makes itself once the materials are in its bags
             if #makes > 0 then
-                local ready = #steps == 0 and #own == 0 and #buy == 0
-                lines[#lines + 1] = { now = ready, gap = true, what = "make it", text = ("%d. %s  |cff9e9ea8make|r"):format(n + 1,
-                    recipient == me and "|cffffd25aThis character|r" or ("Log in on " .. NameOf(recipient))) }
+                local ready = #steps == 0 and #own == 0 and #buy == 0 and #vend == 0
+                lines[#lines + 1] = { now = ready, gap = true, what = "make it", text = StepHead(n + 1, "make", recipient == me, recipient) }
                 local bags, bank, mail = Holdings(recipient)
                 local nextUp = recipient == me and NextMake(me) or nil
                 for mi, m in ipairs(makes) do

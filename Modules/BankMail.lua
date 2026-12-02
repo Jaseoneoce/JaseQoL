@@ -257,7 +257,13 @@ function SendNext()
     job.mails = job.mails + 1
     local cats = table.concat(AltCategories(job.to), ", ")
     Status(("Sending mail %d to %s..."):format(job.mails, Alts.Display(job.to)), true)
-    SendMail(Alts.MailName(job.to), "Mats" .. (cats ~= "" and (": " .. cats) or ""), "Sent by JaseTools")
+    -- (no body text: a mail with a body stays in the inbox after its items are taken)
+    -- (the name and subject also go on the page: if the game refuses the send,
+    -- the mail is ready and one press of Send finishes it)
+    local to, subject = Alts.MailName(job.to), "Mats" .. (cats ~= "" and (": " .. cats) or "")
+    if SendMailNameEditBox and SendMailNameEditBox.SetText then SendMailNameEditBox:SetText(to) end
+    if SendMailSubjectEditBox and SendMailSubjectEditBox.SetText then SendMailSubjectEditBox:SetText(subject) end
+    SendMail(to, subject, "")
 end
 
 local function StartSend(alt)

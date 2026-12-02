@@ -2,6 +2,19 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.16.1 - 2026-12-02
+
+### New
+- **Vendor run in plans** - when what a plan makes needs something a vendor sells (thread, vials, dyes, coal) and you don't hold enough, the plan gets a **Vendor run** step before the make step, with how many to buy. The Requests window lists the same under **Buy from a vendor**.
+
+### Changed
+- **Plan step headings** - a step now leads with what to do (**Vendor run**, **Bank run**, **Auction house**, **Make**), then who does it.
+- **Mats mail has no message text** - mail sent by Send mats and Request from alts no longer carries a message, so it leaves the inbox by itself once its items are taken. The requests' subject is now "Requested mats (JaseTools)". Mail sent before this update keeps its text.
+- **Name and subject on the Send Mail page** - both senders also fill in the recipient and the subject on the page, so a mail the game doesn't send by itself only needs a press of Send.
+
+### Fixed
+- **Collect the mail** stayed on a plan after the mail had been taken out while other items were still outstanding. It now goes as soon as nothing an alt sent is left in your mailbox.
+
 ## v1.16.0 - 2026-12-02
 
 ### New
