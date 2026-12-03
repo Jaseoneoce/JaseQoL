@@ -2046,7 +2046,7 @@ local MINING_LINE = 186   -- the Mining skill line: its window is Smelting
 
 -------------------------------------------------------------------------------
 --  Crafting progress bar: whenever a batch is crafted in a profession window
---  (the game's Create / Create All, Mastercraft's Craft button, the plan's
+--  (the game's Create / Create All / Enchant, Mastercraft's Craft button, the plan's
 --  "make"), one bar for the whole batch: a tick per craft, how many are done
 --  and the time left. While the Professions window is open it is that
 --  window's bottom strip; otherwise it floats where you drag it.
@@ -2209,10 +2209,11 @@ end
 
 
 -- A batch of count crafts of a recipe has just been started.
-local function StartMaking(rid, count)
+-- exact: the count is the whole truth (an enchant: the "how many" box isn't about it).
+local function StartMaking(rid, count, exact)
     if not (db and JQ.IsEnabled(KEY) and JQ.IsEnabled(BAR_KEY)) then return end
     local total = math.max(1, math.floor(tonumber(count) or 1))
-    if total <= 1 then
+    if total <= 1 and not exact then
         -- some ways of crafting don't pass the count on: the profession window's "how many" box has it
         local page = ProfessionsFrame and ProfessionsFrame.CraftingPage
         local box = page and page.CreateMultipleInputBox
@@ -2233,7 +2234,8 @@ local function StartMaking(rid, count)
     craftBar:SetIdle(false)
 end
 
--- Every way a batch gets started ends in one of these two calls.
+-- Every way a batch gets started ends in one of these calls (an enchant is
+-- a cast on an item, started with CraftEnchant: the bar shows it the same way).
 local craftsHooked = false
 local function HookCrafts()
     if craftsHooked or not hooksecurefunc then return end
@@ -2241,6 +2243,11 @@ local function HookCrafts()
     if C_TradeSkillUI and C_TradeSkillUI.CraftRecipe then
         hooksecurefunc(C_TradeSkillUI, "CraftRecipe", function(rid, count)
             JQ.Try("crafting progress bar", StartMaking, rid, count)
+        end)
+    end
+    if C_TradeSkillUI and C_TradeSkillUI.CraftEnchant then
+        hooksecurefunc(C_TradeSkillUI, "CraftEnchant", function(rid, count)
+            JQ.Try("crafting progress bar", StartMaking, rid, count, true)
         end)
     end
     if DoTradeSkill then

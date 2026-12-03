@@ -9,13 +9,14 @@
 --              your alts have, and what would be made or bought), what the
 --              materials cost on the auction house - buying each one, or
 --              making it yourself from its own materials where that is
---              cheaper - Make, Make all and Plan mats
+--              cheaper - Make, Make all and Plan mats. An enchant also
+--              gets the item to put it on, picked here under its materials
 --    right   : two tabs. Plan: the request plan with its Take from bank /
 --              Send / Make buttons and auto ticks, docked here while the
---              window is open. Guide: the step Mastercraft's guide is on,
---              drawn here as an order of work - what has to be made first
---              (sub-crafts, each with its own Make), then the main craft -
---              or Mastercraft's own mini guide panel, docked.
+--              window is open. Guide: a leveling plan imported from Wowhead
+--              (pasted in as text); the step your skill is on is drawn here
+--              as an order of work - what has to be made first (sub-crafts,
+--              each with its own Make), then the main craft.
 --  "Classic view" opens the game's own window until you close it.
 --  While your character moves (running, jumping, falling - not on a flight
 --  path) the window fades to 20% so you can see where you're going, like the
@@ -34,8 +35,8 @@
 --
 --  JaseQoLDB.profView = { win = {...}, canMake = bool, skillUps = bool,
 --    sort = nil | "desc" | "asc" (by profit), tab = "plan" | "guide",
---    theirGuide = bool (the Guide tab shows Mastercraft's own panel), lastLine = skill line last open,
---    skip = { ["Character|Profession"] = { [step title] = true } } (guide steps you skipped here),
+--    guides = { [profession] = { name, steps = {...}, at } } (the Wowhead plans imported), lastLine = skill line last open,
+--    skip = { ["Character|Profession"] = { [step key] = true } } (guide steps you skipped here),
 --    debug = bool, debugLog = { "time  text", ... } (/jprof debug: what opening professions does) }
 -------------------------------------------------------------------------------
 local _, JQ = ...
@@ -44,7 +45,7 @@ local KEY = "profView"
 JQ.AddModule({
     key = KEY,
     label = "Professions: one window",
-    description = "Opening a profession shows one JaseTools window instead of the game's: your recipes with search and filters, the picked recipe's materials (yours and your alts') with Make and Plan mats, and your request plan and Mastercraft's mini guide docked beside them. Classic view opens the game's own window. Off unless you switch it on: here, with /jq profView, or with the JaseTools view button on the game's profession window. Needs Request mats from alts.",
+    description = "Opening a profession shows one JaseTools window instead of the game's: your recipes with search and filters, the picked recipe's materials (yours and your alts') with Make and Plan mats, the item an enchant goes on picked right there, and your request plan and a leveling guide imported from Wowhead beside them. Classic view opens the game's own window. Off unless you switch it on: here, with /jq profView, or with the JaseTools view button on the game's profession window. Needs Request mats from alts.",
     default = false,
 })
 
@@ -214,7 +215,7 @@ local function ReadRecipes()
         local ok, info = pcall(t.GetRecipeInfo, rid)
         if ok and info and info.learned and info.name then
             local r = { id = rid, name = info.name, icon = info.icon, diff = info.relativeDifficulty,
-                ups = info.numSkillUps, reagents = {}, per = 1 }
+                ups = info.numSkillUps, reagents = {}, per = 1, enchant = info.isEnchantingRecipe and true or nil }
             local ok2, sch = pcall(t.GetRecipeSchematic, rid, false)
             if ok2 and sch then
                 r.out = sch.outputItemID
@@ -580,6 +581,215 @@ local KIND_TEXT = {
     vendor = ICON.vendor .. " |cff9e9ea8vendor|r", missing = ICON.buy .. " |cffff7070buy|r",
 }
 
+-------------------------------------------------------------------------------
+--  Enchants: the item it goes on, picked in this window. The game lists the
+--  items an enchant fits (what you wear and what's in your bags); the one you
+--  pick shows under the materials and Make puts the enchant straight on it,
+--  as the game's own window does with its Optional Target. With none picked,
+--  Make gives the game's enchant cursor, as before. An enchant is a cast,
+--  not a craft: the crafting progress bar shows it all the same (it watches
+--  CraftEnchant too). The pick is kept while
+--  the window is open, for as long as it fits the recipe shown (the same robe
+--  for every chest enchant while levelling). Items in your bags are listed
+--  first: on those the game casts the whole count without asking, while a worn
+--  item gets one cast a click and a "replace?" question each time.
+-------------------------------------------------------------------------------
+local enchantTarget   -- item GUID
+local targetMenu
+local enchantRun      -- GetTime() of the last enchant this window put on the picked item (or its last cast done)
+
+-- "Do you want to replace <enchant> with <enchant>?": the game asks before
+-- every enchant over an old one - every cast while levelling on one robe.
+-- An addon can't answer it (ReplaceTradeskillEnchant is the game's alone:
+-- pressing its Yes from here is a blocked action), and each cast needs its
+-- own click anyway. So for an enchant started from this window on its picked
+-- item, the question is moved so its Yes is under the mouse: the click that
+-- asked for the enchant and the click that says yes are in the same place -
+-- click, click. Where the game puts the question next time is its own again.
+local function YesUnderMouse(which)
+    local dlg = StaticPopup_FindVisible and StaticPopup_FindVisible(which)
+    if not dlg then return false end
+    local yes = (dlg.GetButton1 and dlg:GetButton1()) or dlg.button1
+        or (dlg.ButtonContainer and dlg.ButtonContainer.Button1)
+        or (dlg.GetName and dlg:GetName() and _G[dlg:GetName() .. "Button1"])
+    if not (yes and yes.GetCenter and GetCursorPosition) then return false end
+    local scale = dlg:GetEffectiveScale()
+    local bx, by = yes:GetCenter()
+    local dx, dy = dlg:GetCenter()
+    if not (bx and dx and scale and scale > 0) then return false end
+    local k = (yes:GetEffectiveScale() or scale) / scale
+    local cx, cy = GetCursorPosition()
+    dlg:ClearAllPoints()
+    dlg:SetPoint("CENTER", UIParent, "BOTTOMLEFT", cx / scale + (dx - bx * k), cy / scale + (dy - by * k))
+    return true
+end
+
+local function ConfirmReplace(event)
+    local ours = enchantRun and GetTime() - enchantRun < 20 and win and win:IsShown()
+    Dbg("%s: ours=%s", tostring(event), tostring(ours and true or false))
+    if not ours then return end
+    -- (the question arrives while CraftEnchant is still running: its box is up a frame later)
+    C_Timer.After(0, function()
+        JQ.Try("professions window: replace enchant", function()
+            local moved = YesUnderMouse(event) or YesUnderMouse("REPLACE_TRADESKILL_ENCHANT") or YesUnderMouse("REPLACE_ENCHANT")
+            Dbg("  its Yes put under the mouse: %s", tostring(moved))
+        end)
+    end)
+end
+
+local function GuidLocation(guid)
+    if C_Item and C_Item.GetItemLocation then
+        local ok, loc = pcall(C_Item.GetItemLocation, guid)
+        if ok and loc then return loc end
+    end
+    if Item and Item.CreateFromItemGUID then
+        local ok, it = pcall(Item.CreateFromItemGUID, Item, guid)
+        if ok and it and it.GetItemLocation then
+            local ok2, loc = pcall(it.GetItemLocation, it)
+            if ok2 and loc then return loc end
+        end
+    end
+end
+
+-- The items an enchant can go on: { {guid, loc, link, name, icon, worn}, ... }, carried ones first
+-- (on an item in your bags the game casts the whole count in a row without asking; on one you
+-- wear it asks "replace?" before every cast and stops after each).
+-- nil when the recipe isn't an enchant (or this client can't say what it fits).
+local function EnchantTargets(r)
+    local t = T()
+    if not (r and t and t.GetEnchantItems and t.CraftEnchant) then return nil end
+    if not (r.enchant or not r.out) then return nil end
+    local ok, guids = pcall(t.GetEnchantItems, r.id)
+    if not ok or type(guids) ~= "table" then return r.enchant and {} or nil end
+    local list = {}
+    local ci = C_Item or {}
+    for _, guid in ipairs(guids) do
+        local loc = GuidLocation(guid)
+        if loc then
+            local e = { guid = guid, loc = loc }
+            local ok2, v
+            if ci.GetItemLinkByGUID then ok2, v = pcall(ci.GetItemLinkByGUID, guid); e.link = ok2 and v or nil end
+            if ci.GetItemIconByGUID then ok2, v = pcall(ci.GetItemIconByGUID, guid); e.icon = ok2 and v or nil end
+            if not e.link and ci.GetItemLink then ok2, v = pcall(ci.GetItemLink, loc); e.link = ok2 and v or nil end
+            if not e.icon and ci.GetItemIcon then ok2, v = pcall(ci.GetItemIcon, loc); e.icon = ok2 and v or nil end
+            if loc.IsEquipmentSlot then ok2, v = pcall(loc.IsEquipmentSlot, loc); e.worn = ok2 and v and true or false end
+            e.name = type(e.link) == "string" and e.link:match("%[(.-)%]") or "Item"
+            list[#list + 1] = e
+        end
+    end
+    if #list == 0 and not r.enchant then return nil end
+    table.sort(list, function(a, b)
+        if a.worn ~= b.worn then return b.worn end
+        if a.name ~= b.name then return a.name < b.name end
+        return a.guid < b.guid
+    end)
+    return list
+end
+
+-- The item picked, when it is one of these.
+local function PickedTarget(targets)
+    if not (targets and enchantTarget) then return nil end
+    for _, e in ipairs(targets) do
+        if e.guid == enchantTarget then return e end
+    end
+end
+
+local function TargetTip(owner, e)
+    if not e then return false end
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    local ok = GameTooltip.SetItemByGUID and pcall(GameTooltip.SetItemByGUID, GameTooltip, e.guid)
+    if not ok and e.link then pcall(GameTooltip.SetHyperlink, GameTooltip, e.link) end
+    return true
+end
+
+local TARGET_MAX = 14   -- rows in the menu
+
+local function ShowTargetMenu(anchor)
+    local targets = anchor.targets or {}
+    if #targets == 0 then
+        JQ.Print("Nothing you wear or carry takes this enchant.")
+        return
+    end
+    if targetMenu and targetMenu:IsShown() then targetMenu:Hide() return end
+    if not targetMenu then
+        targetMenu = UI.Panel(win)
+        targetMenu:SetFrameStrata("DIALOG")
+        targetMenu:EnableMouse(true)
+        targetMenu.buttons = {}
+        targetMenu.head = UI.Text(targetMenu, 10, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
+        targetMenu.head:SetPoint("TOPLEFT", 8, -6)
+        targetMenu.more = UI.Text(targetMenu, 10, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
+        targetMenu.more:SetPoint("BOTTOMLEFT", 8, 6)
+    end
+    targetMenu.head:SetText("Enchant which item?  (worn ones ask before every cast)")
+    for _, b in ipairs(targetMenu.buttons) do b:Hide() end
+    local n = math.min(#targets, TARGET_MAX)
+    for i = 1, n do
+        local e = targets[i]
+        local b = targetMenu.buttons[i]
+        if not b then
+            b = UI.Button(targetMenu, "", 268, 20)
+            b.text:SetJustifyH("LEFT")
+            b:SetPoint("TOPLEFT", 6, -20 - (i - 1) * 22)
+            b:SetScript("OnClick", function(self)
+                targetMenu:Hide()
+                enchantTarget = self.entry and self.entry.guid or nil
+                JQ.Try("professions window: enchant target", RefreshDetail)
+            end)
+            b:SetScript("OnEnter", function(self) if TargetTip(self, self.entry) then GameTooltip:Show() end end)
+            b:SetScript("OnLeave", UI.HideTip)
+            targetMenu.buttons[i] = b
+        end
+        b.entry = e
+        b:SetOn(e.guid == enchantTarget)
+        b.text:SetText((e.worn and "|cffffd25aworn|r  " or "") .. (e.link or e.name))
+        b:Show()
+    end
+    local extra = #targets - n
+    targetMenu.more:SetText(extra > 0 and ("and %d more: take what you don't mean out of your bags"):format(extra) or "")
+    targetMenu:SetSize(280, 26 + n * 22 + (extra > 0 and 16 or 0))
+    targetMenu:ClearAllPoints()
+    targetMenu:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
+    targetMenu:Show()
+    -- gone after a while, when the mouse has left it
+    targetMenu.at = GetTime()
+    targetMenu:SetScript("OnUpdate", function(self)
+        if GetTime() - self.at > 1 and not self:IsMouseOver() and not anchor:IsMouseOver() then self:Hide() end
+    end)
+end
+
+-- The target row under the materials (shown = how many material rows are above it).
+local function RefreshTarget(r, shown)
+    local row = win.detail.target
+    local targets = EnchantTargets(r)
+    row.targets, row.pick = targets, nil
+    if not targets then
+        row:Hide()
+        if targetMenu then targetMenu:Hide() end
+        return
+    end
+    local e = PickedTarget(targets)
+    row.pick = e
+    row:ClearAllPoints()
+    row:SetPoint("TOPLEFT", 12, -118 - shown * 36 - 8)
+    row:SetPoint("RIGHT", -12, 0)
+    local tag = ("|cff%sENCHANT ON|r   "):format(UI.AccentHex())
+    if e then
+        row.icon:SetTexture(e.icon or 134400)
+        row.name:SetText(e.link or e.name)
+        row.info:SetText(tag .. (e.worn and "|cffffd25aworn: the game asks before every cast|r" or "click to change"))
+    elseif #targets > 0 then
+        row.icon:SetTexture(134400)
+        row.name:SetText("Pick the item to enchant")
+        row.info:SetText(tag .. ("%d item%s it fits: click to pick"):format(#targets, #targets == 1 and "" or "s"))
+    else
+        row.icon:SetTexture(134400)
+        row.name:SetText("|cff9e9ea8No item for it here|r")
+        row.info:SetText(tag .. "nothing you wear or carry takes this enchant")
+    end
+    row:Show()
+end
+
 function RefreshDetail()
     local d = win.detail
     local r = selected and byID[selected]
@@ -591,6 +801,9 @@ function RefreshDetail()
         d.req:SetText("")
         for _, g in ipairs(d.gold) do g:SetText("") end
         for _, row in ipairs(d.rows) do row:Hide() end
+        d.target.pick = nil
+        d.target:Hide()
+        if targetMenu then targetMenu:Hide() end
         d.make:SetEnabledLook(false); d.makeAll:SetEnabledLook(false); d.plan:SetEnabledLook(false)
         return
     end
@@ -648,6 +861,7 @@ function RefreshDetail()
             row:Hide()
         end
     end
+    JQ.Try("professions window: enchant target", RefreshTarget, r, math.min(#rows, #d.rows))
     local parts = {}
     local toFetch = 0
     for _, e in ipairs(rows) do
@@ -666,7 +880,7 @@ function RefreshDetail()
     local gold = (R and #r.reagents > 0) and CostLines(r, n, rows) or {}
     for i, g in ipairs(d.gold) do g:SetText(gold[i] or "") end
 
-    d.make.text:SetText(("Make %d"):format(math.min(n, math.max(can, 1))))
+    d.make.text:SetText(((d.target.pick and "Enchant %d" or "Make %d")):format(math.min(n, math.max(can, 1))))
     d.make:SetEnabledLook(can > 0 and not miss)
     d.makeAll.text:SetText(can > 0 and ("Make all (%d)"):format(can) or "Make all")
     d.makeAll:SetEnabledLook(can > 0 and not miss)
@@ -786,8 +1000,21 @@ local function Make(all)
     local miss = Missing(r)
     if miss then JQ.Print(("You can't make %s here: %s."):format(r.name, MissingText(miss):lower())) return end
     lastMake = { id = r.id, at = GetTime() }
+    local n = all and can or math.min(Crafts(), can)
+    -- an enchant with its item picked here goes straight onto it
+    local pick = PickedTarget(EnchantTargets(r))
+    if pick then
+        -- (the game asks its "replace?" question while this call is still running: say it's ours first)
+        local was = enchantRun
+        enchantRun = GetTime()
+        local ok, err = pcall(t.CraftEnchant, r.id, n, {}, pick.loc)
+        if not ok then enchantRun = was end
+        Dbg("CraftEnchant(%s, %d) on %s: %s %s", tostring(r.id), n, tostring(pick.name), tostring(ok), tostring(err))
+        if ok then return end
+        JQ.Print(("The game wouldn't put it on %s from here: click the item with the enchant cursor instead."):format(pick.link or pick.name))
+    end
     PickInGame(r.id)
-    CraftNow(r.id, all and can or math.min(Crafts(), can), r.name)
+    CraftNow(r.id, n, r.name)
 end
 
 -- A material made in this window: make what the recipe is short of (a click led here).
@@ -947,56 +1174,40 @@ local function RefreshHeader()
 end
 
 -------------------------------------------------------------------------------
---  Mastercraft's mini guide, docked
+--  The guide: a Wowhead leveling plan, imported
+--
+--  Wowhead's profession leveling guides (wowhead.com/forever/
+--  profession-leveling-guides) plan the way to 300. That page has no export
+--  for addons, so the plan comes in as text: select its Steps list (or the
+--  whole page), copy, and paste it into the import box here. One step of that
+--  text reads, a line each:
+--      20 → 79                            the skill it takes you from and to
+--      Enchant Chest - Inferior Stamina   (" makes 3" after it for some; a recipe
+--                                         you swapped in has a "Used instead
+--                                         of ..." line under it)
+--      15 / 70 / 90 / 110                 orange, yellow, green, grey
+--      MATERIALS, then "60 Strange Dust"  the step's totals; a line without a
+--                                         number is a tool it needs
+--      SOURCE, then "Trainer 50"          what learning it costs, in copper;
+--                                         then the crafts and "62 to be safe"
+--      ALTERNATIVES ...                   (left out)
+--  A block that starts with TOOL instead of a range is a rod to make once and
+--  keep: it is the step to do until you have one. A range followed by a
+--  sentence instead of a recipe is a step with nothing to craft (disenchant to
+--  20). "Train Journeyman before 75" is a reminder, shown on the step after.
+--  Buttons the page has between those lines ("I'm at 79", "Avoid recipe",
+--  "Use instead") don't matter, and nor does the rest of the page.
+--
+--  The step you are on is worked out from your skill; its recipe and what
+--  that needs come from the open profession. Anything it needs that you can
+--  make yourself is a sub-craft: those come first, numbered, each with what
+--  you have and how many to make, and the main craft is last.
+--
+--  Kept per profession for the whole account: JaseQoLDB.profView.guides.
 -------------------------------------------------------------------------------
-local function MiniGuide() return _G.MastercraftMiniGuide end
-
--- Mastercraft is installed and loaded (its button and mini guide only exist a moment after a profession opens).
-local function HasMastercraft()
-    if _G.MastercraftProfessionButton or _G.MastercraftMiniGuide then return true end
-    local loaded = (C_AddOns and C_AddOns.IsAddOnLoaded) or IsAddOnLoaded
-    if loaded then
-        local ok, yes = pcall(loaded, "Mastercraft")
-        return ok and yes and true or false
-    end
-    return false
-end
-
--- Mastercraft's own click for its mini guide (right-click on its profession button).
-local function ClickGuide()
-    local button = _G.MastercraftProfessionButton
-    if button then button:Click("RightButton") end
-    return button ~= nil
-end
-
-local function HideGuide()
-    local mg = MiniGuide()
-    if mg and mg:IsShown() and mg.jqDocked then mg:Hide() end
-    if mg then mg.jqDocked = nil end
-end
-
--- Keep Mastercraft's own panel in its place in this window, when that's what the Guide tab shows.
-local function DockGuide()
-    local mg = MiniGuide()
-    local host = win and win.guideHost
-    if not (mg and host and mg:IsShown() and win:IsShown() and db.tab == "guide" and db.theirGuide) then return end
-    local _, rel = mg:GetPoint(1)
-    if rel ~= host then
-        mg:ClearAllPoints()
-        mg:SetPoint("TOPLEFT", host, "TOPLEFT", 0, -26)
-    end
-    mg.jqDocked = true
-end
-
--------------------------------------------------------------------------------
---  The guide step as an order of work. Mastercraft's mini guide keeps the
---  guide it shows on its frame (.guide: steps with min / max skill, title,
---  count and materials). The step you are on is worked out from your skill;
---  its recipe and what that needs come from the open profession. Anything it
---  needs that you can make yourself is a sub-craft: those come first, numbered,
---  each with what you have and how many to make, and the main craft is last.
--------------------------------------------------------------------------------
-local guideTried = 0
+local importWin
+local ARROW = "\226\134\146"   -- "→"
+local IMPORT_HELP = "On wowhead.com/forever/profession-leveling-guides pick this profession and a guide (Easiest, Tried & Tested or a community one). Select its Steps list with the mouse - or Ctrl+A for the whole page - and copy it. Then press Import from Wowhead here and paste."
 
 function ProfessionInfo()
     local t = T()
@@ -1006,34 +1217,131 @@ function ProfessionInfo()
     end
 end
 
--- Mastercraft's guide for the open profession, read off its mini guide (made to show once, then put away).
-local function GuideData()
-    local mg = MiniGuide()
-    local g = mg and mg.guide
-    if type(g) == "table" and type(g.steps) == "table" then return g end
+-- Text copied from a Wowhead leveling guide -> { step, ... }, or nil and why not.
+-- step = { min, max, title, count, mats = "60 Strange Dust, Runed Copper Rod", source, cost (copper), safe,
+--          per, diff = {orange, yellow, green, grey}, tool = true, note = true + text, remind }
+local function ParseWowhead(text)
+    local lines = {}
+    text = tostring(text or ""):gsub("\r", "\n"):gsub("\194\160", " ")
+    for line in text:gmatch("[^\n]+") do
+        line = line:gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")
+        if line ~= "" then lines[#lines + 1] = line end
+    end
+    local function num(l) return l and l:match("^%d+$") and tonumber(l) or nil end
+    local steps, cur, mode, remind = {}, nil, nil, nil
+    local i = 1
+    while i <= #lines do
+        local l = lines[i]
+        local a, b = l:match("^(%d+) ?" .. ARROW .. " ?(%d+)$")
+        if not a then a, b = l:match("^(%d+) ?%-+> ?(%d+)$") end
+        local tool = (l == "TOOL")
+        if a or tool then
+            local j = i + 1
+            if lines[j] and lines[j]:find("^I'm at %d+$") then j = j + 1 end
+            local name = lines[j]
+            if not name then break end
+            cur = { min = tonumber(a), max = tonumber(b), tool = tool or nil, remind = remind, matList = {} }
+            remind, mode = nil, nil
+            -- the four skill-up numbers come under the name: straight after it, or after
+            -- a line or two of the page's own ("Used instead of Enchant Chest - Minor Absorption.")
+            local d1, d2, d3, d4
+            for skip = 0, 3 do
+                local at = lines[j + 1 + skip]
+                if not at or at == "TOOL" or at == "MATERIALS" or at:find(ARROW, 1, true) then break end
+                local n1, n2, n3, n4 = num(at), num(lines[j + 2 + skip]), num(lines[j + 3 + skip]), num(lines[j + 4 + skip])
+                if n1 and n2 and n3 and n4 then
+                    d1, d2, d3, d4 = n1, n2, n3, n4
+                    j = j + skip
+                    break
+                end
+            end
+            if d1 then
+                cur.per = tonumber(name:match(" makes (%d+)$"))
+                cur.title = (name:gsub(" makes %d+$", ""))
+                cur.diff = { d1, d2, d3, d4 }
+                i = j + 4
+            elseif tool then
+                cur.title = name
+                i = j
+            else
+                cur.note, cur.text = true, name
+                cur.title = ("Skill %d to %d"):format(cur.min, cur.max)
+                i = j
+            end
+            steps[#steps + 1] = cur
+        elseif l:find("^Train .+ before %d+$") then
+            remind = l
+            if lines[i + 1] and lines[i + 1]:find("^Needs ") then
+                remind = remind .. ". " .. lines[i + 1]
+                i = i + 1
+            end
+            cur = nil
+        elseif cur and not cur.note then
+            if l == "MATERIALS" then
+                mode = "mats"
+            elseif l == "SOURCE" then
+                mode = "source"
+            elseif l == "ALTERNATIVES" then
+                mode = "alts"
+            elseif l == "Avoid recipe" or l == "Use instead" then
+                -- (the page's buttons)
+            elseif mode == "mats" then
+                cur.matList[#cur.matList + 1] = l
+            elseif mode == "source" then
+                if num(l) then
+                    cur.count = cur.count or num(l)
+                elseif l:find("^%d+ to be safe$") then
+                    cur.safe = tonumber(l:match("^%d+"))
+                elseif l ~= "guaranteed" and not cur.source and not cur.count then
+                    local who, cost = l:match("^(.-) (%d+)$")
+                    cur.source, cur.cost = who or l, tonumber(cost)
+                end
+            end
+        end
+        i = i + 1
+    end
+    -- a tool is the step to do just before the one it comes ahead of
+    local crafts = 0
+    for k, st in ipairs(steps) do
+        st.mats = table.concat(st.matList, ", ")
+        st.matList = nil
+        if st.tool then
+            st.count = 1
+            for m = k + 1, #steps do
+                if not steps[m].tool then st.min, st.max = steps[m].min, steps[m].max break end
+            end
+            if not st.min then
+                for m = k - 1, 1, -1 do
+                    if not steps[m].tool then st.min, st.max = steps[m].max, steps[m].max + 1 break end
+                end
+            end
+            if not st.min then st.min, st.max = 1, 2 end
+        elseif not st.note then
+            st.count = st.count or math.max(1, st.max - st.min)
+            crafts = crafts + 1
+        end
+    end
+    if crafts == 0 then
+        return nil, "No steps found in that text. Copy the Steps list of a Wowhead leveling guide: lines like \"20 " .. ARROW .. " 79\" with the recipe under them."
+    end
+    return steps
 end
 
-local function EnsureGuide()
+-- The plan imported for the open profession, and that profession's name.
+local function Guide()
     local info = ProfessionInfo()
-    local g = GuideData()
     local prof = info and info.professionName
-    local fits = g and (not prof or not g.name or g.name == prof or (g.name == "Mining" and prof == "Smelting"))
-    if fits then return g end
-    -- ask Mastercraft for it (a moment apart: its button appears just after the profession opens)
-    local now = GetTime and GetTime() or 0
-    if now - guideTried < 1 then return nil end
-    guideTried = now
-    local mg = MiniGuide()
-    if mg and mg:IsShown() then mg:Hide() end
-    if ClickGuide() then
-        mg = MiniGuide()
-        if mg and mg:IsShown() and not db.theirGuide then mg:Hide() end
-    end
-    return GuideData()
+    if not (prof and prof ~= "") then return nil, nil end
+    if prof == "Smelting" then prof = "Mining" end
+    return db.guides and db.guides[prof] or nil, prof
+end
+
+-- What a step is skipped under (the same recipe can come twice in a guide).
+local function StepKey(st)
+    return (st.tool and "tool:" or "") .. tostring(st.title) .. "@" .. tostring(st.min)
 end
 
 -- The guide steps you skipped in this window, for this character and profession.
--- (Mastercraft keeps its own Skip ticks to itself: these are separate.)
 local function Skipped(g, create)
     local me = JQ.Alts and JQ.Alts.MyName()
     if not (me and g) then return {} end
@@ -1043,12 +1351,20 @@ local function Skipped(g, create)
     return db.skip[key] or {}
 end
 
+-- A tool step is done once you have the tool (bags or bank).
+local function ToolOwned(st)
+    local r = st.title and byName[st.title]
+    if not (r and r.out and ItemCount) then return false end
+    local ok, n = pcall(ItemCount, r.out, true)
+    return ok and (n or 0) > 0
+end
+
 -- The first step your skill hasn't passed and you haven't skipped, the one after it, and how many crafts it is about.
 local function GuideStep(g, skill, skipped)
     skipped = skipped or {}
     local step, nextStep
     for _, st in ipairs(g.steps) do
-        if type(st) == "table" and not st.special and st.max and st.min and not skipped[tostring(st.title)] then
+        if type(st) == "table" and st.max and st.min and not skipped[StepKey(st)] and not (st.tool and ToolOwned(st)) then
             if not step then
                 if skill < st.max then step = st end
             else
@@ -1058,11 +1374,103 @@ local function GuideStep(g, skill, skipped)
         end
     end
     if not step then return nil end
+    if step.tool or step.note then return step, nextStep, 1 end
     local from = math.max(skill, step.min)
     local count = step.count or 1
     local crafts = skill >= step.max and count
         or math.max(1, math.ceil(count * (step.max - from) / math.max(1, step.max - step.min)))
     return step, nextStep, crafts
+end
+
+-- The import box: paste the copied text, Import reads it for the open profession.
+local function ShowImport()
+    local g, prof = Guide()
+    if not prof then
+        JQ.Print("Open a profession first: the guide is imported for the one that's open.")
+        return
+    end
+    if importWin and importWin:IsShown() then importWin:Hide() return end
+    if not importWin then
+        local f = UI.Panel(win)
+        importWin = f
+        f:SetFrameStrata("DIALOG")
+        f:SetSize(560, 440)
+        f:SetPoint("CENTER", win, "CENTER", 0, 0)
+        f:EnableMouse(true)
+        f.title = UI.Text(f, 14)
+        f.title:SetPoint("TOPLEFT", 12, -10)
+        f.help = UI.Text(f, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
+        f.help:SetPoint("TOPLEFT", 12, -32)
+        f.help:SetPoint("RIGHT", -12, 0)
+        f.help:SetWordWrap(true)
+        f.help:SetText(IMPORT_HELP .. " Paste with Ctrl+V.")
+        local box = UI.Panel(f)
+        box:SetPoint("TOPLEFT", 10, -84)
+        box:SetPoint("BOTTOMRIGHT", -10, 40)
+        local scroll = CreateFrame("ScrollFrame", nil, box, "UIPanelScrollFrameTemplate")
+        scroll:SetPoint("TOPLEFT", 6, -6)
+        scroll:SetPoint("BOTTOMRIGHT", -28, 6)
+        local edit = CreateFrame("EditBox", nil, scroll)
+        edit:SetMultiLine(true)
+        edit:SetAutoFocus(false)
+        edit:SetMaxLetters(0)
+        UI.SetFont(edit, 11)
+        edit:SetWidth(500)
+        edit:SetScript("OnEscapePressed", function() f:Hide() end)
+        scroll:SetScrollChild(edit)
+        scroll:SetScript("OnSizeChanged", function(_, w) edit:SetWidth(math.max(200, (w or 500) - 4)) end)
+        box:EnableMouse(true)
+        box:SetScript("OnMouseDown", function() edit:SetFocus() end)
+        f.edit = edit
+        f.status = UI.Text(f, 11, 1, 0.44, 0.44)
+        f.status:SetPoint("BOTTOMLEFT", 12, 8)
+        f.status:SetPoint("RIGHT", -330, 0)
+        f.status:SetHeight(26)
+        f.status:SetWordWrap(true)
+        f.cancel = UI.Button(f, "Cancel", 80, 22)
+        f.cancel:SetPoint("BOTTOMRIGHT", -10, 10)
+        f.cancel:SetScript("OnClick", function() f:Hide() end)
+        f.ok = UI.Button(f, "Import", 90, 22)
+        f.ok:SetPoint("RIGHT", f.cancel, "LEFT", -6, 0)
+        f.ok:SetScript("OnClick", function()
+            JQ.Try("professions window: import a guide", function()
+                local _, into = Guide()
+                if not into then f.status:SetText("Open a profession first.") return end
+                local steps, why = ParseWowhead(f.edit:GetText())
+                if not steps then f.status:SetText(why) return end
+                db.guides = db.guides or {}
+                db.guides[into] = { name = into, steps = steps, at = time and time() or 0, source = "Wowhead" }
+                local me = JQ.Alts and JQ.Alts.MyName()
+                if me and db.skip then db.skip[me .. "|" .. into] = nil end
+                local crafts, tools, known = 0, 0, 0
+                for _, st in ipairs(steps) do
+                    if st.tool then tools = tools + 1 elseif not st.note then crafts = crafts + 1 end
+                    if not st.note and byName[st.title] then known = known + 1 end
+                end
+                JQ.Print(("Imported the Wowhead guide for %s: %d crafting step%s%s, to skill %d."):format(into, crafts, crafts == 1 and "" or "s",
+                    tools > 0 and (" and %d tool%s"):format(tools, tools == 1 and "" or "s") or "", steps[#steps].max or 0))
+                if known == 0 and #recipes > 0 then
+                    JQ.Print(("None of its recipes are ones you know in %s: check it's the %s guide you copied."):format(into, into))
+                end
+                f:Hide()
+                SetTab("guide")
+            end)
+        end)
+        f.remove = UI.Button(f, "Remove guide", 100, 22)
+        f.remove:SetPoint("RIGHT", f.ok, "LEFT", -6, 0)
+        f.remove:SetScript("OnClick", function()
+            local _, into = Guide()
+            if into and db.guides then db.guides[into] = nil end
+            f:Hide()
+            JQ.Try("professions window: guide step", RefreshGuide)
+        end)
+    end
+    importWin.title:SetText(("|cff%sWowhead leveling guide|r  for %s"):format(UI.AccentHex(), prof))
+    importWin.status:SetText("")
+    importWin.remove:SetShown(g ~= nil)
+    importWin.edit:SetText("")
+    importWin:Show()
+    importWin.edit:SetFocus()
 end
 
 -- { {id, need, have, make, recipe | other}, ..., {main = true, recipe, need} }: what to make, in order.
@@ -1153,65 +1561,57 @@ end
 function RefreshGuide()
     local card = win and win.guideCard
     if not card or db.tab ~= "guide" then return end
-    win.theirBtn.text:SetText(db.theirGuide and "Back to the work order" or "Mastercraft's own panel")
-    if db.theirGuide then
-        card:Hide()
-        local mg = MiniGuide()
-        if not (mg and mg:IsShown()) then ClickGuide() end
-        return
-    end
-    card:Show()
-    local mg = MiniGuide()
-    if mg and mg:IsShown() and mg.jqDocked then mg:Hide() end
     for _, row in ipairs(card.rows) do row:Hide() end
     card.planBtn:Hide()
     card.skipBtn:Hide()
     card.unskipBtn:Hide()
-    card.learnBtn:Hide()
     card.nextPlanBtn:Hide()
     card.makeNext:Hide()
     card.skillBg:Hide()
     card.skillBar:Hide()
     card.order = nil
-    local g = EnsureGuide()
+    card.hint:SetText("")
+    card.next:SetText("")
+    local g, prof = Guide()
     local info = ProfessionInfo()
     local skill = info and info.skillLevel or 0
-    card.waiting = not g   -- (the window's tick tries again)
+    win.importBtn.text:SetText(g and "Import again" or "Import from Wowhead")
+    card.guide = g
     if not g then
         card.head:SetText("")
-        card.title:SetText("Fetching Mastercraft's guide...")
-        card.sub:SetText(_G.MastercraftProfessionButton and "Asking Mastercraft for this profession's guide."
-            or "Waiting for Mastercraft: its button appears a moment after the profession opens. If this stays, Mastercraft has no guide for this profession.")
-        card.hint:SetText("")
-        card.next:SetText("")
+        card.title:SetText(prof and ("No %s guide yet"):format(prof) or "No guide yet")
+        card.sub:SetText(IMPORT_HELP)
         return
     end
     local skipped = Skipped(g)
     local nSkipped = 0
     for _ in pairs(skipped) do nSkipped = nSkipped + 1 end
-    card.guide = g
     if nSkipped > 0 then
         local last = card.lastSkip
         card.unskipBtn.text:SetText((last and GetTime() - last.at <= SKIP_UNDO) and "Undo skip" or ("Undo skips (%d)"):format(nSkipped))
         card.unskipBtn:Show()
     end
     local step, nextStep, crafts = GuideStep(g, skill, skipped)
-    if step then
-        card.skipBtn.title = tostring(step.title)
-        card.skipBtn:Show()
-    end
     if not step then
         card.head:SetText("")
         card.title:SetText(nSkipped > 0 and "No step left" or "Guide complete")
         card.sub:SetText(nSkipped > 0 and ("You skipped the rest (%d). Undo skips to see them again."):format(nSkipped)
             or ("Every step is done: you're at %d."):format(skill))
-        card.hint:SetText("")
-        card.next:SetText("")
         return
     end
-    card.head:SetText(("|cff%sNOW|r  |cff9e9ea8skill %d - %d|r  |cffffffff%d|r"):format(UI.AccentHex(), step.min, step.max, skill))
-    -- how far into this step your skill is
-    do
+    card.skipBtn.key = StepKey(step)
+    card.skipBtn:Show()
+    card.next:SetText(nextStep and ("|cff9e9ea8Next: %d+  %s|r"):format(nextStep.min or 0, tostring(nextStep.title or "")) or "")
+    -- a trainer to see before this step's skill runs out
+    local remind
+    if step.remind and skill < (tonumber(step.remind:match("before (%d+)")) or 0) then
+        remind = "|cffffd25a" .. step.remind .. "|r"
+    end
+    if step.tool then
+        card.head:SetText(("|cff%sTOOL|r  |cff9e9ea8make one and keep it|r"):format(UI.AccentHex()))
+    else
+        card.head:SetText(("|cff%sNOW|r  |cff9e9ea8skill %d - %d|r  |cffffffff%d|r"):format(UI.AccentHex(), step.min, step.max, skill))
+        -- how far into this step your skill is
         local span = math.max(1, step.max - step.min)
         local frac = math.max(0, math.min(1, (skill - step.min) / span))
         local ar, ag, ab = UI.Accent()
@@ -1221,16 +1621,21 @@ function RefreshGuide()
         card.skillBar:SetWidth(math.max(0.01, w * frac))
         card.skillBar:SetShown(frac > 0 and w > 0)
     end
+    if step.note then
+        -- nothing to craft (disenchant to 20): the guide's own words
+        card.title:SetText("Nothing to craft")
+        card.sub:SetText(step.text or "")
+        card.hint:SetText(remind or "Not a recipe: it moves on when your skill passes it, or with Skip step.")
+        return
+    end
     local main = step.title and byName[step.title]
     if not main then
+        local from = step.source or "a trainer"
+        if step.cost and step.cost > 0 then from = from .. " (" .. Gold(step.cost) .. ")" end
         card.title:SetText(tostring(step.title or "?"))
-        card.sub:SetText(step.mats and ("|cffff9a3cYou haven't learned this recipe yet.|r About %d crafts once you have. Learn from: %s."):format(crafts,
-            tostring(step.source or "a trainer"))
-            or "A gathering step: nothing to craft here.")
-        -- where: Mastercraft knows the trainers and has the way there (its guide page, with a waypoint)
-        card.learnBtn:SetShown(step.mats ~= nil and _G.MastercraftProfessionButton ~= nil)
-        card.hint:SetText(type(step.mats) == "string" and ("Needs each: " .. step.mats) or "")
-        card.next:SetText(nextStep and ("|cff9e9ea8Next: %d+  %s|r"):format(nextStep.min or 0, tostring(nextStep.title or "")) or "")
+        card.sub:SetText(("|cffff9a3cYou haven't learned this recipe yet.|r %s Learn from: %s."):format(
+            step.tool and "One craft once you have." or ("About %d crafts once you have."):format(crafts), from))
+        card.hint:SetText(((step.mats or "") ~= "" and ("The step needs: " .. step.mats) or "") .. (remind and ("\n" .. remind) or ""))
         return
     end
     card.title:SetText(("%s  |cff9e9ea8x%d|r"):format(main.name, crafts))
@@ -1239,7 +1644,7 @@ function RefreshGuide()
     card.sub:SetText(subs > 0
         and ("|cffffd25a%d sub-craft%s first|r, then the main craft. Work down the list:"):format(subs, subs == 1 and "" or "s")
         or "Nothing to make first: straight to the main craft.")
-    card.hint:SetText("")
+    card.hint:SetText(remind or "")
     card.order = order
     for i, row in ipairs(card.rows) do
         local e = order[i]
@@ -1301,19 +1706,16 @@ end
 
 -- The right column's tabs: Plan (the docked request plan) or Guide (the step as an order of work).
 function SetTab(tab)
-    local hasMC = HasMastercraft()
-    if tab == "guide" and not hasMC then tab = "plan" end
     db.tab = tab
     win.tabPlan:SetOn(tab == "plan")
     win.tabGuide:SetOn(tab == "guide")
-    win.tabGuide:SetShown(hasMC)
     win.planHost:SetShown(tab == "plan")
     win.guideHost:SetShown(tab == "guide")
     if tab == "guide" then
         win.planEmpty:Hide()
         RefreshGuide()
-    else
-        HideGuide()
+    elseif importWin then
+        importWin:Hide()
     end
 end
 
@@ -1331,7 +1733,6 @@ local function Refresh()
     RefreshHeader()
     win.list:SetItems(ListItems(), true)
     RefreshDetail()
-    win.tabGuide:SetShown(HasMastercraft())
     JQ.Try("professions window: guide step", RefreshGuide)
 end
 
@@ -1527,7 +1928,7 @@ local function Build()
     win.tabPlan = UI.Button(right, "Plan", 90, 20)
     win.tabPlan:SetPoint("TOPLEFT", 0, 0)
     win.tabPlan:SetScript("OnClick", function() JQ.Try("professions window: tab", SetTab, "plan") end)
-    win.tabGuide = UI.Button(right, "Mastercraft guide", 130, 20)
+    win.tabGuide = UI.Button(right, "Wowhead guide", 110, 20)
     win.tabGuide:SetPoint("LEFT", win.tabPlan, "RIGHT", 4, 0)
     win.tabGuide:SetScript("OnClick", function() JQ.Try("professions window: tab", SetTab, "guide") end)
     win.planHost = CreateFrame("Frame", nil, right)
@@ -1561,14 +1962,17 @@ local function Build()
     win.guideHost = CreateFrame("Frame", nil, right)
     win.guideHost:SetPoint("TOPLEFT", 0, -26)
     win.guideHost:SetPoint("BOTTOMRIGHT", 0, 0)
-    -- the Guide tab: this step as an order of work, or Mastercraft's own panel
-    win.theirBtn = UI.Button(win.guideHost, "Mastercraft's own panel", 170, 18)
-    win.theirBtn:SetPoint("TOPRIGHT", 0, 0)
-    win.theirBtn:SetScript("OnClick", function()
-        db.theirGuide = not db.theirGuide or nil
-        if not db.theirGuide then HideGuide() end
-        JQ.Try("professions window: guide step", RefreshGuide)
+    -- the Guide tab: the step you're on as an order of work, from the plan imported from Wowhead
+    win.importBtn = UI.Button(win.guideHost, "Import from Wowhead", 150, 18)
+    win.importBtn:SetPoint("TOPRIGHT", 0, 0)
+    win.importBtn:SetScript("OnClick", function() JQ.Try("professions window: import a guide", ShowImport) end)
+    win.importBtn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText("Import a Wowhead leveling plan", 1, 1, 1)
+        GameTooltip:AddLine(IMPORT_HELP, 0.8, 0.8, 0.8, true)
+        GameTooltip:Show()
     end)
+    win.importBtn:SetScript("OnLeave", UI.HideTip)
     local card = UI.Panel(win.guideHost)
     win.guideCard = card
     card:SetPoint("TOPLEFT", 0, -24)
@@ -1703,28 +2107,14 @@ local function Build()
     card.skillBg:Hide()
     card.skillBar:Hide()
     -- skip the step shown (a recipe you won't make, mats you won't buy), and get skipped ones back
-    card.learnBtn = UI.Button(card, "Where to learn it", 150, 22)
-    card.learnBtn:SetPoint("TOPLEFT", card.sub, "BOTTOMLEFT", 0, -10)
-    card.learnBtn:SetScript("OnClick", function()
-        local b = _G.MastercraftProfessionButton
-        if b then b:Click("LeftButton") end   -- Mastercraft's guide page: its Learn from card lists the trainers and makes a waypoint
-    end)
-    card.learnBtn:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Where to learn it", 1, 1, 1)
-        GameTooltip:AddLine("Opens Mastercraft's guide for this profession: its Learn from card names the trainers and can put a waypoint on the nearest.", 0.8, 0.8, 0.8, true)
-        GameTooltip:Show()
-    end)
-    card.learnBtn:SetScript("OnLeave", UI.HideTip)
-    card.learnBtn:Hide()
     card.skipBtn = UI.Button(card, "Skip step", 80, 22)
     card.skipBtn:SetPoint("LEFT", card.planBtn, "RIGHT", 6, 0)
     card.skipBtn:SetPoint("BOTTOM", card, "BOTTOM", 0, 26)
     card.skipBtn:SetScript("OnClick", function(self)
-        if not (self.title and card.guide) then return end
-        Skipped(card.guide, true)[self.title] = true
+        if not (self.key and card.guide) then return end
+        Skipped(card.guide, true)[self.key] = true
         -- a moment to take it back: Undo skip brings just this one back
-        card.lastSkip = { title = self.title, at = GetTime() }
+        card.lastSkip = { key = self.key, at = GetTime() }
         C_Timer.After(SKIP_UNDO + 0.1, function()
             if win and win:IsShown() and db.tab == "guide" then JQ.Try("professions window: guide step", RefreshGuide) end
         end)
@@ -1733,7 +2123,7 @@ local function Build()
     card.skipBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:SetText("Skip this step", 1, 1, 1)
-        GameTooltip:AddLine("Moves on to the next step of the guide, for this character. Skips made here are JaseTools' own: Mastercraft's window keeps its own Skip ticks.", 0.8, 0.8, 0.8, true)
+        GameTooltip:AddLine("Moves on to the next step of the guide, for this character. Undo skips brings them back.", 0.8, 0.8, 0.8, true)
         GameTooltip:Show()
     end)
     card.skipBtn:SetScript("OnLeave", UI.HideTip)
@@ -1743,7 +2133,7 @@ local function Build()
         if not card.guide then return end
         local last = card.lastSkip
         if last and GetTime() - last.at <= SKIP_UNDO then
-            Skipped(card.guide)[last.title] = nil   -- just the one skipped a moment ago
+            Skipped(card.guide)[last.key] = nil   -- just the one skipped a moment ago
         else
             local me = JQ.Alts and JQ.Alts.MyName()
             if me and db.skip then db.skip[me .. "|" .. tostring(card.guide.name or card.guide.key or "?")] = nil end
@@ -1894,6 +2284,51 @@ local function Build()
         end)
         d.rows[i] = row
     end
+    -- an enchant: the item it goes on, picked here (placed under its materials)
+    d.target = CreateFrame("Button", nil, mid)
+    d.target:SetHeight(36)
+    UI.Fill(d.target, 1, 1, 1, 0.04)
+    UI.Fill(d.target, 1, 1, 1, 0.06, "HIGHLIGHT")
+    UI.Border(d.target)
+    d.target.icon = d.target:CreateTexture(nil, "ARTWORK")
+    d.target.icon:SetSize(24, 24)
+    d.target.icon:SetPoint("LEFT", 6, 0)
+    d.target.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    d.target.name = UI.Text(d.target, 12)
+    d.target.name:SetPoint("TOPLEFT", d.target.icon, "TOPRIGHT", 6, 1)
+    d.target.name:SetPoint("RIGHT", -6, 0)
+    d.target.info = UI.Text(d.target, 10, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
+    d.target.info:SetPoint("TOPLEFT", d.target.name, "BOTTOMLEFT", 0, -2)
+    d.target.info:SetPoint("RIGHT", -6, 0)
+    d.target:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    d.target:SetScript("OnClick", function(self, button)
+        if button == "RightButton" then
+            enchantTarget = nil
+            if targetMenu then targetMenu:Hide() end
+            JQ.Try("professions window: enchant target", RefreshDetail)
+        else
+            JQ.Try("professions window: enchant target", ShowTargetMenu, self)
+        end
+    end)
+    d.target:SetScript("OnEnter", function(self)
+        if not TargetTip(self, self.pick) then
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText("Item to enchant", 1, 1, 1)
+        end
+        GameTooltip:AddLine(self.pick and "Make puts the enchant on this item. Click: pick another. Right-click: none."
+            or "Click: pick one of the items you wear or carry that this enchant fits. Make then puts it straight on that item.", 0.05, 0.82, 0.62, true)
+        if not self.pick then
+            GameTooltip:AddLine("With none picked, Make gives you the game's enchant cursor to click an item with.", 0.62, 0.62, 0.66, true)
+        elseif self.pick.worn then
+            GameTooltip:AddLine("You're wearing it: the game asks \"replace?\" before every cast over an old enchant, and casts one a click. Its Yes comes up under your mouse, so click again.", 1, 0.82, 0.35, true)
+            GameTooltip:AddLine("To cast the whole count in one go with no question, pick an item that's in your bags.", 0.62, 0.62, 0.66, true)
+        else
+            GameTooltip:AddLine("It's in your bags: one click casts the whole count in a row, without the game asking.", 0.62, 0.62, 0.66, true)
+        end
+        GameTooltip:Show()
+    end)
+    d.target:SetScript("OnLeave", UI.HideTip)
+    d.target:Hide()
     d.summary = UI.Text(mid, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
     d.summary:SetPoint("BOTTOMLEFT", 12, 8)
     d.summary:SetPoint("RIGHT", -12, 0)
@@ -1931,11 +2366,9 @@ local function Build()
     win:SetScript("OnHide", function()
         if JQ.Requests and JQ.Requests.Undock then JQ.Requests.Undock() end
         if JQ.Requests and JQ.Requests.DockBar then JQ.Requests.DockBar(nil) end
-        local mg = MiniGuide()
-        if mg and mg.jqDocked then
-            mg.jqDocked = nil
-            if not classic then mg:Hide() end
-        end
+        if targetMenu then targetMenu:Hide() end
+        if importWin then importWin:Hide() end
+        enchantRun = nil
         if classic then return end   -- the game's window takes over, the profession stays open
         Tuck(false)
         -- closing this window closes the profession, as closing the game's would
@@ -1949,7 +2382,6 @@ local function Build()
         since = since + elapsed
         if since < 0.1 then return end
         since = 0
-        JQ.Try("professions window: mini guide", DockGuide)
         -- moving: 20%, so the window doesn't hide where you're going; whole when still or under the mouse
         -- (on a flight path you're not steering: it stays whole)
         local onTaxi = UnitOnTaxi and UnitOnTaxi("player")
@@ -1974,11 +2406,6 @@ local function Build()
         local canUndo = R ~= nil and R.CanUndoCancel ~= nil and R.CanUndoCancel()
         win.clearBtn.text:SetText(canUndo and "Undo clear" or "Clear plan")
         win.clearBtn:SetShown(db.tab ~= "guide" and R ~= nil and ((R.HasPlan ~= nil and R.HasPlan()) or canUndo))
-        win.tabGuide:SetShown(HasMastercraft())
-        -- Mastercraft's guide wasn't there yet: ask again
-        if db.tab == "guide" and not db.theirGuide and win.guideCard.waiting then
-            JQ.Try("professions window: guide step", RefreshGuide)
-        end
     end)
 end
 
@@ -2001,12 +2428,6 @@ local function Open()
     if JQ.Requests and JQ.Requests.HideSide then JQ.Requests.HideSide() end
     win:Show()
     Queue()
-    -- the Guide tab, when that's where you left it (Mastercraft's button appears a moment after)
-    if db.tab == "guide" then
-        C_Timer.After(0.6, function()
-            if win:IsShown() then JQ.Try("professions window: tab", SetTab, "guide") end
-        end)
-    end
 end
 
 -- On the game's own profession window: a button to this one. It shows while
@@ -2034,7 +2455,7 @@ function ShowSwitch()
         switchBtn:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
             GameTooltip:SetText("JaseTools professions window", 1, 1, 1)
-            GameTooltip:AddLine("One window for recipes, materials, gold, your plan and the Mastercraft guide. Click to use it"
+            GameTooltip:AddLine("One window for recipes, materials, gold, your plan and a Wowhead leveling guide. Click to use it"
                 .. (JQ.IsEnabled(KEY) and "." or " from now on (it is switched off). Switch it off again in /jq > Professions, or use Classic view."),
                 0.8, 0.8, 0.8, true)
             GameTooltip:Show()
@@ -2230,7 +2651,15 @@ ev:SetScript("OnEvent", function(_, event, ...)
             tostring(t and t.IsTradeSkillGuild and t.IsTradeSkillGuild()), tostring(t and t.IsNPCCrafting and t.IsNPCCrafting()))
     end
     if event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_SUCCEEDED" then
-        if ... == "player" then craftWatch = nil end
+        if ... == "player" then
+            craftWatch = nil
+            -- several casts in a row on the picked item: each one's question is still ours to place
+            if enchantRun and event == "UNIT_SPELLCAST_SUCCEEDED" and GetTime() - enchantRun < 20 then enchantRun = GetTime() end
+        end
+        return
+    end
+    if event == "REPLACE_ENCHANT" or event == "REPLACE_TRADESKILL_ENCHANT" then
+        JQ.Try("professions window: replace enchant", ConfirmReplace, event)
         return
     end
     if event == "UI_ERROR_MESSAGE" then
@@ -2260,7 +2689,8 @@ JQ.byKey[KEY].onLoad = function()
     JaseQoLDB.profView = JaseQoLDB.profView or {}
     db = JaseQoLDB.profView
     for _, e in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_CLOSE", "TRADE_SKILL_LIST_UPDATE", "TRADE_SKILL_UPDATE",
-        "BAG_UPDATE_DELAYED", "NEW_RECIPE_LEARNED", "SKILL_LINES_CHANGED", "UI_ERROR_MESSAGE", "ADDON_LOADED", "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_SUCCEEDED" }) do
+        "BAG_UPDATE_DELAYED", "NEW_RECIPE_LEARNED", "SKILL_LINES_CHANGED", "UI_ERROR_MESSAGE", "ADDON_LOADED", "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_SUCCEEDED",
+        "REPLACE_ENCHANT", "REPLACE_TRADESKILL_ENCHANT" }) do
         pcall(ev.RegisterEvent, ev, e)
     end
     if db.debug then JQ.Try("professions window: debug", HookPanels) end
@@ -2313,8 +2743,8 @@ local function GoalDone(label, id, n)
     StaticPopupDialogs.JASEQOL_NEXT_STEP = StaticPopupDialogs.JASEQOL_NEXT_STEP or {
         text = "%s", button1 = "Plan next step", button2 = CANCEL or "Not now",
         OnAccept = function()
-            if not (win and win:IsShown() and HasMastercraft()) then
-                JQ.Print("Open the profession to plan the guide's next step: the Mastercraft guide tab has it.")
+            if not (win and win:IsShown()) then
+                JQ.Print("Open the profession to plan the guide's next step: the Wowhead guide tab has it.")
                 return
             end
             SetTab("guide")
@@ -2322,7 +2752,7 @@ local function GoalDone(label, id, n)
             if b and b:IsShown() and b.main then
                 PlanGuideStep(b.main, b.crafts, b.label)
             else
-                JQ.Print("The guide's next step has nothing to plan here (a recipe to learn, or gathering).")
+                JQ.Print("The guide's next step has nothing to plan here (a recipe to learn, or nothing to craft).")
             end
         end,
         timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
@@ -2361,7 +2791,7 @@ JQ.ProfView = { Active = function() return win ~= nil and win:IsShown() end, Wan
     Line = function(prof) return db and db.lines and db.lines[prof] end }
 
 -- for tests
-JQ._ProfView = { HookToggleAgain = function() toggleHooked = false; HookToggle() end, LineFor = LineFor, GameLines = GameLines, CraftNow = CraftNow, GameFormRecipe = GameFormRecipe, FirstLine = FirstLine, HookBook = HookBook, Missing = Missing, Switch = function() return switchBtn end, GuideStep = GuideStep, WorkOrder = WorkOrder, RefreshGuide = RefreshGuide, SetTab = SetTab,
+JQ._ProfView = { HookToggleAgain = function() toggleHooked = false; HookToggle() end, LineFor = LineFor, GameLines = GameLines, CraftNow = CraftNow, GameFormRecipe = GameFormRecipe, FirstLine = FirstLine, HookBook = HookBook, Missing = Missing, Switch = function() return switchBtn end, GuideStep = GuideStep, WorkOrder = WorkOrder, ParseWowhead = ParseWowhead, EnchantTargets = EnchantTargets, RefreshGuide = RefreshGuide, SetTab = SetTab,
     RecipeProfit = function(r) return RecipeProfit(r) end, RecipeCost = RecipeCost, BestCost = BestCost, CostLines = CostLines, ReadRecipes = function() ReadRecipes(); return recipes end, ListItems = ListItems, CanMake = CanMake,
     Open = Open, Close = Close, Select = Select, Make = Make, Plan = Plan, Refresh = Refresh,
     Tucked = function() return tucked end, Window = function() return win end }
