@@ -2,6 +2,17 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.18.0 - 2026-12-03
+
+### New
+- **Pick the item to enchant** - in the Professions window an enchant shows an **Enchant on** row under its materials. Click it to pick one of the items the enchant fits, from your bags or what you wear, and Make (now **Enchant**) puts it straight on that item. Right-click the row to clear it; with nothing picked you get the game's enchant cursor as before. The pick is kept while it still fits the recipe shown.
+- **Wowhead leveling guide** - the guide tab of the Professions window now reads a plan from Wowhead's profession leveling guides. On the Wowhead page pick your guide, select its Steps list (or Ctrl+A the whole page) and copy; in the **Wowhead guide** tab press **Import from Wowhead** and paste. Rods to make once show as tool steps until you own one, steps with nothing to craft show the guide's own words, trainer reminders show on the step they come before, and recipes you swapped in on Wowhead are followed. Kept per profession for all your characters; **Import again** replaces it.
+
+### Changed
+- **The guide tab no longer uses Mastercraft** - it is always there, with or without Mastercraft installed. Mastercraft's docked panel and the Where to learn it button are gone from this window; a recipe you haven't learned shows Wowhead's source and cost instead. Guides have to be imported once per profession.
+- **Crafting progress bar shows enchants** - an enchant is a cast, not a craft, and the bar now shows it too.
+- **Items in your bags come first in the enchant picker** - on an item in your bags one click casts the whole count without the game asking. On an item you wear the game asks "replace?" before every cast and casts one a click: worn picks say so, and the question comes up with its Yes under your mouse.
+
 ## v1.17.0 - 2026-12-02
 
 ### New
