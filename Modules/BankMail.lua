@@ -532,7 +532,7 @@ local function BuildSetup()
     db.setupWin = db.setupWin or {}
     -- the profession list grew a "who gets it" column: widen an older saved size
     if db.setupWin.w and db.setupWin.w < 960 then db.setupWin.w = 960 end
-    setup = UI.Window("JaseQoLMatsSetup", "Send mats: setup", 960, 560, db.setupWin)
+    setup = JQ.Hub.Page("mats", "JaseQoLMatsSetup", "Send mats: setup")
     setup.cat = Alts.PROFESSIONS[1]
 
     -- The "who gets it" dropdown: one shared list of your characters with a
@@ -890,7 +890,7 @@ local function BuildSetup()
 end
 
 JQ.Hub.Register({
-    key = "mats", label = "Send mats",
+    key = "mats", label = "Send mats", group = "Alts",
     enabled = function() return JQ.IsEnabled(KEY) end,
     frame = function() return setup end,
     open = function()

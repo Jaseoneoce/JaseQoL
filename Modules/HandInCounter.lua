@@ -1099,6 +1099,16 @@ JQ.byKey[KEY].onDisable = Disable
 JQ.byKey[BAR_KEY].onEnable = function() if DB then Refresh() end end
 JQ.byKey[BAR_KEY].onDisable = function() if overlay then overlay:Hide() end end
 
+-- The JaseTools window's menu and the J button's micro menu
+JQ.Hub.Register({
+    key = "handInPanel", label = "Hand-in counter", group = "Panels", micro = "Hand-ins",
+    icon = "Interface\\Icons\\INV_Misc_Bag_09",
+    tip = "Shows or hides the Hand-in counter (/jhandin).",
+    enabled = function() return JQ.IsEnabled(KEY) and DB ~= nil end,
+    click = function() ShowWindow(not (main and main:IsShown())) end,
+    on = function() return main ~= nil and main:IsShown() end,
+})
+
 SLASH_JASEQOLHANDIN1 = "/jhandin"
 SlashCmdList.JASEQOLHANDIN = function(msg)
     if not JQ.IsEnabled(KEY) or not DB then

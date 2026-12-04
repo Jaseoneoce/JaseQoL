@@ -5,7 +5,9 @@
 --    * groups down the left, with how many of their switches are on
 --    * the group's switches on the right: name, what it does, an on/off
 --      switch; settings that only work with another one on sit indented under
---      it and are greyed out while it's off
+--      it and are greyed out while it's off. A setting with a value (its
+--      module has choice = { get, next }) gets a button showing the value
+--      instead of a switch: a click moves to the next value
 --    * a search box that looks through every switch (name, text, /jq key)
 --    * "Reload UI" appears once a switch that needs a reload is changed
 --  /jq, and a right-click on the J button or the minimap button, open it.
@@ -30,12 +32,12 @@ local GROUPS = {
     { "Selling & auction house", "Sell warnings, auction house help and the craft advisor", { "salesLedger", "boeGuard", "ahCopperWarn" } },
     { "Specs & gear", "Dual spec with its gear set and UI profile", { "specSwap" } },
     { "Skins", "EllesmereUI look for other addons", { "mcSkin", "gosSkin" } },
-    { "Buttons", "Where to open JaseTools from", { "hubButton", "minimapButton" } },
+    { "Buttons", "Where to open JaseTools from", { { "hubButton", { "hubMenuDown", "hubButtonSize" } }, "minimapButton" } },
     { "Troubleshooting", "Error log and debug tools", { "errorNotify", "ahDebug" } },
 }
 local SLASH = {
     djOverhaul = "/jdj", altInventory = "/jinv", bankMail = "/jmats", ahDebug = "/jahlog", errorNotify = "/jq errors",
-    handInCounter = "/jhandin", specSwap = "/jspec",
+    handInCounter = "/jhandin", specSwap = "/jspec", wishlist = "/jwish", profView = "/jprof",
 }
 
 local win, db
@@ -86,9 +88,14 @@ end
 local function Blocked(row) return row.parent and not JQ.IsEnabled(row.parent) end
 
 local function CountOn(rows)
-    local on = 0
-    for _, r in ipairs(rows) do if JQ.IsEnabled(r.spec.key) and not Blocked(r) then on = on + 1 end end
-    return on, #rows
+    local on, total = 0, 0
+    for _, r in ipairs(rows) do
+        if not r.spec.choice then     -- (a value, not a switch)
+            total = total + 1
+            if JQ.IsEnabled(r.spec.key) and not Blocked(r) then on = on + 1 end
+        end
+    end
+    return on, total
 end
 
 local function Matches(spec, needle)
@@ -145,7 +152,7 @@ local function RowTooltip(row)
     end
     if SLASH[spec.key] then GameTooltip:AddLine("Open with " .. SLASH[spec.key], 0.62, 0.62, 0.66) end
     if spec.needsReload then GameTooltip:AddLine("Changes after /reload.", 1, 0.82, 0.2) end
-    GameTooltip:AddLine("Toggle: /jq " .. spec.key, 0.5, 0.5, 0.55)
+    GameTooltip:AddLine((spec.choice and "Next value: /jq " or "Toggle: /jq ") .. spec.key, 0.5, 0.5, 0.55)
     GameTooltip:Show()
 end
 
@@ -155,6 +162,11 @@ local function Toggle(row)
     if Blocked(row) then
         local parent = JQ.byKey and JQ.byKey[row.parent]
         JQ.Print(("%s needs %s switched on first."):format(spec.label or spec.key, parent and parent.label or row.parent))
+        return
+    end
+    if spec.choice then
+        JQ.Try(spec.key .. " (next value)", spec.choice.next)
+        win:Refresh()
         return
     end
     JQ.SetEnabled(spec.key, not JQ.IsEnabled(spec.key))
@@ -168,7 +180,7 @@ end
 local function Build()
     JaseQoLDB.settingsWin = JaseQoLDB.settingsWin or {}
     db = JaseQoLDB.settingsWin
-    win = UI.Window("JaseQoLSettings", "Settings", 780, 540, db)
+    win = JQ.Hub.Page("settings", "JaseQoLSettings", "Settings")
 
     -- top bar: search, how many are on, Reload UI
     win.search = UI.SearchBox(win, "Search all settings", function() win:Refresh() end)
@@ -260,6 +272,13 @@ local function Build()
         row.switch:SetScript("OnClick", function(self) Toggle(self.row) end)
         row.switch:SetScript("OnEnter", function(self) RowTooltip(self.row) end)
         row.switch:SetScript("OnLeave", UI.HideTip)
+        -- a setting with a value: the value, on a button
+        row.value = UI.Button(row, "", 60, 20)
+        row.value:SetPoint("RIGHT", -14, 0)
+        row.value.row = row
+        row.value:SetScript("OnClick", function(self) Toggle(self.row) end)
+        row.value:SetScript("OnEnter", function(self) RowTooltip(self.row) end)
+        row.value:SetScript("OnLeave", UI.HideTip)
         row.tag = UI.Text(row, 10, 0.62, 0.62, 0.66, "RIGHT")
         row.tag:SetPoint("RIGHT", row.switch, "LEFT", -12, 0)
         row.label = UI.Text(row, 13)
@@ -280,11 +299,13 @@ local function Build()
             row.head:SetText(d.note and ("|cffffd133" .. d.note .. "|r")
                 or ("|cff%s%s|r"):format(UI.AccentHex(), d.header:upper()))
             row.head:Show(); row.hl:Hide(); row.guide:Hide(); row.sep:Hide()
-            row.switch:Hide(); row.tag:Hide(); row.label:Hide(); row.desc:Hide()
+            row.switch:Hide(); row.value:Hide(); row.tag:Hide(); row.label:Hide(); row.desc:Hide()
             return
         end
         row.head:Hide(); row.hl:Show(); row.sep:Show()
-        row.switch:Show(); row.label:Show(); row.desc:Show(); row.tag:Show()
+        local choice = d.spec.choice
+        row.switch:SetShown(not choice); row.value:SetShown(choice ~= nil)
+        row.label:Show(); row.desc:Show(); row.tag:Show()
         local x = d.parent and 34 or 14
         row.guide:SetShown(d.parent ~= nil)
         row.label:ClearAllPoints()
@@ -296,8 +317,13 @@ local function Build()
         row.desc:SetHeight(28)
 
         local blocked = Blocked(d)
-        local on = JQ.IsEnabled(d.spec.key)
+        local on = choice ~= nil or JQ.IsEnabled(d.spec.key)
         local lit = on and not blocked
+        if choice then
+            local ok, v = pcall(choice.get)
+            row.value.text:SetText(ok and tostring(v or "") or "?")
+            row.value:SetEnabledLook(not blocked)
+        end
         UI.SetFont(row.label, d.parent and 12 or 13)
         row.label:SetText(d.spec.label)
         row.label:SetTextColor(lit and 1 or 0.55, lit and 1 or 0.55, lit and 1 or 0.58)
@@ -387,7 +413,7 @@ local function Build()
 end
 
 JQ.Hub.Register({
-    key = "settings", label = "Settings",
+    key = "settings", label = "Settings", group = "JaseTools", order = 10,
     frame = function() return win end,
     open = function()
         if not win then Build() end

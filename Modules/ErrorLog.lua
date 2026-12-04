@@ -89,8 +89,7 @@ local function LogText()
 end
 
 local function Build()
-    JaseQoLDB.errorWin = JaseQoLDB.errorWin or {}
-    win = UI.Window("JaseQoLErrors", "JaseTools errors", 640, 420, JaseQoLDB.errorWin)
+    win = JQ.Hub.Page("errors", "JaseQoLErrors", "JaseTools errors")
     local hint = UI.Text(win, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
     hint:SetPoint("TOPLEFT", 12, -32)
     hint:SetText("Ctrl+A, Ctrl+C to copy - paste it to Jase.")
@@ -126,6 +125,13 @@ local function Build()
         self.edit:SetCursorPosition(0)
     end
     win:SetScript("OnShow", function(self) self:Refresh() end)
+    JQ.Hub.Attach(win, "errors")
+end
+
+-- The page, for the JaseTools window's menu (build: make it if it isn't there yet).
+function JQ.ErrorWindow(build)
+    if build and not win then Build() end
+    return win
 end
 
 function JQ.ErrorCommand(arg)
@@ -136,9 +142,7 @@ function JQ.ErrorCommand(arg)
         if win and win:IsShown() then win:Refresh() end
         return
     end
-    if not win then Build() end
-    win:Show()
-    win:Refresh()
+    JQ.Hub.Show("errors")
 end
 
 -- for tests

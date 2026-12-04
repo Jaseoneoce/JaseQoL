@@ -1,9 +1,12 @@
 -------------------------------------------------------------------------------
 --  JaseTools: Loot wishlist
 --
---  A ranked list of the drops you want, per gear slot and per character (like
---  a best-in-slot sheet). Items are added from the Dungeon Journal's new view
---  (right-click a loot card, or search in its Wishlist page).
+--  A list of the gear you want, per gear slot, per spec and per character
+--  (a best-in-slot sheet). Its window is WishlistView.lua (/jwish): search
+--  every item, or paste a Wowhead best-in-slot guide. This file is the data,
+--  the alerts and the import; it needs no other addon. The Dungeon Journal
+--  view, when ForeverDungeonJournal is installed, adds right-click on its loot
+--  and says where picks drop.
 --
 --  When a wishlist item drops - a loot roll starts, or it is in the loot
 --  window you open - an alert says where it sits on your list and whether to
@@ -21,7 +24,7 @@ local KEY = "wishlist"
 JQ.AddModule({
     key = KEY,
     label = "Loot wishlist",
-    description = "A ranked wishlist of dungeon drops per gear slot. Right-click loot in the Dungeon Journal (new view) to add it, use its Wishlist page, or import a Wowhead best-in-slot guide there. When a wishlist item drops you get an alert that says whether to roll Need.",
+    description = "A wishlist of the gear you want per slot and spec, each pick rated BIS, Great, Good or Option. /jwish opens its window: search every item, or paste a whole Wowhead best-in-slot guide. When a wishlist item drops you get an alert that says whether to roll Need. Needs no other addon; with the Dungeon Journal you can also right-click its loot to add it.",
     default = true,
 })
 
@@ -83,6 +86,174 @@ function W.Specs()
     return (type(class) == "string" and not Secret(class) and CLASS_SPECS[class]) or { "Main" }
 end
 
+-- A copied Wowhead cell can say a link's words twice (its icon and its text):
+-- "Living Crown Living Crown (Leatherworking Leatherworking)" is said once.
+local function Once(s)
+    local words = {}
+    for w in s:gmatch("%S+") do words[#words + 1] = w end
+    local n = #words
+    if n < 2 or n % 2 == 1 then return s end
+    for i = 1, n / 2 do
+        if words[i] ~= words[i + n / 2] then return s end
+    end
+    return table.concat(words, " ", 1, n / 2)
+end
+function W.Undouble(s)
+    local a, b = s:match("^(.-) %((.-)%)$")
+    if a then return Once(a) .. " (" .. Once(b) .. ")" end
+    return Once(s)
+end
+
+-- Any run of words said twice in a row is said once ("X The Light The Light" -> "X The Light").
+local function NoRepeats(s)
+    local w = {}
+    for word in s:gmatch("%S+") do w[#w + 1] = word end
+    local again = true
+    while again do
+        again = false
+        for k = math.floor(#w / 2), 1, -1 do
+            for i = 1, #w - 2 * k + 1 do
+                local same = true
+                for j = 0, k - 1 do
+                    if w[i + j] ~= w[i + k + j] then same = false; break end
+                end
+                if same then
+                    for _ = 1, k do table.remove(w, i + k) end
+                    again = true
+                    break
+                end
+            end
+            if again then break end
+        end
+    end
+    return table.concat(w, " ")
+end
+
+-- A guide's source cell for an item, tidied: repeated words once, and without
+-- the item's own name in front ("Living Crown (Leatherworking)" -> "Leatherworking",
+-- "Royal Seal of Eldre'Thalas The Light and How To Swing It (Dire Maul)" ->
+-- "The Light and How To Swing It (Dire Maul)").
+function W.CleanSource(source, name)
+    if type(source) ~= "string" then return source end
+    local a, b = source:match("^(.-) ?%((.-)%)$")
+    a = NoRepeats(a or source)
+    b = b and NoRepeats(b)
+    if type(name) == "string" and name ~= "" and a:sub(1, #name):lower() == name:lower()
+        and (#a == #name or a:sub(#name + 1, #name + 1) == " ") then
+        a = a:sub(#name + 2)
+    end
+    if a == "" then return (b and b ~= "") and b or source end
+    return b and (a .. " (" .. b .. ")") or a
+end
+
+-------------------------------------------------------------------------------
+--  Crafted gear: what it is made from (Data\Recipes.lua, JaseTools' own list)
+--  and what those materials cost at the auction house.
+-------------------------------------------------------------------------------
+local recipes, matInfo
+
+-- { prof = "Leatherworking", skill, mats = { { id, n, name, q }, ... } }, or nil when it isn't crafted.
+function W.Recipe(id)
+    if not recipes then
+        recipes, matInfo = {}, {}
+        for _, blob in ipairs(JQ.RECIPE_MATS or {}) do
+            for mid, q, name in blob:gmatch("(%d+)\t(%d*)\t([^\n]*)\n") do
+                matInfo[tonumber(mid)] = { name = name, q = tonumber(q) or 1 }
+            end
+        end
+        for _, blob in ipairs(JQ.RECIPES or {}) do
+            for made, prof, skill, mats in blob:gmatch("(%d+)\t([^\t\n]*)\t(%d*)\t([^\n]*)\n") do
+                local list = {}
+                for mid, n in mats:gmatch("(%d+):(%d+)") do
+                    mid = tonumber(mid)
+                    local info = matInfo[mid]
+                    list[#list + 1] = { id = mid, n = tonumber(n), name = info and info.name or ("item " .. mid), q = info and info.q or 1 }
+                end
+                recipes[tonumber(made)] = { prof = prof, skill = tonumber(skill) or 0, mats = list }
+            end
+        end
+    end
+    return recipes[id]
+end
+
+local function Coins(c)
+    c = math.floor(c + 0.5)
+    if GetMoneyString then
+        local ok, s = pcall(GetMoneyString, c, true)
+        if ok and s then return s end
+    end
+    local g, s, cc = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
+    return (g > 0 and (g .. "g ") or "") .. ((g > 0 or s > 0) and (s .. "s ") or "") .. cc .. "c"
+end
+
+W.Coins = Coins
+
+-- A crafted item's materials with what you hold and what the rest costs:
+-- { prof, mats = { { id, n, name, q, have, need, cost (nil: no price), short (fewer listed) } },
+--   total (of the priced ones), unpriced = how many have no price, priced = any price at all }
+function W.CraftCost(id)
+    local r = W.Recipe(id)
+    if not r then return nil end
+    local out = { prof = r.prof, mats = {}, total = 0, unpriced = 0, priced = false }
+    for _, m in ipairs(r.mats) do
+        local have = 0
+        if GetItemCount then
+            local ok, n = pcall(GetItemCount, m.id, true)
+            if ok and type(n) == "number" then have = n end
+        end
+        local need = math.max(0, m.n - have)
+        local row = { id = m.id, n = m.n, name = m.name, q = m.q, have = have, need = need }
+        if need > 0 then
+            local cost, enough
+            if JQ.CostToBuy then
+                local ok, c, e = pcall(JQ.CostToBuy, m.id, need)
+                if ok then cost, enough = c, e end
+            end
+            if cost then
+                row.cost, row.short = cost, enough == false
+                out.total = out.total + cost
+                out.priced = true
+            else
+                out.unpriced = out.unpriced + 1
+            end
+        end
+        out.mats[#out.mats + 1] = row
+    end
+    return out
+end
+
+-- Adds a crafted item's materials and their cost to a tooltip. True when it added any.
+function W.CraftTip(tip, id)
+    local c = W.CraftCost(id)
+    if not c then return false end
+    local ar, ag, ab = 0.047, 0.824, 0.616
+    if JQ.UI and JQ.UI.Accent then ar, ag, ab = JQ.UI.Accent() end
+    tip:AddLine(" ")
+    tip:AddLine("Crafted: " .. c.prof, ar, ag, ab)
+    for _, m in ipairs(c.mats) do
+        local r, g, b = 1, 1, 1
+        if JQ.UI and JQ.UI.QualityColor then r, g, b = JQ.UI.QualityColor(m.q) end
+        local left = ("%dx %s"):format(m.n, m.name)
+        local right
+        if m.need == 0 then
+            right = "|cff59d959have it|r"
+        else
+            right = m.cost and (Coins(m.cost) .. (m.short and " |cffffd233(few listed)|r" or "")) or "|cff9e9ea8no price|r"
+            if m.have > 0 then right = ("|cff9e9ea8have %d|r  "):format(m.have) .. right end
+        end
+        tip:AddDoubleLine(left, right, r, g, b, 1, 1, 1)
+    end
+    if c.priced then
+        tip:AddDoubleLine("Materials to buy", Coins(c.total) .. (c.unpriced > 0 and (" |cff9e9ea8+ %d with no price|r"):format(c.unpriced) or ""),
+            1, 0.82, 0.2, 1, 1, 1)
+    elseif c.unpriced > 0 then
+        tip:AddLine("No auction prices yet: they come from an Auctionator or Mastercraft scan.", 0.62, 0.62, 0.66, true)
+    else
+        tip:AddLine("You hold every material.", 0.35, 0.85, 0.35)
+    end
+    return true
+end
+
 -- This character's record: { spec = the one picked, specs = { [spec] = { [slot] = { entry, ... } } } }
 local function Char()
     JaseQoLDB.wishlist = JaseQoLDB.wishlist or {}
@@ -91,6 +262,19 @@ local function Char()
     local key = CharKey()
     local c = db.chars[key]
     if not c then c = { specs = {} }; db.chars[key] = c end
+    if (db.tidied or 0) < 2 then
+        -- sources imported before doubled words and the item's own name were taken out
+        db.tidied = 2
+        for _, ch in pairs(db.chars) do
+            for _, lists in pairs(ch.specs or {}) do
+                for _, list in pairs(lists) do
+                    for _, e in ipairs(list) do
+                        if type(e.from) == "string" and not e.vendor then e.from = W.CleanSource(e.from, e.name) end
+                    end
+                end
+            end
+        end
+    end
     if not c.specs then
         -- a list from before specs: it becomes the first spec's
         local old = {}
@@ -364,9 +548,10 @@ end
 --  else on the page.
 --
 --  The text only has names; the item behind a name is found in the Dungeon
---  Journal's loot, the items JaseTools has seen, Polestar's item list when
---  that addon is installed, or the game itself (which only knows items it has
---  shown you). What can't be found is listed, to add by item ID.
+--  Journal's loot (which also knows where it drops), JaseTools' own list of
+--  everything that can be equipped (Data/ItemNames.lua), the items JaseTools
+--  has seen, or the game itself (which only knows items it has shown you).
+--  What still can't be found is listed, to add by item ID.
 -------------------------------------------------------------------------------
 local RANK_WORD = {
     bis = "BiS", best = "BiS", great = "Great", good = "Good",
@@ -414,6 +599,7 @@ function W.ParseBis(text, known)
         if not slot or #list == 0 then return end
         if source then
             source = Trim(source):gsub("%( ", "("):gsub(" %)", ")")
+            source = W.Undouble(source)
             if source == "" then source = nil end
         end
         rows[#rows + 1] = { slot = slot, tier = tier, names = list, source = source }
@@ -482,52 +668,213 @@ local function Level(id)
     if ok and type(name) == "string" and type(level) == "number" and not Secret(level) then return level end
 end
 
--- Every item name outside the journal that can be found, built for one import
--- and dropped after it: [lower name] = { {id, name, q}, ... } from the items
--- JaseTools has seen and Polestar's item list (its Codex, loaded on demand).
+-- JaseTools' own item list (Data/ItemNames.lua, made from the game's item
+-- tables): a line per item that can be equipped.
+local ITEM_LINE = "(%d+)\t(%d*)\t(%d*)\t(%d*)\t(%d*)\t([%d%.]*)\t([^\n]*)\n"
+-- the game's slot number and kind, in the words the wishlist uses ("One-Hand, Sword")
+local INV_WORD = {
+    [1] = "Head", [2] = "Neck", [3] = "Shoulder", [5] = "Chest", [6] = "Waist", [7] = "Legs", [8] = "Feet",
+    [9] = "Wrist", [10] = "Hands", [11] = "Finger", [12] = "Trinket", [13] = "One-Hand", [14] = "Off Hand",
+    [15] = "Ranged", [16] = "Back", [17] = "Two-Hand", [20] = "Chest", [21] = "Main Hand", [22] = "Off Hand",
+    [23] = "Held In Off-hand", [25] = "Thrown", [26] = "Ranged", [28] = "Relic",
+}
+local KIND_WORD = {
+    ["4.1"] = "Cloth", ["4.2"] = "Leather", ["4.3"] = "Mail", ["4.4"] = "Plate", ["4.6"] = "Shield",
+    ["4.7"] = "Libram", ["4.8"] = "Idol", ["4.9"] = "Totem",
+    ["2.0"] = "Axe", ["2.1"] = "Axe", ["2.2"] = "Bow", ["2.3"] = "Gun", ["2.4"] = "Mace", ["2.5"] = "Mace",
+    ["2.6"] = "Polearm", ["2.7"] = "Sword", ["2.8"] = "Sword", ["2.10"] = "Staff", ["2.13"] = "Fist Weapon",
+    ["2.15"] = "Dagger", ["2.16"] = "Thrown", ["2.18"] = "Crossbow", ["2.19"] = "Wand", ["2.20"] = "Fishing Pole",
+}
+local function SlotWords(inv, kind)
+    local word, sub = INV_WORD[inv or 0], KIND_WORD[kind or ""]
+    if word == "Back" or word == "Thrown" then sub = nil end      -- (a cloak is cloth, a thrown weapon thrown)
+    return word and (word .. (sub and (", " .. sub) or "")) or sub
+end
+
+-- Every item name outside the journal, built for one import and dropped after
+-- it: [lower name] = { {id, name, q, lv (item level), cls (class bits or nil), slotText}, ... }
+-- from JaseTools' own item list and the items JaseTools has seen.
 local nameIndex
 local function NameIndex()
     if nameIndex then return nameIndex end
     nameIndex = {}
-    local function add(id, name, q)
+    local known = {}
+    local function add(id, name, q, lv, cls, slotText)
+        if known[id] then return end
+        known[id] = true
         local lower = name:lower()
         local list = nameIndex[lower]
         if not list then list = {}; nameIndex[lower] = list end
-        for _, e in ipairs(list) do
-            if e.id == id then return end
+        list[#list + 1] = { id = id, name = name, q = q or 1, lv = lv, cls = cls, slotText = slotText }
+    end
+    for _, blob in ipairs(JQ.ITEM_NAMES or {}) do
+        for id, q, lv, cls, inv, kind, name in blob:gmatch(ITEM_LINE) do
+            add(tonumber(id), name, tonumber(q), tonumber(lv), tonumber(cls), SlotWords(tonumber(inv), kind))
         end
-        list[#list + 1] = { id = id, name = name, q = q or 1 }
     end
     for id, it in pairs((JaseQoLDB and JaseQoLDB.items) or {}) do
         if type(id) == "number" and type(it) == "table" and type(it.n) == "string" then add(id, it.n, it.q) end
     end
-    local C = _G.Polestar and _G.Polestar.Codex
-    if type(C) == "table" and type(C.Each) == "function" then
-        if type(C.Load) == "function" then pcall(C.Load) end
-        pcall(C.Each, "item", function(id, name, quality, status)
-            if type(id) == "number" and type(name) == "string" and status ~= "retired" then add(id, name, quality) end
-        end)
-    end
     return nameIndex
 end
 
+-- Your class as a bit of an item's class list (bit = class ID - 1), or nil
+local function ClassBit()
+    local id = UnitClass and select(3, UnitClass("player"))
+    if type(id) == "number" and not Secret(id) and id >= 1 and id <= 31 then return 2 ^ (id - 1) end
+end
+local function ClassFits(cls, mine)
+    return not (cls and mine) or math.floor(cls / mine) % 2 == 1
+end
+
+-- Where an item drops, when another addon's data says: fn(id) -> { {dn = dungeon,
+-- boss = name}, ... } or nil. (The Dungeon Journal view adds ForeverDungeonJournal's
+-- loot when that addon is installed; the wishlist works without.)
+W.dropLookups = {}
+function W.Drops(id)
+    for _, fn in ipairs(W.dropLookups) do
+        local ok, list = pcall(fn, id)
+        if ok and type(list) == "table" and list[1] then return list end
+    end
+end
+
+-- Search the item list: part of a name, or an item ID. slot = only that list's
+-- items (nil = any); usable = only what your class can use. Returns up to
+-- `limit` entries { id, name, q, lv, slotText, slot, from }, best first, and
+-- how many matched in all.
+function W.Search(needle, slot, usable, limit)
+    needle = tostring(needle or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+    local out, total = {}, 0
+    local wantID = tonumber(needle) or tonumber(needle:match("item:(%d+)"))
+    if needle == "" and not slot then return out, 0 end
+    local mine = usable and ClassBit() or nil
+    local seen = {}
+    for _, blob in ipairs(JQ.ITEM_NAMES or {}) do
+        for id, q, lv, cls, inv, kind, name in blob:gmatch(ITEM_LINE) do
+            local hit
+            if wantID then
+                hit = tonumber(id) == wantID
+            else
+                hit = needle == "" or name:lower():find(needle, 1, true) ~= nil
+            end
+            if hit then
+                local slotText = SlotWords(tonumber(inv), kind)
+                local s = W.SlotOf(slotText)
+                if (wantID or not slot or s == slot) and (wantID or ClassFits(tonumber(cls), mine)) then
+                    total = total + 1
+                    seen[tonumber(id)] = true
+                    out[#out + 1] = { id = tonumber(id), name = name, q = tonumber(q) or 1, lv = tonumber(lv) or 0,
+                        slotText = slotText, slot = s }
+                end
+            end
+        end
+    end
+    -- an ID the list doesn't have: the game may know it
+    if wantID and #out == 0 then
+        local g = W.EntryFromGame(math.floor(wantID))
+        if g then
+            g.slot, g.lv = W.SlotOf(g.slotText), 0
+            out[1], total = g, 1
+        end
+    end
+    table.sort(out, function(a, b)
+        if a.q ~= b.q then return a.q > b.q end
+        if a.lv ~= b.lv then return a.lv > b.lv end
+        return a.name < b.name
+    end)
+    for i = #out, (limit or 200) + 1, -1 do out[i] = nil end
+    for _, e in ipairs(out) do
+        local drops = W.Drops(e.id)
+        e.from = (drops and (drops[1].dn .. (drops[1].boss and (": " .. drops[1].boss) or ""))) or W.Source(e.id)
+    end
+    return out, total, wantID
+end
+
+-- Where to go for a pick, from its source text: the place and who or what there.
+--   "Stratholme: Ramstein the Gorger"          (a journal's)  -> Stratholme, Ramstein the Gorger
+--   "Ramstein the Gorger (Stratholme)"         (a guide's)    -> Stratholme, Ramstein the Gorger
+--   "Pix Xizzix (Stranglethorn Vale): 75 Pix"  (a vendor's)   -> Stranglethorn Vale, Pix Xizzix
+--   "PvP", "Tier 0.5"                                         -> itself
+W.ELSEWHERE = "No source known"
+function W.Place(from)
+    if type(from) ~= "string" or from == "" or from == W.NO_SOURCE then return W.ELSEWHERE, nil end
+    local who, place = from:match("^(.-) %((.-)%)")
+    if who and place and place ~= "" then return place, who end
+    local dn, boss = from:match("^(.-): (.+)$")
+    if dn and dn ~= "" then return dn, boss end
+    return from, nil
+end
+
+-- Where the picks you still need come from: { {name = place, value, items, bis,
+-- great, list = { {e, rank, slot, boss, pts}, ... }}, ... }. A pick counts for
+-- every place it drops; what you have, or have a higher pick for, doesn't count.
+function W.Places(spec)
+    local by, rows = {}, {}
+    for slot, list in pairs(W.Lists(spec)) do
+        for rank, e in ipairs(list) do
+            if W.Needed(e.id, spec) then
+                local pts = W.Points(e, rank)
+                local drops = W.Drops(e.id)
+                if not drops then
+                    local place, who = W.Place(e.from)
+                    drops = { { dn = place, boss = who } }
+                end
+                local seenDn = {}
+                for _, d in ipairs(drops) do
+                    if not seenDn[d.dn] then
+                        seenDn[d.dn] = true
+                        local g = by[d.dn]
+                        if not g then
+                            g = { name = d.dn, value = 0, items = 0, bis = 0, great = 0, list = {} }
+                            by[d.dn] = g
+                            rows[#rows + 1] = g
+                        end
+                        g.value, g.items = g.value + pts, g.items + 1
+                        local tier = W.Tier(e)
+                        if tier == "BiS" then g.bis = g.bis + 1 end
+                        if tier == "Great" then g.great = g.great + 1 end
+                        g.list[#g.list + 1] = { e = e, rank = rank, slot = slot, boss = d.boss, pts = pts }
+                    end
+                end
+            end
+        end
+    end
+    for _, g in ipairs(rows) do
+        table.sort(g.list, function(a, b)
+            if a.pts ~= b.pts then return a.pts > b.pts end
+            return (a.e.name or "") < (b.e.name or "")
+        end)
+    end
+    return rows
+end
+
 -- The item a name stands for: { id, name, q, slotText, from } or nil. A name
--- several items share (a cloak per rank) is the one with the highest item
--- level the game can tell, or else the lowest ID.
+-- several items share is the one your class can use (a trinket per class),
+-- then the one with the highest item level (a cloak per rank), then the
+-- lowest ID.
 local function ResolveName(name)
     local lower = name:lower()
     for _, fn in ipairs(W.nameLookups) do
         local ok, e = pcall(fn, lower)
         if ok and type(e) == "table" and e.id then return e end
     end
-    local best, bestLevel
+    local mine = ClassBit()
+    local best, bestFit, bestLevel
     for _, e in ipairs(NameIndex()[lower] or {}) do
-        local lv = Level(e.id) or -1
-        if not best or lv > bestLevel or (lv == bestLevel and e.id < best.id) then best, bestLevel = e, lv end
+        local fit = 1
+        if e.cls and mine then fit = ClassFits(e.cls, mine) and 2 or 0 end
+        local lv = e.lv or Level(e.id) or -1
+        if not best or fit > bestFit or (fit == bestFit and (lv > bestLevel or (lv == bestLevel and e.id < best.id))) then
+            best, bestFit, bestLevel = e, fit, lv
+        end
     end
     if not best then return W.EntryFromGame(name) end
-    local g = W.EntryFromGame(best.id)      -- the game's own words for it, when it has them ("Head, Plate")
-    return g or { id = best.id, name = best.name, q = best.q }
+    local slotText = best.slotText
+    if not slotText then        -- (an item JaseTools has only seen: the game's words for it)
+        local g = W.EntryFromGame(best.id)
+        slotText = g and g.slotText or nil
+    end
+    return { id = best.id, name = best.name, q = best.q, slotText = slotText }
 end
 
 -- Is this an item's name? (for W.ParseBis, when the pasted text lost its tabs)
@@ -574,7 +921,7 @@ function W.ImportBis(rows, spec)
                 elseif was and was.from and was.from ~= W.NO_SOURCE then
                     e.from, e.vendor = was.from, was.vendor
                 else
-                    e.from = r.source or W.NO_SOURCE
+                    e.from = (r.source and W.CleanSource(r.source, e.name)) or W.NO_SOURCE
                 end
                 new[r.slot] = new[r.slot] or {}
                 table.insert(new[r.slot], e)
@@ -668,7 +1015,7 @@ end
 
 local IconFn = (C_Item and C_Item.GetItemIconByID) or GetItemIcon
 -- entry = the wishlist pick; what = "your BIS for Head, Holy"; verdict = the coloured advice
-function W.Toast(entry, what, verdict, need)
+function W.Toast(entry, what, verdict, need, title)
     if not (CreateFrame and UIParent) then return end
     local t
     for _, c in ipairs(toasts) do
@@ -684,7 +1031,7 @@ function W.Toast(entry, what, verdict, need)
         end
     end
     local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[entry.q or 1]
-    t.title:SetText("WISHLIST DROP")
+    t.title:SetText(title or "WISHLIST DROP")
     t.name:SetText(tostring(entry.name or ("item " .. tostring(entry.id))))
     t.name:SetTextColor(c and c.r or 1, c and c.g or 1, c and c.b or 1)
     t.line:SetText(what:gsub("^%l", string.upper) .. ": " .. verdict)
@@ -712,25 +1059,13 @@ end
 -------------------------------------------------------------------------------
 local alerted = {}   -- [id] = GetTime() of the last alert (a roll and the loot window both see a drop)
 
-local function Alert(id, link)
-    -- the picked spec's list first, then any other spec that lists it
-    local spec = W.Spec()
+-- What a drop is to one spec's list: nil when it isn't on it, else
+-- { spec, e, what = "a Great pick for Head", verdict = coloured advice, need = roll for it }
+local function SpecVerdict(id, spec, many)
     local slot, rank, count, better, betterRank = W.Verdict(id, spec)
-    if not slot then
-        for _, s in ipairs(W.Specs()) do
-            if s ~= spec then
-                slot, rank, count, better, betterRank = W.Verdict(id, s)
-                if slot then spec = s; break end
-            end
-        end
-    end
-    if not slot then return end
-    local now = GetTime()
-    if alerted[id] and now - alerted[id] < 20 then return end
-    alerted[id] = now
+    if not slot then return nil end
     local _, _, _, e = W.Find(id, spec)
-    if #W.Specs() > 1 then slot = slot .. ", " .. spec end
-    local item = (type(link) == "string" and not Secret(link) and link) or Link(e)
+    if many then slot = slot .. ", " .. spec end
     local have = W.Owned(id)
     local what, verdict
     -- "a Great pick for Head", or "pick #2 of 5 for Head" when it has no rating
@@ -755,9 +1090,47 @@ local function Alert(id, link)
         what = pick
         verdict = "|cff59d959roll NEED|r |cff9e9ea8(nothing higher on your list yet)|r"
     end
-    JQ.Print(("|cffffd233WISHLIST DROP|r %s - %s: %s"):format(item, what, verdict))
-    local need = not have and not better
-    JQ.Try("wishlist: toast", W.Toast, e, what, verdict, need)
+    return { spec = spec, e = e, what = what, verdict = verdict, need = not have and not better,
+        label = tier and W.Label(e) or ("#" .. rank) }
+end
+
+-- A drop on any spec's list is told: the spec picked in the Wishlist window
+-- first, else the first other spec that still needs it (an OFFSPEC drop, named
+-- in the alert). Every other spec that needs it too is added at the end.
+local function Alert(id, link)
+    local mine = W.Spec()
+    local specs = W.Specs()
+    local hits = {}
+    local first = SpecVerdict(id, mine, #specs > 1)
+    if first then hits[1] = first end
+    for _, s in ipairs(specs) do
+        if s ~= mine then
+            local v = SpecVerdict(id, s, #specs > 1)
+            if v then hits[#hits + 1] = v end
+        end
+    end
+    if #hits == 0 then return end
+    local now = GetTime()
+    if alerted[id] and now - alerted[id] < 20 then return end
+    alerted[id] = now
+    -- the one to tell: the picked spec's when it needs it, else a spec that does, else the first
+    local main = hits[1]
+    if not main.need then
+        for _, v in ipairs(hits) do
+            if v.need then main = v; break end
+        end
+    end
+    local also = {}
+    for _, v in ipairs(hits) do
+        if v ~= main and v.need then also[#also + 1] = ("%s for %s"):format(v.label, v.spec) end
+    end
+    local offspec = main.spec ~= mine
+    local item = (type(link) == "string" and not Secret(link) and link) or Link(main.e)
+    local verdict = main.verdict
+    if #also > 0 then verdict = verdict .. "  |cffffd233also " .. table.concat(also, ", ") .. "|r" end
+    local title = offspec and ("WISHLIST DROP  -  OFFSPEC: " .. main.spec:upper()) or "WISHLIST DROP"
+    JQ.Print(("|cffffd233%s|r %s - %s: %s"):format(title, item, main.what, verdict))
+    JQ.Try("wishlist: toast", W.Toast, main.e, main.what, verdict, main.need, title)
     if PlaySound then pcall(PlaySound, (SOUNDKIT and SOUNDKIT.RAID_WARNING) or 8959, "Master") end
 end
 

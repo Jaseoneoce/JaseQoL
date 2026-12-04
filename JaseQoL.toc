@@ -20,6 +20,8 @@ Modules\Hub.lua
 Modules\XPLevelColor.lua
 Modules\XPChat.lua
 Modules\DungeonJournalSkin.lua
+Data\ItemNames.lua
+Data\Recipes.lua
 Modules\Wishlist.lua
 Modules\JournalView.lua
 Modules\AltData.lua
@@ -37,6 +39,7 @@ Modules\AHDebug.lua
 Modules\EscortGuard.lua
 Modules\HandInCounter.lua
 Modules\SpecSwap.lua
+Modules\WishlistView.lua
 Data\ExploreSpots.lua
 Modules\ExploreWaypoints.lua
 Modules\MastercraftSkin.lua

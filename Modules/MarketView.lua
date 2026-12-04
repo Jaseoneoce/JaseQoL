@@ -560,7 +560,7 @@ local function Build()
     JaseQoLDB.marketView = JaseQoLDB.marketView or {}
     db = JaseQoLDB.marketView
     db.view = db.view or "make"
-    win = UI.Window("JaseQoLMarket", "Market", 980, 560, db)
+    win = JQ.Hub.Page("market", "JaseQoLMarket", "Market")
 
     win.viewBtns = {}
     local prev
@@ -676,7 +676,7 @@ local function Build()
 end
 
 JQ.Hub.Register({
-    key = "market", label = "Market",
+    key = "market", label = "Market", group = "Gold",
     enabled = function() return JQ.IsEnabled(KEY) end,
     frame = function() return win end,
     open = function()

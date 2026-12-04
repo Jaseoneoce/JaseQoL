@@ -1898,7 +1898,7 @@ end
 
 local function Build()
     db.win = db.win or {}
-    win = UI.Window("JaseQoLRequests", "Requests", 720, 520, db.win)
+    win = JQ.Hub.Page("requests", "JaseQoLRequests", "Requests")
     win.fillSpot = CreateFrame("Frame", nil, win)   -- where the Fill crate button sits
     win.fillSpot:SetSize(150, 20)
     win.fillSpot:SetPoint("TOPRIGHT", -12, -30)
@@ -2000,7 +2000,7 @@ function Status(text, quiet)
 end
 
 JQ.Hub.Register({
-    key = "requests", label = "Requests",
+    key = "requests", label = "Requests", group = "Alts",
     enabled = function() return JQ.IsEnabled(KEY) end,
     frame = function() return win end,
     open = function()

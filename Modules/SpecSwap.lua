@@ -544,6 +544,63 @@ JQ.byKey[KEY].onLoad = function(on) if on then Enable() end end
 JQ.byKey[KEY].onEnable = Enable
 JQ.byKey[KEY].onDisable = Disable
 
+-- For the loot wishlist's character panel: the gear of a spec by its name
+-- ("Holy"). The gear set picked here for the spec group whose leading talent
+-- tree has that name; else one picked here whose own name says the spec; else
+-- any gear set named after it. { name = the set's, items = { [slot ID] = item
+-- ID }, active = that spec group is the one you're in }, or nil.
+JQ.SpecSwap = {}
+function JQ.SpecSwap.GearFor(spec)
+    local ES = C_EquipmentSet
+    if type(spec) ~= "string" or spec == "" or not (ES and ES.GetItemIDs) then return nil end
+    local want = spec:lower()
+    local found, group
+    if JQ.IsEnabled(KEY) then
+        local c = Char()
+        for g = 1, NumGroups() do
+            local name = GroupInfo(g)
+            if not found and c[g].set and type(name) == "string" and name:lower() == want then
+                found, group = FindSet(c[g].set), g
+            end
+        end
+        for g = 1, NumGroups() do
+            if not found and c[g].set and c[g].set:lower():find(want, 1, true) then
+                found, group = FindSet(c[g].set), g
+            end
+        end
+    end
+    if not found then
+        for _, set in ipairs(GearSets()) do
+            if not found and set.name:lower():find(want, 1, true) then found = set end
+        end
+    end
+    if not found then return nil end
+    local ok, ids = pcall(ES.GetItemIDs, found.id)
+    if not ok or type(ids) ~= "table" then return nil end
+    local items = {}
+    for slot, id in pairs(ids) do
+        if type(slot) == "number" and type(id) == "number" and id > 0 then items[slot] = id end
+    end
+    return { name = found.name, items = items, active = group ~= nil and group == ActiveGroup() }
+end
+
+-- The JaseTools window's menu and the J button's micro menu
+JQ.Hub.Register({
+    key = "specSwapNow", label = "Swap spec", group = "Panels", microOnly = true, micro = "Swap spec",
+    icon = "Interface\\Icons\\Ability_DualWield",
+    tip = "Switches to your other spec, with its gear set and the rest of what Spec swap is set up to bring.",
+    enabled = function() return JQ.IsEnabled(KEY) end,
+    click = function() Swap(ActiveGroup() == 1 and 2 or 1) end,
+})
+JQ.Hub.Register({
+    key = "specSwapPanel", label = "Spec swap", group = "Panels", micro = "Spec panel",
+    icon = "Interface\\Icons\\INV_Misc_Book_09",
+    tip = "Shows or hides the Spec swap panel (/jspec).",
+    enabled = function() return JQ.IsEnabled(KEY) end,
+    click = function() Show(not (win and win:IsShown())) end,
+    on = function() return win ~= nil and win:IsShown() end,
+})
+
 SLASH_JASEQOLSPEC1 = "/jspec"
 SlashCmdList.JASEQOLSPEC = function(msg)
     msg = strtrim(msg or ""):lower()

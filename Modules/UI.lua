@@ -146,8 +146,10 @@ function UI.Window(name, title, w, h, db)
     close:SetPoint("TOPRIGHT", 2, 2)
     close:SetScript("OnClick", function() f:Hide() end)
     if S and S.CloseButton then S.CloseButton(close) end
+    f.close = close
 
     local grip = CreateFrame("Button", nil, f)
+    f.grip = grip
     grip:SetSize(14, 14)
     grip:SetPoint("BOTTOMRIGHT", -2, 2)
     grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")

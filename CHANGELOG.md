@@ -2,6 +2,25 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.20.0 - 2026-12-04
+
+### New
+- **One JaseTools window** - Wishlist, Dungeon Journal, Inventory, Send mats, Requests, Market, Settings and the error log are now pages of one window, picked from a menu down its left side (Gear, Alts, Gold, Panels, JaseTools) in place of separate windows and title-bar tabs. The small panels (Spec swap, Hand-in counter) are in the menu too, as show/hide switches. The slash commands open the same pages.
+- **Menu on the J button** - hover the J button for a row of icons: swap spec, show or hide the Spec swap panel and the Hand-in counter. **Button menu goes down** and **Button size** are under Settings > Buttons.
+- **Wishlist page with your character** - the Wishlist is its own page with your character and gear slots beside the list, as on the character sheet. Each slot shows the rating of what you wear and how many picks it has; click a slot to see only that slot, with extra lines under each pick: which bosses drop it, where it is from, and for crafted gear its materials and cost. With another spec's list open the slots show that spec's gear set (the one Spec swap puts on for it, or a gear set named after the spec). A **Wishlist** button at the top of the character sheet opens the page.
+- **Wishlist without the Dungeon Journal** - every item you can equip is now known by name (a list that comes with JaseTools), so search, add by name and the Wowhead import work with no other addon installed.
+- **Crafted gear in the wishlist** - the tooltip of a crafted pick lists its profession, materials, how many you hold and what the rest costs at the auction house (prices need an Auctionator or Mastercraft scan).
+- **Plan a profession to a skill** - the Wowhead guide tab of the Professions window has a **To skill** box and a **Plan** button: every guide step from your skill to that number becomes one plan, so one bank run, one round of alts and one buy list. Recipes you haven't learned yet are planned too, from a recipe list that comes with JaseTools. Planning again replaces it.
+
+### Changed
+- **Guide steps aim for Wowhead's "to be safe" crafts** - skill-ups aren't certain, so a step now asks for the guide's "to be safe" count where it gives one, not the average (Light Armor Kit 1-40: 43, not 41).
+- **Wishlist alerts for every spec** - a drop that only another spec's list wants now alerts too, headed OFFSPEC with the spec's name; an item wanted by more than one spec says which.
+- **A step whose recipe you haven't learned** can still be planned with Plan step, and shows the guide's notes (limited stock, reputation needed).
+
+### Fixed
+- **Wowhead leveling guide import** - the page now copies without Materials and Source headings on each step, and such a paste lost every step's materials, source and craft count. It reads both layouts now. **Import your guides again** to get the counts.
+- **Doubled source text on imported wishlist picks** - "Living Crown Living Crown (Leatherworking Leatherworking)" is now "Leatherworking"; saved lists are tidied.
+
 ## v1.19.0 - 2026-12-04
 
 ### New

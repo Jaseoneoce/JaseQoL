@@ -26,7 +26,7 @@ local function Build()
     state.places = state.places or { bags = true, bank = true, mail = true }
     state.only = state.only or {}
 
-    win = UI.Window("JaseQoLAltInventory", "Alt Inventory", 720, 520, state)
+    win = JQ.Hub.Page("inventory", "JaseQoLAltInventory", "Alt Inventory")
 
     win.search = UI.SearchBox(win, "Search items", function() win:Refresh() end)
     win.search:SetPoint("TOPLEFT", 10, -32)
@@ -177,7 +177,7 @@ local function Build()
 end
 
 JQ.Hub.Register({
-    key = "inventory", label = "Inventory",
+    key = "inventory", label = "Inventory", group = "Alts",
     enabled = function() return JQ.IsEnabled(KEY) end,
     frame = function() return win end,
     open = function()
@@ -189,8 +189,7 @@ JQ.Hub.Register({
 
 local function Toggle()
     if not JQ.IsEnabled(KEY) then JQ.Print("Alt inventory window is off (/jq altInventory).") return end
-    if win and win:IsShown() then win:Hide() return end
-    JQ.Hub.Show("inventory")
+    JQ.Hub.TogglePage("inventory")
 end
 JQ.ToggleAltInventory = Toggle
 

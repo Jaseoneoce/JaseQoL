@@ -60,7 +60,7 @@ local byName = {}
 local selected             -- recipe id
 local pending = false
 local RefreshDetail, RefreshGuide   -- forward (below)
-local PlanGuideStep, NextOrderEntry, SetTab   -- forward (the guide, below)
+local PlanGuideStep, PlanGuideTo, NextOrderEntry, SetTab   -- forward (the guide, below)
 
 -- Skill lines, to switch profession from this window (the game's own tabs are out of sight).
 local LINES = {
@@ -1285,6 +1285,27 @@ local function ParseWowhead(text)
                 mode = "alts"
             elseif l == "Avoid recipe" or l == "Use instead" then
                 -- (the page's buttons)
+            elseif l:find("^%d+ to be safe$") then
+                cur.safe = cur.safe or tonumber(l:match("^%d+"))
+            elseif mode == nil then
+                -- the page with its headings once at the top and none per step: under the
+                -- four numbers come the materials ("41 Light Leather"), where the recipe is
+                -- from ("Trainer", "Trainer • 50", "Vendor • who, where • 25"), the crafts
+                -- on average ("41"), "43 to be safe" or "guaranteed", then other recipes
+                -- you could use instead and the page's notes
+                if cur.count then
+                    if not cur.warn and (l:find("^Limited stock") or l:find("^Needs ") or l:find("^Low odds")) then cur.warn = l end
+                elseif num(l) then
+                    cur.count = num(l)
+                elseif l == "guaranteed" then
+                    -- (every craft gives a point)
+                elseif not cur.source and l:find("^%d+ %D") then
+                    cur.matList[#cur.matList + 1] = l
+                elseif not cur.source then
+                    local who, cost = l:match("^(.-) \226\128\162 (%d+)$")
+                    cur.source = ((who or l):gsub(" \226\128\162 ", ": "))
+                    cur.cost = tonumber(cost)
+                end
             elseif mode == "mats" then
                 cur.matList[#cur.matList + 1] = l
             elseif mode == "source" then
@@ -1359,6 +1380,46 @@ local function ToolOwned(st)
     return ok and (n or 0) > 0
 end
 
+-- How many crafts take a step from one skill to another: the guide's "to be
+-- safe" count when it gives one (skill-ups aren't certain, so the average runs
+-- short about half the time), else its average; a share of it when only part
+-- of the step is left or wanted.
+local function StepCrafts(st, from, to)
+    if st.tool then return 1 end
+    local full = math.max(1, st.safe or st.count or 1)
+    from, to = math.max(from or st.min, st.min), math.min(to or st.max, st.max)
+    if from <= st.min and to >= st.max then return full end
+    return math.max(1, math.ceil(full * math.max(0, to - from) / math.max(1, st.max - st.min)))
+end
+
+-- A recipe by its name from the list that comes with JaseTools, in the shape of
+-- a learned one ({ name, out, per, reagents = { {id, per}, ... }, bundled = true }):
+-- for guide steps whose recipe this character hasn't learned yet.
+local bundled
+local function BundledRecipe(prof, title)
+    if not (prof and title) then return nil end
+    if not bundled then
+        bundled = {}
+        for _, blob in ipairs(JQ.TRADE_RECIPES or {}) do
+            for p, name, out, per, mats in blob:gmatch("([^\t\n]*)\t([^\t\n]*)\t(%d+)\t(%d+)\t([^\n]*)\n") do
+                local r = { name = name, per = tonumber(per) or 1, reagents = {}, bundled = true }
+                if tonumber(out) and tonumber(out) > 0 then r.out = tonumber(out) end
+                for id, n in mats:gmatch("(%d+):(%d+)") do r.reagents[#r.reagents + 1] = { id = tonumber(id), per = tonumber(n) } end
+                bundled[p] = bundled[p] or {}
+                bundled[p][name:lower()] = r
+            end
+        end
+    end
+    local list = bundled[prof]
+    return list and list[title:lower()] or nil
+end
+
+-- A guide step's recipe: the one you've learned, else the bundled one.
+local function StepRecipe(st, prof)
+    if not (st and st.title) then return nil end
+    return byName[st.title] or BundledRecipe(prof, st.title)
+end
+
 -- The first step your skill hasn't passed and you haven't skipped, the one after it, and how many crafts it is about.
 local function GuideStep(g, skill, skipped)
     skipped = skipped or {}
@@ -1375,11 +1436,7 @@ local function GuideStep(g, skill, skipped)
     end
     if not step then return nil end
     if step.tool or step.note then return step, nextStep, 1 end
-    local from = math.max(skill, step.min)
-    local count = step.count or 1
-    local crafts = skill >= step.max and count
-        or math.max(1, math.ceil(count * (step.max - from) / math.max(1, step.max - step.min)))
-    return step, nextStep, crafts
+    return step, nextStep, StepCrafts(step, skill, step.max)
 end
 
 -- The import box: paste the copied text, Import reads it for the open profession.
@@ -1550,6 +1607,82 @@ function PlanGuideStep(main, crafts, label)
         function() JQ.Try("professions window: tab", SetTab, "plan") end)
 end
 
+-- The skill Plan to offers first: the next rank's cap above yours, as far as the guide goes.
+local function GuideTarget(g, skill)
+    local last = 0
+    for _, st in ipairs(g.steps) do
+        if type(st) == "table" and st.max and not st.tool then last = math.max(last, st.max) end
+    end
+    for _, cap in ipairs({ 75, 150, 225, 300 }) do
+        if cap > skill and cap <= last then return cap, last end
+    end
+    return last, last
+end
+
+-- Every guide step from your skill up to a skill you name, as one plan: the
+-- materials of all of them added up (what an earlier step makes and a later
+-- one uses isn't counted twice), so it's one bank run, one round of alts and
+-- one buy list. Steps you skipped stay out; recipes you haven't learned yet
+-- are planned from the list that comes with JaseTools. Planning it again
+-- replaces the earlier one.
+function PlanGuideTo(target)
+    local R = JQ.Requests
+    local g, prof = Guide()
+    if not g then JQ.Print("Import a leveling guide first (Import from Wowhead).") return end
+    if not (R and R.PlanFor) then JQ.Print("Planning needs Request mats from alts switched on (/jq).") return end
+    local info = ProfessionInfo()
+    local skill = info and info.skillLevel or 0
+    local _, last = GuideTarget(g, skill)
+    target = math.floor(tonumber(target) or 0)
+    if target > last then target = last end
+    if target <= skill then
+        JQ.Print(("Plan to a skill above your %d: this guide goes to %d."):format(skill, last))
+        return
+    end
+    local skipped = Skipped(g)
+    local need, order, made = {}, {}, {}
+    local parts, unknown, crafts = {}, {}, 0
+    for _, st in ipairs(g.steps) do
+        if type(st) == "table" and st.max and st.min and not st.note and not skipped[StepKey(st)]
+            and not (st.tool and ToolOwned(st)) and st.max > skill and st.min < target then
+            local r = StepRecipe(st, prof)
+            if r and #r.reagents > 0 then
+                local n = StepCrafts(st, skill, target)
+                for _, m in ipairs(r.reagents) do
+                    local q = m.per * n
+                    local from = math.min(q, made[m.id] or 0)     -- an earlier step made these
+                    if from > 0 then
+                        made[m.id] = made[m.id] - from
+                        q = q - from
+                    end
+                    if q > 0 then
+                        if not need[m.id] then order[#order + 1] = m.id end
+                        need[m.id] = (need[m.id] or 0) + q
+                    end
+                end
+                if r.out then made[r.out] = (made[r.out] or 0) + n * math.max(1, r.per or 1) end
+                crafts = crafts + n
+                parts[#parts + 1] = ("%dx %s"):format(n, r.name)
+            else
+                unknown[#unknown + 1] = tostring(st.title)
+            end
+        end
+    end
+    if #unknown > 0 then
+        JQ.Print(("Left out of the plan (JaseTools doesn't know %s): %s."):format(#unknown == 1 and "its materials" or "their materials", table.concat(unknown, ", ")))
+    end
+    if #order == 0 then
+        JQ.Print(("Nothing to plan from %d to %d."):format(skill, target))
+        return
+    end
+    JQ.Print(("%s %d to %d, %d crafts: %s."):format(prof, skill, target, crafts, table.concat(parts, ", ")))
+    local list = {}
+    for _, id in ipairs(order) do list[#list + 1] = { id = id, per = need[id] } end
+    local plan = R.PlanConfirm or R.PlanFor
+    plan(prof .. " leveling (guide)", list, 1, ("%s to %d"):format(prof, target), nil, nil,
+        function() JQ.Try("professions window: tab", SetTab, "plan") end)
+end
+
 -- The next thing to make in an order of work: the first sub-craft still short, then the main craft.
 function NextOrderEntry(order)
     for _, e in ipairs(order or {}) do
@@ -1577,6 +1710,13 @@ function RefreshGuide()
     local skill = info and info.skillLevel or 0
     win.importBtn.text:SetText(g and "Import again" or "Import from Wowhead")
     card.guide = g
+    win.toLabel:SetShown(g ~= nil)
+    win.toBox:SetShown(g ~= nil)
+    win.toBtn:SetShown(g ~= nil)
+    if g and not win.toBox:HasFocus() and (win.toBox.guide ~= g or (tonumber(win.toBox:GetText()) or 0) <= skill) then
+        win.toBox.guide = g
+        win.toBox:SetText(tostring((GuideTarget(g, skill))))
+    end
     if not g then
         card.head:SetText("")
         card.title:SetText(prof and ("No %s guide yet"):format(prof) or "No guide yet")
@@ -1634,17 +1774,25 @@ function RefreshGuide()
         if step.cost and step.cost > 0 then from = from .. " (" .. Gold(step.cost) .. ")" end
         card.title:SetText(tostring(step.title or "?"))
         card.sub:SetText(("|cffff9a3cYou haven't learned this recipe yet.|r %s Learn from: %s."):format(
-            step.tool and "One craft once you have." or ("About %d crafts once you have."):format(crafts), from))
-        card.hint:SetText(((step.mats or "") ~= "" and ("The step needs: " .. step.mats) or "") .. (remind and ("\n" .. remind) or ""))
+            step.tool and "One craft once you have." or ("%s%d crafts once you have."):format(step.safe and "" or "About ", crafts), from))
+        card.hint:SetText(((step.mats or "") ~= "" and ("The step needs: " .. step.mats) or "")
+            .. (step.warn and ("\n|cffffd25a" .. step.warn .. "|r") or "") .. (remind and ("\n" .. remind) or ""))
+        -- its materials can be planned all the same, from the list that comes with JaseTools
+        local known = BundledRecipe(prof, step.title)
+        if known and #known.reagents > 0 then
+            card.planBtn.label = (crafts > 1 and (crafts .. "x ") or "") .. known.name .. " (guide)"
+            card.planBtn.main, card.planBtn.crafts = known, crafts
+            card.planBtn:Show()
+        end
         return
     end
-    card.title:SetText(("%s  |cff9e9ea8x%d|r"):format(main.name, crafts))
+    card.title:SetText(("%s  |cff9e9ea8x%d%s|r"):format(main.name, crafts, step.safe and " to be safe" or ""))
     local order = WorkOrder(main, crafts)
     local subs = #order - 1
     card.sub:SetText(subs > 0
         and ("|cffffd25a%d sub-craft%s first|r, then the main craft. Work down the list:"):format(subs, subs == 1 and "" or "s")
         or "Nothing to make first: straight to the main craft.")
-    card.hint:SetText(remind or "")
+    card.hint:SetText(remind or (step.warn and ("|cffffd25a" .. step.warn .. "|r")) or "")
     card.order = order
     for i, row in ipairs(card.rows) do
         local e = order[i]
@@ -1694,9 +1842,9 @@ function RefreshGuide()
     card.planBtn:Show()
     card.makeNext:Show()
     -- the next step: into the same plan, when its recipe is known here
-    local nextMain = nextStep and nextStep.title and byName[nextStep.title]
+    local nextMain = nextStep and not nextStep.note and StepRecipe(nextStep, prof)
     if nextMain and #nextMain.reagents > 0 then
-        local n = math.max(1, nextStep.count or 1)
+        local n = StepCrafts(nextStep)
         card.nextPlanBtn.main, card.nextPlanBtn.crafts = nextMain, n
         card.nextPlanBtn.label = (n > 1 and (n .. "x ") or "") .. nextMain.name .. " (guide)"
         card.nextPlanBtn:Show()
@@ -1973,6 +2121,36 @@ local function Build()
         GameTooltip:Show()
     end)
     win.importBtn:SetScript("OnLeave", UI.HideTip)
+    -- every step up to a skill you name, as one plan
+    win.toLabel = UI.Text(win.guideHost, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
+    win.toLabel:SetPoint("TOPLEFT", 2, -3)
+    win.toLabel:SetText("To skill")
+    win.toBox = CreateFrame("EditBox", nil, win.guideHost)
+    win.toBox:SetSize(38, 18)
+    win.toBox:SetPoint("LEFT", win.toLabel, "RIGHT", 6, 0)
+    win.toBox:SetAutoFocus(false)
+    win.toBox:SetNumeric(true)
+    win.toBox:SetMaxLetters(3)
+    win.toBox:SetJustifyH("CENTER")
+    UI.SetFont(win.toBox, 11)
+    UI.Fill(win.toBox, 0, 0, 0, 0.5)
+    UI.Border(win.toBox)
+    win.toBtn = UI.Button(win.guideHost, "Plan", 50, 18)
+    win.toBtn:SetPoint("LEFT", win.toBox, "RIGHT", 6, 0)
+    local function planTo()
+        win.toBox:ClearFocus()
+        JQ.Try("professions window: plan the guide to a skill", PlanGuideTo, win.toBox:GetText())
+    end
+    win.toBtn:SetScript("OnClick", planTo)
+    win.toBox:SetScript("OnEnterPressed", planTo)
+    win.toBox:SetScript("OnEscapePressed", win.toBox.ClearFocus)
+    win.toBtn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText("Plan to this skill", 1, 1, 1)
+        GameTooltip:AddLine("Adds up the materials of every guide step from your skill to the one in the box, with the guide's \"to be safe\" crafts, into one plan: one bank run, one round of alts, one buy list. Steps you skipped stay out. Planning again replaces it.", 0.8, 0.8, 0.8, true)
+        GameTooltip:Show()
+    end)
+    win.toBtn:SetScript("OnLeave", UI.HideTip)
     local card = UI.Panel(win.guideHost)
     win.guideCard = card
     card:SetPoint("TOPLEFT", 0, -24)
