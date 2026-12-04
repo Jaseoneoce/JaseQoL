@@ -2,6 +2,15 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.19.0 - 2026-12-04
+
+### New
+- **Wowhead best-in-slot import** - the Wishlist page of the Dungeon Journal has an **Import from Wowhead** button. Open the best-in-slot gear guide for your spec on Wowhead, press Ctrl+A and Ctrl+C, then paste into the box and press Import. Each slot's list becomes the guide's items in its order, with the guide's rating. Picks of your own that the guide doesn't mention stay underneath. Items are found by name in the Dungeon Journal's loot, the items JaseTools has seen and Polestar's item list (crafted, PvP and vendor gear mostly needs Polestar installed); a name that can't be found is listed in chat, to add by item ID.
+- **Ratings on wishlist picks** - a pick is rated **BIS**, **Great**, **Good** or **Option**, as Wowhead's guides rate gear. The rating shows in place of #2, #3 on the Wishlist page, loot cards, drop alerts, your character sheet and the dungeon tracker. The BIS button on a pick is now a rating button: click it to go through BIS, Great, Good, Option and no rating. A pick with no rating still shows its place on the list.
+
+### Changed
+- **Dungeons by value counts ratings** - BIS counts 5, Great 3, Good 2 and Option 1 (a pick with no rating: #1 counts 3, #2 2, lower 1). The **#1 picks** column is now **Great**.
+
 ## v1.18.0 - 2026-12-03
 
 ### New

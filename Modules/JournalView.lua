@@ -663,8 +663,9 @@ local function ItemEnter(self)
         if wl and wl.On() then
             local slot, rank, count, we = wl.Find(self.itemID)
             if slot then
+                local tier = wl.Tier(we)
                 GameTooltip:AddLine(("On your wishlist: pick #%d of %d for %s%s. Right-click to remove."):format(rank, count, slot,
-                    we.bis and ", marked BIS" or ""), 1, 0.82, 0.2, true)
+                    tier and (", rated " .. wl.Label(we)) or ""), 1, 0.82, 0.2, true)
             else
                 GameTooltip:AddLine("Right-click: add to your wishlist (alerts you when it drops)", 0.62, 0.62, 0.66, true)
             end
@@ -1108,8 +1109,7 @@ local CardRow = {
                     local _, wr, _, we = wl.Find(it[1])
                     rank, wished = wr, we
                 end
-                c.name:SetText((rank and ("|cffffd233#%d|r "):format(rank) or "")
-                    .. ((wished and wished.bis) and "|cff59d959BIS|r " or "") .. (it[2] or "?"))
+                c.name:SetText((wished and (wl.Tag(wished, rank) .. " ") or "") .. (it[2] or "?"))
                 c.name:SetTextColor(r, g, b)
                 local parts = { it[3] or "" }
                 local src = (it.sourceTip and (Call("LocalizeSourceTip", it.sourceTip) or it.sourceTip))
@@ -1165,12 +1165,12 @@ local WishRow = {
     create = function(L)
         local row = RowBase(L, 38)
         row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-        row.rank = Text(row, 13, 1, 0.82, 0.2, "CENTER")
+        row.rank = Text(row, 11, 1, 0.82, 0.2, "CENTER")
         row.rank:SetPoint("LEFT", 2, 0)
-        row.rank:SetWidth(30)
+        row.rank:SetWidth(44)
         row.iconBorder = row:CreateTexture(nil, "ARTWORK", nil, 0)
         row.iconBorder:SetSize(30, 30)
-        row.iconBorder:SetPoint("LEFT", 34, 0)
+        row.iconBorder:SetPoint("LEFT", 48, 0)
         row.icon = row:CreateTexture(nil, "ARTWORK", nil, 1)
         row.icon:SetPoint("TOPLEFT", row.iconBorder, 1, -1)
         row.icon:SetPoint("BOTTOMRIGHT", row.iconBorder, -1, 1)
@@ -1197,13 +1197,13 @@ local WishRow = {
         row.up = FlatButton(row, "Up", 36, 20)
         row.up:SetPoint("RIGHT", row.down, "LEFT", -4, 0)
         row.up:SetScript("OnClick", function() if row.entry then JQ.Wishlist.Move(row.entry.id, -1) end end)
-        row.bis = FlatButton(row, "BIS", 38, 20)
+        row.bis = FlatButton(row, "Rate", 52, 20)
         row.bis:SetPoint("RIGHT", row.up, "LEFT", -4, 0)
-        row.bis:SetScript("OnClick", function() if row.entry then JQ.Wishlist.ToggleBis(row.entry.id) end end)
+        row.bis:SetScript("OnClick", function() if row.entry then JQ.Wishlist.CycleTier(row.entry.id) end end)
         row.bis:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:SetText("Best in slot", 1, 1, 1)
-            GameTooltip:AddLine("Mark this pick as your best in slot. It shows as BIS here, on loot cards, in the drop alert and on your character sheet when you wear it.", 0.85, 0.85, 0.88, true)
+            GameTooltip:SetText("Rating", 1, 1, 1)
+            GameTooltip:AddLine("How good this pick is: BIS, Great, Good or Option, as Wowhead's guides rate gear. Click to change it (after Option: no rating, and the pick shows its place on the list, #2). It shows here, on loot cards, in the drop alert and on your character sheet when you wear it.", 0.85, 0.85, 0.88, true)
             GameTooltip:Show()
         end)
         row.bis:SetScript("OnLeave", HideTip)
@@ -1228,9 +1228,10 @@ local WishRow = {
         local r, g, b = QualityColor(e.q)
         row.iconBorder:SetColorTexture(r * 0.8, g * 0.8, b * 0.8, 1)
         row.icon:SetTexture(ItemIcon(e.id))
-        local _, _, _, listed = JQ.Wishlist.Find(e.id)
-        local bis = listed and listed.bis
-        row.name:SetText((bis and "|cff59d959BIS|r " or "") .. (e.name or ("item " .. tostring(e.id))))
+        local W = JQ.Wishlist
+        local listedSlot, listedRank, _, listed = W.Find(e.id)
+        local tier = W.Tier(listed)
+        row.name:SetText(e.name or ("item " .. tostring(e.id)))
         row.name:SetTextColor(r, g, b)
         local sub = {}
         if e.slotText and e.slotText ~= "" then sub[#sub + 1] = e.slotText end
@@ -1240,16 +1241,16 @@ local WishRow = {
         row.check:SetShown(owned)
         local list = data.mode == "list"
         row.up:SetShown(list); row.down:SetShown(list); row.del:SetShown(list); row.bis:SetShown(list)
-        row.bis:SetOn(bis)
+        row.bis.text:SetText(tier and W.Label(listed) or "Rate")
+        row.bis:SetOn(tier ~= nil)
         row.tag:SetShown(not list)
+        -- the rating where there is one (BIS / Great / Good / Option), else its place on the list
+        row.rank:SetText(listed and W.Tag(listed, listedRank) or "")
         if list then
-            row.rank:SetText("#" .. data.rank)
             row.up:SetAlpha(data.rank > 1 and 1 or 0.3)
             row.down:SetAlpha(data.rank < data.count and 1 or 0.3)
         else
-            local slot, rank = JQ.Wishlist.Find(e.id)
-            row.rank:SetText(rank and ("#" .. rank) or "")
-            row.tag:SetText(slot and ("|cffffd233on your list: #%d for %s|r"):format(rank, slot) or "click to add")
+            row.tag:SetText(listedSlot and ("|cffffd233on your list: %s for %s|r"):format(W.Label(listed, listedRank), listedSlot) or "click to add")
         end
     end,
 }
@@ -2052,12 +2053,13 @@ local function WishOutside(needle, slot)
 end
 
 -- Dungeons by value: where the picks you still need drop. A pick counts for
--- every dungeon it drops in; BIS is worth 5, a #1 pick 3, #2 2, lower 1.
+-- every dungeon it drops in; BIS is worth 5, Great 3, Good 2, Option 1 (a
+-- pick with no rating: #1 3, #2 2, lower 1).
 -- What you already have, or have a higher pick for, doesn't count.
 local WISH_ELSEWHERE = "Vendors and other sources"
 local WISH_COLS = {   -- key, heading, width, sorts high-first by default
     { "name", "Dungeon", nil, false }, { "value", "Value", 60, true }, { "items", "Items", 56, true },
-    { "bis", "BIS", 50, true }, { "top", "#1 picks", 66, true },
+    { "bis", "BIS", 50, true }, { "top", "Great", 56, true },
 }
 local function WishDungeons()
     local W = JQ.Wishlist
@@ -2078,8 +2080,9 @@ local function WishDungeons()
                             rows[#rows + 1] = g
                         end
                         g.value, g.items = g.value + pts, g.items + 1
-                        if e.bis then g.bis = g.bis + 1 end
-                        if rank == 1 then g.top = g.top + 1 end
+                        local tier = W.Tier(e)
+                        if tier == "BiS" then g.bis = g.bis + 1 end
+                        if tier == "Great" then g.top = g.top + 1 end
                         g.list[#g.list + 1] = { e = e, rank = rank, slot = slot, boss = d.boss, pts = pts }
                     end
                 end
@@ -2204,7 +2207,7 @@ local WishDungRow = {
             GameTooltip:SetText(g.name, 1, 1, 1)
             for _, p in ipairs(g.list) do
                 local r, gg, b = QualityColor(p.e.q)
-                GameTooltip:AddDoubleLine((p.e.bis and "|cff59d959BIS|r " or ("|cffffd233#" .. p.rank .. "|r ")) .. (p.e.name or "?"),
+                GameTooltip:AddDoubleLine(JQ.Wishlist.Tag(p.e, p.rank) .. " " .. (p.e.name or "?"),
                     (p.slot or "") .. (p.boss and ("  " .. p.boss) or ""), r, gg, b, 0.62, 0.62, 0.66)
             end
             if FDJ.DB[g.name] then GameTooltip:AddLine("Click: open this dungeon's loot", 0.62, 0.62, 0.66) end
@@ -2228,7 +2231,7 @@ local WishDungRow = {
         local parts = {}
         for i, p in ipairs(g.list) do
             if i > 6 then parts[#parts + 1] = ("+%d more"):format(#g.list - 6); break end
-            parts[#parts + 1] = (p.e.bis and "|cff59d959BIS|r " or ("|cffffd233#" .. p.rank .. "|r ")) .. (p.e.name or "?")
+            parts[#parts + 1] = JQ.Wishlist.Tag(p.e, p.rank) .. " " .. (p.e.name or "?")
         end
         row.sub:SetText(table.concat(parts, "  •  "))
         local r, gg, b = Accent()
@@ -2307,6 +2310,109 @@ local function WishItems()
     return items
 end
 
+-- The wishlist's import (a pasted Wowhead guide only has names) finds dungeon
+-- drops here by name: they come with where they drop.
+local wishByName
+if JQ.Wishlist and JQ.Wishlist.nameLookups then
+    table.insert(JQ.Wishlist.nameLookups, function(lower)
+        if not FDJ then return nil end
+        if not wishByName then
+            wishByName = {}
+            for _, e in ipairs(WishIndex()) do
+                if not wishByName[e.lower] then wishByName[e.lower] = e end
+            end
+        end
+        local e = wishByName[lower]
+        return e and { id = e.id, name = e.name, q = e.q, slotText = e.slotText, from = e.from } or nil
+    end)
+end
+
+-- The import box: paste a Wowhead best-in-slot guide, Import puts it on the picked spec's list.
+local WISH_IMPORT_HELP = "On Wowhead open the best-in-slot gear guide for your spec (wowhead.com/forever/guide/classes, then your class, spec and BiS Gear). Press Ctrl+A to select the whole page, Ctrl+C to copy, then paste here with Ctrl+V. Each slot's list becomes the guide's items in its order, rated BIS, Great, Good or Option. Picks of your own that the guide doesn't mention stay underneath."
+local function ShowWishImport()
+    local W = JQ.Wishlist
+    local f = win.wishImport
+    if f and f:IsShown() then f:Hide() return end
+    if not f then
+        f = CreateFrame("Frame", nil, win)
+        win.wishImport = f
+        f:SetFrameStrata("DIALOG")
+        f:SetSize(560, 440)
+        f:SetPoint("CENTER", win, "CENTER", 0, 0)
+        f:EnableMouse(true)
+        Fill(f, { 0.05, 0.05, 0.06, 0.98 })
+        Border(f)
+        f.title = Text(f, 14)
+        f.title:SetPoint("TOPLEFT", 12, -10)
+        f.help = Text(f, 11, C_MUTED[1], C_MUTED[2], C_MUTED[3])
+        f.help:SetPoint("TOPLEFT", 12, -32)
+        f.help:SetPoint("RIGHT", -12, 0)
+        f.help:SetWordWrap(true)
+        f.help:SetText(WISH_IMPORT_HELP)
+        local box = CreateFrame("Frame", nil, f)
+        box:SetPoint("TOPLEFT", 10, -100)
+        box:SetPoint("BOTTOMRIGHT", -10, 40)
+        Fill(box, { 0, 0, 0, 0.5 })
+        Border(box)
+        local scroll = CreateFrame("ScrollFrame", nil, box, "UIPanelScrollFrameTemplate")
+        scroll:SetPoint("TOPLEFT", 6, -6)
+        scroll:SetPoint("BOTTOMRIGHT", -28, 6)
+        local edit = CreateFrame("EditBox", nil, scroll)
+        edit:SetMultiLine(true)
+        edit:SetAutoFocus(false)
+        edit:SetMaxLetters(0)
+        SetF(edit, 11)
+        edit:SetWidth(500)
+        edit:SetScript("OnEscapePressed", function() f:Hide() end)
+        scroll:SetScrollChild(edit)
+        scroll:SetScript("OnSizeChanged", function(_, w) edit:SetWidth(math.max(200, (w or 500) - 4)) end)
+        box:EnableMouse(true)
+        box:SetScript("OnMouseDown", function() edit:SetFocus() end)
+        f.edit = edit
+        f.status = Text(f, 11, 1, 0.44, 0.44)
+        f.status:SetPoint("BOTTOMLEFT", 12, 8)
+        f.status:SetPoint("RIGHT", -200, 0)
+        f.status:SetHeight(26)
+        f.status:SetWordWrap(true)
+        f.cancel = FlatButton(f, "Cancel", 80, 22)
+        f.cancel:SetPoint("BOTTOMRIGHT", -10, 10)
+        f.cancel:SetScript("OnClick", function() f:Hide() end)
+        f.ok = FlatButton(f, "Import", 90, 22)
+        f.ok:SetPoint("RIGHT", f.cancel, "LEFT", -6, 0)
+        f.ok:SetScript("OnClick", function()
+            JQ.Try("wishlist: import a guide", function()
+                local rows, why = W.ParseBis(f.edit:GetText(), W.KnownName)
+                if not rows then f.status:SetText(why) return end
+                local spec = W.Spec()
+                local res = W.ImportBis(rows, spec)
+                local n = res.added + res.updated
+                if n == 0 then
+                    f.status:SetText("None of the guide's items could be found by name. Is Polestar installed? Its item list is what names are looked up in.")
+                    return
+                end
+                JQ.Print(("Wishlist: imported the Wowhead guide onto your %s list: %d item%s (%d new)%s."):format(
+                    #W.Specs() > 1 and spec or "wish", n, n == 1 and "" or "s", res.added,
+                    res.kept > 0 and (", %d of your own pick%s kept"):format(res.kept, res.kept == 1 and "" or "s") or ""))
+                if #res.missing > 0 then
+                    JQ.Print(("Wishlist: couldn't find %d of the guide's items by name: %s. Add them by item ID in the Wishlist page's search box."):format(
+                        #res.missing, table.concat(res.missing, ", ")))
+                end
+                f:Hide()
+                state.wishAdd = nil
+                if win.wishSearch then win.wishSearch:SetText("") end
+                Refresh("header")
+            end)
+        end)
+    end
+    local r, g, b = Accent()
+    f.title:SetText(("|cff%02x%02x%02xWowhead best-in-slot guide|r%s"):format(r * 255, g * 255, b * 255,
+        #W.Specs() > 1 and ("  for your " .. W.Spec() .. " list") or ""))
+    f.status:SetText("")
+    f.edit:SetText("")
+    f:Show()
+    f.edit:SetFocus()
+end
+
 local function QuestItems(d, needle, width)
     local items = {}
     local list = QuestsFor(d, state.dungeon)
@@ -2370,7 +2476,7 @@ local function UpdateWishHeader()
         win.wishSpecs[1]:SetPoint("TOPRIGHT", win.mapBtn:GetParent(), "TOPRIGHT", -14 - (#specs - 1) * 104, -14)
     end
     for i = #specs + 1, #win.wishSpecs do win.wishSpecs[i]:Hide() end
-    win.hDesc:SetText("Right-click loot in any dungeon to add it, or press + Add on a slot and search. When a wishlist item drops, an alert says where it is on your list and whether to roll Need.")
+    win.hDesc:SetText("Right-click loot in any dungeon to add it, press + Add on a slot and search, or import a Wowhead best-in-slot guide. When a wishlist item drops, an alert says where it is on your list and whether to roll Need.")
     win.mapBtn:Hide(); win.trackBtn:Hide()
     for _, t in ipairs(win.tabs) do t:Hide() end
     win.chipOwned:Hide(); win.chipDone:Hide(); win.chipFaction:Hide(); win.chipParty:Hide(); win.chipBoss:Hide()
@@ -2386,6 +2492,7 @@ local function UpdateWishHeader()
     win.wishDone:SetShown(adding)
     win.wishViewBtn:SetShown(not adding)
     win.wishViewBtn:SetOn(state.wishView == "dungeons")
+    win.wishImportBtn:SetShown(not adding)
 end
 
 local function UpdateHeader()
@@ -2393,6 +2500,8 @@ local function UpdateHeader()
         win.wishBtn:SetOn(state.wish)
         local on = state.wish and true or false
         win.wishSearch:SetShown(on); win.wishSlot:SetShown(on); win.wishDone:SetShown(on); win.wishViewBtn:SetShown(on)
+        win.wishImportBtn:SetShown(on)
+        if not on and win.wishImport then win.wishImport:Hide() end
         for _, t in ipairs(win.tabs) do t:SetShown(not on) end
         if on then return UpdateWishHeader() end
         for _, b in ipairs(win.wishSpecs or {}) do b:Hide() end
@@ -2822,11 +2931,23 @@ local function Build()
         win.wishViewBtn:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
             GameTooltip:SetText("Dungeons by value", 1, 1, 1)
-            GameTooltip:AddLine("Ranks the dungeons by the wishlist picks you still need from them: BIS counts 5, a #1 pick 3, #2 2, lower picks 1. What you already have, or have a higher pick for, doesn't count. Click a heading to sort.", 0.85, 0.85, 0.88, true)
+            GameTooltip:AddLine("Ranks the dungeons by the wishlist picks you still need from them: BIS counts 5, Great 3, Good 2, Option 1 (a pick with no rating: #1 counts 3, #2 2, lower 1). What you already have, or have a higher pick for, doesn't count. Click a heading to sort.", 0.85, 0.85, 0.88, true)
             GameTooltip:Show()
         end)
         win.wishViewBtn:SetScript("OnLeave", HideTip)
         win.wishViewBtn:Hide()
+        -- a whole Wowhead best-in-slot guide, pasted
+        win.wishImportBtn = FlatButton(tabBar, "Import from Wowhead", 140, 22)
+        win.wishImportBtn:SetPoint("RIGHT", win.wishViewBtn, "LEFT", -6, 0)
+        win.wishImportBtn:SetScript("OnClick", function() JQ.Try("wishlist: import a guide", ShowWishImport) end)
+        win.wishImportBtn:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText("Import a Wowhead best-in-slot guide", 1, 1, 1)
+            GameTooltip:AddLine(WISH_IMPORT_HELP, 0.85, 0.85, 0.88, true)
+            GameTooltip:Show()
+        end)
+        win.wishImportBtn:SetScript("OnLeave", HideTip)
+        win.wishImportBtn:Hide()
     end
 
     -- Content list

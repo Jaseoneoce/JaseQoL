@@ -11,7 +11,9 @@
 --  because you already have a higher pick.
 --
 --  Data: JaseQoLDB.wishlist.chars[character][slot] = { entry, ... } in rank
---  order; entry = { id, name, q (quality), slotText ("Head, Cloth"), from }.
+--  order; entry = { id, name, q (quality), slotText ("Head, Cloth"), from,
+--  tier ("BiS" / "Great" / "Good" / "Option": its rating, from a Wowhead guide
+--  or set by hand) }. A whole Wowhead best-in-slot guide can be pasted in.
 -------------------------------------------------------------------------------
 local _, JQ = ...
 local KEY = "wishlist"
@@ -19,7 +21,7 @@ local KEY = "wishlist"
 JQ.AddModule({
     key = KEY,
     label = "Loot wishlist",
-    description = "A ranked wishlist of dungeon drops per gear slot. Right-click loot in the Dungeon Journal (new view) to add it, or use its Wishlist page. When a wishlist item drops you get an alert that says whether to roll Need.",
+    description = "A ranked wishlist of dungeon drops per gear slot. Right-click loot in the Dungeon Journal (new view) to add it, use its Wishlist page, or import a Wowhead best-in-slot guide there. When a wishlist item drops you get an alert that says whether to roll Need.",
     default = true,
 })
 
@@ -198,11 +200,67 @@ function W.Toggle(entry, slot)
     if W.Find(entry.id) then W.Remove(entry.id) else W.Add(entry, slot) end
 end
 
+-- A pick's rating, as Wowhead's guides give it: BiS, Great, Good or Option.
+-- entry.tier holds it (entry.bis is kept true for BiS: older lists only have that).
+W.TIERS = { "BiS", "Great", "Good", "Option" }
+local TIER_LABEL = { BiS = "BIS", Great = "Great", Good = "Good", Option = "Option" }
+local TIER_HEX = { BiS = "|cff59d959", Great = "|cff4da6ff", Good = "|cffffd233", Option = "|cff9e9ea8" }
+local TIER_ORDER = { BiS = 1, Great = 2, Good = 3, Option = 4 }
+
+function W.Tier(e)
+    if not e then return nil end
+    if e.tier and TIER_LABEL[e.tier] then return e.tier end
+    return e.bis and "BiS" or nil
+end
+
+-- "BIS", "Great" ... or "#2" for a pick with no rating
+function W.Label(e, rank)
+    local t = W.Tier(e)
+    return t and TIER_LABEL[t] or (rank and ("#" .. rank) or "")
+end
+
+-- the same, coloured
+function W.Tag(e, rank)
+    local t = W.Tier(e)
+    if t then return TIER_HEX[t] .. TIER_LABEL[t] .. "|r" end
+    return rank and ("|cffffd233#" .. rank .. "|r") or ""
+end
+
+-- "your BIS" / "a Great pick" / "pick #2"
+function W.Phrase(e, rank)
+    local t = W.Tier(e)
+    if t == "BiS" then return "your BIS" end
+    if t == "Option" then return "an Option pick" end
+    if t then return "a " .. TIER_LABEL[t] .. " pick" end
+    return "pick #" .. tostring(rank)
+end
+
+-- for sorting: BiS first, unrated last
+function W.TierOrder(e) return TIER_ORDER[W.Tier(e) or ""] or 5 end
+
+local function SetTier(e, tier)
+    e.tier = tier
+    e.bis = (tier == "BiS") or nil
+end
+
 -- Mark a pick as best in slot, or take the mark off.
 function W.ToggleBis(id)
     local _, _, _, e = W.Find(id)
     if not e then return end
-    e.bis = (not e.bis) or nil
+    SetTier(e, W.Tier(e) ~= "BiS" and "BiS" or nil)
+    Changed()
+end
+
+-- The rating button: none -> BiS -> Great -> Good -> Option -> none
+function W.CycleTier(id)
+    local _, _, _, e = W.Find(id)
+    if not e then return end
+    local now = W.Tier(e)
+    local nextTier = W.TIERS[1]
+    for i, t in ipairs(W.TIERS) do
+        if t == now then nextTier = W.TIERS[i + 1] end
+    end
+    SetTier(e, nextTier)
     Changed()
 end
 
@@ -278,9 +336,267 @@ function W.Needed(id, spec)
     return slot ~= nil and not better and not W.Owned(id)
 end
 
--- What a pick is worth when ranking where to go: BIS 5, #1 3, #2 2, lower 1.
+-- What a pick is worth when ranking where to go: BIS 5, Great 3, Good 2,
+-- Option 1; a pick with no rating: #1 3, #2 2, lower 1.
+local TIER_POINTS = { BiS = 5, Great = 3, Good = 2, Option = 1 }
 function W.Points(entry, rank)
-    return entry.bis and 5 or (rank == 1 and 3) or (rank == 2 and 2) or 1
+    local t = W.Tier(entry)
+    if t then return TIER_POINTS[t] end
+    return (rank == 1 and 3) or (rank == 2 and 2) or 1
+end
+
+-------------------------------------------------------------------------------
+--  Import: a Wowhead best-in-slot guide, pasted
+--
+--  Wowhead's class guides (wowhead.com/forever/guide/classes/<class>/<spec>/
+--  bis-gear) rate the gear for each slot. Like the profession leveling plans,
+--  the page has no export, so it comes in as text: Ctrl+A on the page, copy,
+--  paste into the import box on the Wishlist page. The part that is read is
+--  each slot's table:
+--      Best in Slot Head Armor for Holy Paladin in WoW: Forever
+--      Rank    Item              Source
+--      BiS     Living Crown      Living Crown (Leatherworking)
+--      Great   Soulforge Crown   Tier 0.5
+--  The cells are split by tabs. Should the paste lose them, the item is the
+--  longest run of words after the rank that is an item's name. "A / B" in the
+--  item cell is two items of the same rank. The summary table at the top
+--  ("Head  Living Crown ...") has no ranks and is left out, as is everything
+--  else on the page.
+--
+--  The text only has names; the item behind a name is found in the Dungeon
+--  Journal's loot, the items JaseTools has seen, Polestar's item list when
+--  that addon is installed, or the game itself (which only knows items it has
+--  shown you). What can't be found is listed, to add by item ID.
+-------------------------------------------------------------------------------
+local RANK_WORD = {
+    bis = "BiS", best = "BiS", great = "Great", good = "Good",
+    option = "Option", optional = "Option", alternative = "Option", situational = "Option",
+}
+
+-- "Shoulder Armor" / "Offhands" / "Librams" -> the list it goes on, or nil
+local HEADING_SLOTS = {   -- in this order: "offhand" and "main hand" before "hand"
+    { "off%-?%s?hand", "Off hand" }, { "shield", "Off hand" },
+    { "main%-?%s?hand", "Weapon" }, { "two%-?%s?hand", "Weapon" }, { "weapon", "Weapon" },
+    { "libram", "Ranged" }, { "idol", "Ranged" }, { "totem", "Ranged" }, { "relic", "Ranged" }, { "ranged", "Ranged" },
+    { "wand", "Ranged" },
+    { "head", "Head" }, { "helm", "Head" }, { "neck", "Neck" }, { "shoulder", "Shoulder" },
+    { "back", "Back" }, { "cloak", "Back" }, { "chest", "Chest" }, { "wrist", "Wrist" }, { "bracer", "Wrist" },
+    { "hand", "Hands" }, { "glove", "Hands" }, { "waist", "Waist" }, { "belt", "Waist" }, { "leg", "Legs" },
+    { "feet", "Feet" }, { "boot", "Feet" }, { "ring", "Finger" }, { "finger", "Finger" }, { "trinket", "Trinket" },
+}
+local function HeadingSlot(words)
+    words = words:lower()
+    for _, h in ipairs(HEADING_SLOTS) do
+        if words:find(h[1]) then return h[2] end
+    end
+end
+
+local function Trim(s) return (s:gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")) end
+
+-- Pasted guide text -> { { slot, tier, names = { "Living Crown" }, source }, ... } in page order,
+-- or nil and why not. known(name) says whether a name is an item's (used when the tabs are gone).
+function W.ParseBis(text, known)
+    text = tostring(text or ""):gsub("\r", "\n"):gsub("\194\160", " "):gsub("\226\128\153", "'")
+    local lines = {}
+    for line in text:gmatch("[^\n]+") do
+        if line:find("%S") then lines[#lines + 1] = line end
+    end
+    local rows, slot = {}, nil
+    local function names(cell)
+        local out = {}
+        for part in (cell .. " / "):gmatch("(.-) / ") do
+            part = Trim(part)
+            if part ~= "" then out[#out + 1] = part end
+        end
+        return out
+    end
+    local function put(tier, list, source)
+        if not slot or #list == 0 then return end
+        if source then
+            source = Trim(source):gsub("%( ", "("):gsub(" %)", ")")
+            if source == "" then source = nil end
+        end
+        rows[#rows + 1] = { slot = slot, tier = tier, names = list, source = source }
+    end
+    local i = 1
+    while i <= #lines do
+        local raw = lines[i]
+        local flat = Trim(raw)
+        local heading = flat:match("^Best in Slot (.-) for ") or flat:match("^Best (.-) for ")
+        local cells = {}
+        for cell in (raw .. "\t"):gmatch("(.-)\t") do cells[#cells + 1] = Trim(cell) end
+        local tier = RANK_WORD[(cells[1] or ""):lower()]
+        if heading then
+            slot = HeadingSlot(heading) or slot
+        elseif tier and #cells >= 2 then
+            -- "BiS <tab> Living Crown <tab> source"
+            put(tier, names(cells[2]), cells[3])
+        elseif tier then
+            -- a cell a line: the item is the next line, its source the one after
+            local item, source = lines[i + 1] and Trim(lines[i + 1]), lines[i + 2] and Trim(lines[i + 2])
+            if item and not RANK_WORD[item:lower()] then
+                if source and (RANK_WORD[(source:match("^%S+") or ""):lower()] or source:find("^Best ")) then source = nil end
+                put(tier, names(item), source)
+                i = i + (source and 2 or 1)
+            end
+        else
+            -- the tabs are gone: "BiS Living Crown Living Crown (Leatherworking)"
+            local word, rest = flat:match("^(%S+) (.+)$")
+            tier = word and RANK_WORD[word:lower()]
+            if tier and slot then
+                local words = {}
+                for w in rest:gmatch("%S+") do words[#words + 1] = w end
+                local found
+                if known then
+                    for n = #words, 1, -1 do
+                        local list, all = names(table.concat(words, " ", 1, n)), true
+                        for _, name in ipairs(list) do
+                            if not known(name) then all = false break end
+                        end
+                        if all and #list > 0 then
+                            put(tier, list, table.concat(words, " ", n + 1))
+                            found = true
+                            break
+                        end
+                    end
+                end
+                -- no name in it: a short line is still shown as not found, a sentence is skipped
+                if not found and #words <= 8 then put(tier, { rest }, nil) end
+            end
+        end
+        i = i + 1
+    end
+    if #rows == 0 then
+        return nil, "No rated items found in that text. Copy a Wowhead best-in-slot guide (Ctrl+A on the page): its tables have lines like \"BiS  Living Crown\"."
+    end
+    return rows
+end
+
+-- Other modules can add ways to find an item by name: fn(lower name) -> entry or nil.
+-- (The Dungeon Journal view adds its loot, which also knows where it drops.)
+W.nameLookups = {}
+
+local function Level(id)
+    if not InfoFn then return nil end
+    local ok, name, _, _, level = pcall(InfoFn, id)
+    if ok and type(name) == "string" and type(level) == "number" and not Secret(level) then return level end
+end
+
+-- Every item name outside the journal that can be found, built for one import
+-- and dropped after it: [lower name] = { {id, name, q}, ... } from the items
+-- JaseTools has seen and Polestar's item list (its Codex, loaded on demand).
+local nameIndex
+local function NameIndex()
+    if nameIndex then return nameIndex end
+    nameIndex = {}
+    local function add(id, name, q)
+        local lower = name:lower()
+        local list = nameIndex[lower]
+        if not list then list = {}; nameIndex[lower] = list end
+        for _, e in ipairs(list) do
+            if e.id == id then return end
+        end
+        list[#list + 1] = { id = id, name = name, q = q or 1 }
+    end
+    for id, it in pairs((JaseQoLDB and JaseQoLDB.items) or {}) do
+        if type(id) == "number" and type(it) == "table" and type(it.n) == "string" then add(id, it.n, it.q) end
+    end
+    local C = _G.Polestar and _G.Polestar.Codex
+    if type(C) == "table" and type(C.Each) == "function" then
+        if type(C.Load) == "function" then pcall(C.Load) end
+        pcall(C.Each, "item", function(id, name, quality, status)
+            if type(id) == "number" and type(name) == "string" and status ~= "retired" then add(id, name, quality) end
+        end)
+    end
+    return nameIndex
+end
+
+-- The item a name stands for: { id, name, q, slotText, from } or nil. A name
+-- several items share (a cloak per rank) is the one with the highest item
+-- level the game can tell, or else the lowest ID.
+local function ResolveName(name)
+    local lower = name:lower()
+    for _, fn in ipairs(W.nameLookups) do
+        local ok, e = pcall(fn, lower)
+        if ok and type(e) == "table" and e.id then return e end
+    end
+    local best, bestLevel
+    for _, e in ipairs(NameIndex()[lower] or {}) do
+        local lv = Level(e.id) or -1
+        if not best or lv > bestLevel or (lv == bestLevel and e.id < best.id) then best, bestLevel = e, lv end
+    end
+    if not best then return W.EntryFromGame(name) end
+    local g = W.EntryFromGame(best.id)      -- the game's own words for it, when it has them ("Head, Plate")
+    return g or { id = best.id, name = best.name, q = best.q }
+end
+
+-- Is this an item's name? (for W.ParseBis, when the pasted text lost its tabs)
+function W.KnownName(name)
+    local lower = name:lower()
+    for _, fn in ipairs(W.nameLookups) do
+        local ok, e = pcall(fn, lower)
+        if ok and e then return true end
+    end
+    return NameIndex()[lower] ~= nil
+end
+
+-- Put a parsed guide (W.ParseBis) on a spec's list. Each slot the guide covers
+-- becomes the guide's items in its order, rated; picks of yours it doesn't
+-- mention stay, underneath. Returns { added, updated, kept, missing = { names } }.
+function W.ImportBis(rows, spec)
+    spec = spec or W.Spec()
+    local lists = W.Lists(spec)
+    local old = {}          -- [id] = the entry it was
+    for _, list in pairs(lists) do
+        for _, e in ipairs(list) do old[e.id] = e end
+    end
+    local res = { added = 0, updated = 0, kept = 0, missing = {} }
+    local new, placed, saidMissing = {}, {}, {}
+    for _, r in ipairs(rows) do
+        for _, name in ipairs(r.names) do
+            local f = ResolveName(name)
+            if not f then
+                if not saidMissing[name] then
+                    saidMissing[name] = true
+                    res.missing[#res.missing + 1] = name
+                end
+            elseif not placed[f.id] then      -- (listed twice on the page: its first, higher, rank counts)
+                placed[f.id] = true
+                local was = old[f.id]
+                local e = { id = f.id, name = f.name or name, q = f.q or (was and was.q) or 1,
+                    slotText = f.slotText or (was and was.slotText), tier = r.tier, bis = (r.tier == "BiS") or nil }
+                -- where it comes from: the journal's or a vendor's word for it, else the guide's
+                local src = W.Source(f.id)
+                if f.from then
+                    e.from = f.from
+                elseif src then
+                    e.from, e.vendor = src, true
+                elseif was and was.from and was.from ~= W.NO_SOURCE then
+                    e.from, e.vendor = was.from, was.vendor
+                else
+                    e.from = r.source or W.NO_SOURCE
+                end
+                new[r.slot] = new[r.slot] or {}
+                table.insert(new[r.slot], e)
+                if was then res.updated = res.updated + 1 else res.added = res.added + 1 end
+            end
+        end
+    end
+    -- your own picks the guide doesn't mention: under the guide's, in the slot they were in
+    for slot, list in pairs(lists) do
+        for _, e in ipairs(list) do
+            if not placed[e.id] then
+                new[slot] = new[slot] or {}
+                table.insert(new[slot], e)
+                res.kept = res.kept + 1
+            end
+        end
+    end
+    for slot in pairs(lists) do lists[slot] = nil end
+    for slot, list in pairs(new) do lists[slot] = list end
+    nameIndex = nil
+    Changed()
+    return res
 end
 
 -------------------------------------------------------------------------------
@@ -417,21 +733,26 @@ local function Alert(id, link)
     local item = (type(link) == "string" and not Secret(link) and link) or Link(e)
     local have = W.Owned(id)
     local what, verdict
+    -- "a Great pick for Head", or "pick #2 of 5 for Head" when it has no rating
+    local tier = W.Tier(e)
+    local pick = tier and ("%s for %s"):format(W.Phrase(e, rank), slot)
+        or ("pick #%d of %d for %s"):format(rank, count, slot)
     if have then
-        what = ("pick #%d of %d for %s"):format(rank, count, slot)
+        what = pick
         verdict = "|cff9e9ea8you already have it|r"
     elseif better then
-        what = ("pick #%d of %d for %s"):format(rank, count, slot)
+        what = pick
+        local bt = W.Tier(better)
         verdict = ("|cffffd233you already have your %s (%s): no need|r"):format(
-            better.bis and "BIS" or ("#" .. betterRank .. " pick"), tostring(better.name))
-    elseif e.bis then
-        what = ("your BIS for %s"):format(slot)
+            bt and (W.Label(better) .. (bt ~= "BiS" and " pick" or "")) or ("#" .. betterRank .. " pick"), tostring(better.name))
+    elseif tier == "BiS" then
+        what = pick
         verdict = "|cff59d959roll NEED|r"
     elseif rank == 1 then
-        what = ("your #1 for %s"):format(slot)
+        what = tier and pick or ("your #1 for %s"):format(slot)
         verdict = "|cff59d959roll NEED|r"
     else
-        what = ("pick #%d of %d for %s"):format(rank, count, slot)
+        what = pick
         verdict = "|cff59d959roll NEED|r |cff9e9ea8(nothing higher on your list yet)|r"
     end
     JQ.Print(("|cffffd233WISHLIST DROP|r %s - %s: %s"):format(item, what, verdict))
@@ -544,7 +865,7 @@ local function OnMerchant()
                 if not toldVendor[id] then
                     toldVendor[id] = true
                     JQ.Print(("Wishlist: this vendor sells %s (%s for %s)%s."):format(Link(e),
-                        e.bis and "your BIS" or ("pick #" .. rank), slot, cost and (" for " .. cost) or ""))
+                        W.Phrase(e, rank), slot, cost and (" for " .. cost) or ""))
                 end
             end
         end
@@ -575,7 +896,7 @@ local function UpdateSheet()
                 local id = GetInventoryItemID("player", slotID)
                 if type(id) == "number" and not Secret(id) then
                     local slot, rank, _, e = W.Find(id)
-                    if slot then text = e.bis and "|cff59d959BIS|r" or ("|cffffd233#" .. rank .. "|r") end
+                    if slot then text = W.Tag(e, rank) end
                 end
             end
             local fs = marks[slotID]
@@ -606,6 +927,11 @@ local function PullSources()
     for _, spec in ipairs(W.Specs()) do
         for _, list in pairs(W.Lists(spec)) do
             for _, e in ipairs(list) do
+                -- (an imported pick the game hadn't loaded then: its slot words now)
+                if not e.slotText then
+                    local g = W.EntryFromGame(e.id)
+                    if g then e.slotText, e.q = g.slotText, g.q end
+                end
                 local src = W.Source(e.id)
                 if src and e.from ~= src and (not e.from or e.from == W.NO_SOURCE or e.vendor) then
                     e.from, e.vendor = src, true
@@ -678,7 +1004,8 @@ local function TrackBosses(FDJ, dungeon)
                                     if slot then
                                         seen[id] = true
                                         items[#items + 1] = { id = id, name = it[2] or e.name, q = it[4] or e.q, rank = rank,
-                                            bis = e.bis, spec = s ~= picked and s or nil, forSpec = s }
+                                            bis = W.Tier(e) == "BiS" or nil, tag = W.Tag(e, rank), order = W.TierOrder(e),
+                                            spec = s ~= picked and s or nil, forSpec = s }
                                     end
                                 end
                             end
@@ -689,7 +1016,7 @@ local function TrackBosses(FDJ, dungeon)
             take(b.loot); take(b.probableLoot)
             if #items > 0 then
                 table.sort(items, function(x, y)
-                    if (x.bis and 1 or 0) ~= (y.bis and 1 or 0) then return x.bis ~= nil end
+                    if x.order ~= y.order then return x.order < y.order end
                     if x.rank ~= y.rank then return x.rank < y.rank end
                     return tostring(x.name) < tostring(y.name)
                 end)
@@ -811,8 +1138,7 @@ local function UpdateTrackPanel()
         put((r.dead and "|cff9e9ea8" or "|cffffffff") .. r.name .. (r.dead and "  (killed)" or "") .. "|r", 0, nil, alpha)
         for _, it in ipairs(r.items) do
             local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[it.q or 1]
-            put((it.bis and "|cff59d959BIS|r " or ("|cffffd233#" .. it.rank .. "|r "))
-                .. ((c and c.hex) or "|cffffffff") .. tostring(it.name) .. "|r"
+            put(it.tag .. " " .. ((c and c.hex) or "|cffffffff") .. tostring(it.name) .. "|r"
                 .. (it.spec and ("  |cff9e9ea8" .. it.spec .. "|r") or ""), 10, it.id, alpha)
         end
         y = y + 3
