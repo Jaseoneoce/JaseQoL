@@ -43,8 +43,8 @@ local CHEAP_KEY = "planMakeCheaper"
 JQ.AddModule({
     key = CHEAP_KEY,
     label = "Make sub-materials only when cheaper",
-    description = "A plan makes a sub-material (heavy leather from light, bars from ore) only when buying its materials costs less than buying it made, by the last auction scan. Without prices it still makes it. Needs Plans make sub-materials.",
-    default = false,
+    description = "A plan makes a sub-material (heavy leather from light, bars from ore) only when buying its materials costs less than buying it made, by the last auction scan. Without prices it still makes it. Off: it's always made, however far down (medium leather from light leather from scraps). Needs Plans make sub-materials.",
+    default = true,
 })
 local CONFIRM_KEY = "planConfirm"
 JQ.AddModule({
@@ -195,7 +195,9 @@ local function Tidy(recipient)
         -- it is left in its owner's mailbox (r.done = what each alt sent)
         -- or while its owner still has a bank run of its own to do (r.own)
         -- or something of its own to make (r.make)
-        if not (r.done and next(r.done)) and not (r.own and next(r.own)) and not (r.make and next(r.make)) then
+        -- or vendor materials of a plan still to buy (r.vendor)
+        if not (r.done and next(r.done)) and not (r.own and next(r.own)) and not (r.make and next(r.make))
+            and not (r.vendor and next(r.vendor)) then
             RealmRequests()[recipient] = nil
         end
     end
@@ -393,9 +395,26 @@ local function VendorLeft(recipient, makes)
             end
         end
     end
+    -- and what a plan with no craft of its own (a profession leveled to a skill)
+    -- uses straight from a vendor: r.vendor[plan] = { [id] = how many }. Bought
+    -- once: it comes off the list when you hold that many.
+    local r = RequestOf(recipient)
+    local bags, bank, mail = Holdings(recipient)
+    if r and r.vendor then
+        for label, list in pairs(r.vendor) do
+            for id, k in pairs(list) do
+                if (bags[id] or 0) + (bank[id] or 0) + (mail[id] or 0) >= k then
+                    list[id] = nil
+                else
+                    need[id] = (need[id] or 0) + k
+                end
+            end
+            if not next(list) then r.vendor[label] = nil end
+        end
+        if not next(r.vendor) then r.vendor = nil end
+    end
     local out = {}
     if not next(need) then return out end
-    local bags, bank, mail = Holdings(recipient)
     for id, k in pairs(need) do
         local have = (bags[id] or 0) + (bank[id] or 0) + (mail[id] or 0)
         if have < k then out[#out + 1] = { id = id, n = k - have, need = k, have = have } end
@@ -3454,16 +3473,18 @@ end
 -- rows: { id, need, have, alts, depth, kind = ok|alts|vendor|make|missing, make }
 -- Is making still the cheaper way (the "only when cheaper" switch)? Buying it
 -- made against buying what it's made from, by the last scan; no price: make.
-local function CheaperToMake(id, qty, rec)
+-- sure: a missing price means no (for a chain: medium leather from light
+-- leather from scraps is only followed down when the prices say so).
+local function CheaperToMake(id, qty, rec, sure)
     if not JQ.IsEnabled(CHEAP_KEY) then return true end
     local buy = CostToBuy(id, qty)
-    if not buy then return true end
+    if not buy then return not sure end
     local makes = math.ceil(qty / math.max(1, rec.n or 1))
     local cost = 0
     for rid, q in pairs(rec.r) do
         if not IsVendor(rid) then
             local c = CostToBuy(rid, q * makes)
-            if not c then return true end
+            if not c then return not sure end
             cost = cost + c
         end
     end
@@ -3482,7 +3503,7 @@ local function Breakdown(list, crafts, opts)
     for id, n in pairs(opts.preAlts or {}) do usedAlts[id] = n end
     local idx = Index()
     local me = opts.who or Alts.MyName()
-    local function walk(id, need, depth, seen)
+    local function walk(id, need, depth, seen, nested)
         local haveAll, altsAll = HaveAndAlts(id, me)
         local row = { id = id, need = need, have = haveAll, alts = altsAll, depth = depth }
         rows[#rows + 1] = row
@@ -3515,13 +3536,30 @@ local function Breakdown(list, crafts, opts)
             learn = Learn.Able(id, me, opts.reach)
             if learn then rec = { n = learn.n, r = learn.r, by = { [me] = true } } end
         end
-        if rec and rec.r and depth < 3 and not seen[id] and MakeAllowed(id) and CheaperToMake(id, still, rec) then
+        -- what a made material is made from is bought rather than made in its
+        -- turn, unless making it is known to be cheaper or what it takes is
+        -- already with you or your alts (ore in the bank for the bars)
+        local deeper = true
+        if nested and rec and rec.r then
+            deeper = CheaperToMake(id, still, rec, true)
+            if not deeper then
+                deeper = true
+                local crafts = math.ceil(still / (rec.n or 1))
+                for rid, q in pairs(rec.r) do
+                    if not IsVendor(rid) then
+                        local h, a = HaveAndAlts(rid, me)
+                        if math.max(0, h - (usedHave[rid] or 0)) + math.max(0, a - (usedAlts[rid] or 0)) < q * crafts then deeper = false end
+                    end
+                end
+            end
+        end
+        if rec and rec.r and depth < 3 and not seen[id] and MakeAllowed(id) and deeper and CheaperToMake(id, still, rec) then
             local makes = math.ceil(still / (rec.n or 1))
             row.kind, row.make, row.makeQty = "make", makes, still
             row.maker = rec.by and (rec.by[me] and "you" or next(rec.by)) or nil
             row.learn = learn
             seen[id] = true
-            for rid, q in pairs(rec.r) do walk(rid, q * makes, depth + 1, seen) end
+            for rid, q in pairs(rec.r) do walk(rid, q * makes, depth + 1, seen, true) end
             seen[id] = nil
         else
             -- not seen anywhere yet: still asked for, the plan lists it as short
@@ -4140,6 +4178,7 @@ local function TakeOut(r, label)
     end
     if r.plans then r.plans[label] = nil end
     if r.uses then r.uses[label] = nil end
+    if r.vendor then r.vendor[label] = nil end
     for id, m in pairs(r.make or {}) do
         if m.goal == label then
             r.make[id] = nil
@@ -4200,6 +4239,14 @@ function PlanFor(label, list, crafts, title, goal, who, reach)
     local preHave, preAlts = PreUsed(who, label)
     local rows, request, tot, used = Breakdown(list, crafts or 1, { who = who, preHave = preHave, preAlts = preAlts, reach = reach })
     local own, made = PlanOwn(who, rows, preHave, label)
+    -- what the plan uses straight from a vendor (thread, salt, dye). With a goal
+    -- the craft's own make step lists them; with none nothing would, so they're kept
+    local vend = {}
+    if not (goal and goal.id) then
+        for _, e in ipairs(rows) do
+            if e.depth == 0 and e.kind == "vendor" and (e.buy or 0) > 0 then vend[e.id] = (vend[e.id] or 0) + e.need end
+        end
+    end
     -- (before AddRequest: its tidy-up keeps a plan only while it has something left)
     AddGoal(who, goal, label)
     local function remember()
@@ -4220,6 +4267,22 @@ function PlanFor(label, list, crafts, title, goal, who, reach)
             for id, n in pairs(request) do r.plans[label][id] = n end
         end
     end
+    local function vendorStep()
+        if not next(vend) then return end
+        local r = RequestOf(who, true)
+        r.vendor = r.vendor or {}
+        r.vendor[label] = vend
+        local parts = {}
+        for id, n in pairs(vend) do parts[#parts + 1] = ItemText(id, n) end
+        table.sort(parts)
+        JQ.Print(("From a vendor for %s%s: %s."):format(label, whose, table.concat(parts, ", ")))
+        QueueMini(true)
+    end
+    if not next(request) and own == 0 and made == 0 and next(vend) then
+        vendorStep()
+        AddRequest(who, {}, label)
+        return true
+    end
     if not next(request) and own == 0 and made == 0 then
         if goal and goal.id then
             AddRequest(who, {}, label)
@@ -4234,6 +4297,7 @@ function PlanFor(label, list, crafts, title, goal, who, reach)
     end
     AddRequest(who, request, label)
     remember()
+    vendorStep()
     if again then JQ.Print(("Planned %s again, from what you have now."):format(label)) end
     if own > 0 then
         JQ.Print(("Bank run for %s%s: %d item(s) to take from %s own bank or mail."):format(label, whose, own, who == me and "your" or "its"))

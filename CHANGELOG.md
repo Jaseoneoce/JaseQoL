@@ -2,6 +2,19 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.20.2 - 2026-12-04
+
+### Changed
+- **Make sub-materials only when cheaper is now on by default** - with auction prices, a plan buys a material when that costs less than buying what it is made from. Switch it off under Settings > Professions to always make.
+- **The guide's main craft says what it's short of** - in place of "you can make 0 now": the material that's missing, and whether a vendor sells it or it is sitting in your bank.
+
+### Fixed
+- **Plans chased materials all the way down** - Medium Leather was planned as made from Light Leather, made in turn from Ruined Leather Scraps, and only the scraps went on the buy list. What a made material is made from is now bought, unless the prices say making it is cheaper or you (or your alts) already hold what it takes.
+- **Vendor materials missing from a To skill plan** - thread, salt and dyes were left off a leveling plan altogether. They are now its **Buy from a vendor** step, and listed in chat when you plan.
+- **A guide step ran past where you could go** - at 140 of 150 a step ending at 154 asked for the crafts to 154. A step now stops at your rank's skill cap or the skill your To skill plan ends at, and says so ("x14 to be safe, to 150").
+
+Plan again with **To skill** to rebuild a plan made before this version.
+
 ## v1.20.1 - 2026-12-04
 
 ### Changed

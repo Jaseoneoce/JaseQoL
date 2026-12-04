@@ -1421,7 +1421,8 @@ local function StepRecipe(st, prof)
 end
 
 -- The first step your skill hasn't passed and you haven't skipped, the one after it, and how many crafts it is about.
-local function GuideStep(g, skill, skipped)
+-- upTo (optional): a skill the step is cut short at (your rank's cap, the skill you planned to).
+local function GuideStep(g, skill, skipped, upTo)
     skipped = skipped or {}
     local step, nextStep
     for _, st in ipairs(g.steps) do
@@ -1436,7 +1437,9 @@ local function GuideStep(g, skill, skipped)
     end
     if not step then return nil end
     if step.tool or step.note then return step, nextStep, 1 end
-    return step, nextStep, StepCrafts(step, skill, step.max)
+    local to = step.max
+    if upTo and upTo > skill and upTo > step.min and upTo < to then to = upTo end
+    return step, nextStep, StepCrafts(step, skill, to), to
 end
 
 -- The import box: paste the copied text, Import reads it for the open profession.
@@ -1756,7 +1759,17 @@ function RefreshGuide()
         card.unskipBtn.text:SetText((last and GetTime() - last.at <= SKIP_UNDO) and "Undo skip" or ("Undo skips (%d)"):format(nSkipped))
         card.unskipBtn:Show()
     end
-    local step, nextStep, crafts = GuideStep(g, skill, skipped)
+    -- a step that runs past where you can or mean to go is cut there: your rank's
+    -- cap (140 / 150: no points past 150 until the trainer), or the skill your
+    -- leveling plan (To skill) stops at, whichever comes first
+    local upTo
+    local cap = info and info.maxSkillLevel
+    if cap and cap > skill then upTo = cap end
+    local me = JQ.Alts and JQ.Alts.MyName()
+    local planned = me and prof and db.guideTo and db.guideTo[me .. "|" .. prof]
+    if planned and planned > skill and (not upTo or planned < upTo) then upTo = planned end
+    local step, nextStep, crafts, stepTo = GuideStep(g, skill, skipped, upTo)
+    stepTo = stepTo or (step and step.max)
     if not step then
         card.head:SetText("")
         card.title:SetText(nSkipped > 0 and "No step left" or "Guide complete")
@@ -1806,12 +1819,13 @@ function RefreshGuide()
         local known = BundledRecipe(prof, step.title)
         if known and #known.reagents > 0 then
             card.planBtn.label = (crafts > 1 and (crafts .. "x ") or "") .. known.name .. " (guide)"
-            card.planBtn.main, card.planBtn.crafts, card.planBtn.upTo = known, crafts, step.max
+            card.planBtn.main, card.planBtn.crafts, card.planBtn.upTo = known, crafts, stepTo or step.max
             card.planBtn:Show()
         end
         return
     end
-    card.title:SetText(("%s  |cff9e9ea8x%d%s|r"):format(main.name, crafts, step.safe and " to be safe" or ""))
+    card.title:SetText(("%s  |cff9e9ea8x%d%s%s|r"):format(main.name, crafts, step.safe and " to be safe" or "",
+        stepTo < step.max and (", to %d"):format(stepTo) or ""))
     local order = WorkOrder(main, crafts)
     local subs = #order - 1
     card.sub:SetText(subs > 0
@@ -1831,7 +1845,21 @@ function RefreshGuide()
                 row.icon:SetTexture(r.icon or (r.out and UI.ItemIcon(r.out)) or 134400)
                 row.name:SetText(("%d. |cffffffff%d %s|r"):format(i, e.need, r.name))
                 local miss = Missing(r)
+                -- none can be made: what one craft is short of, and where that is
+                local short
+                if can < 1 and not miss and ItemCount then
+                    for _, g in ipairs(r.reagents) do
+                        local inBags = ItemCount(g.id) or 0
+                        if not short and inBags < g.per then
+                            local ok, all = pcall(ItemCount, g.id, true)
+                            short = ("no %s%s"):format((UI.ItemNameQuality(g.id)),
+                                (ok and (all or 0) >= g.per and " in your bags (it's in the bank)")
+                                or (JQ.Requests and JQ.Requests.IsVendor and JQ.Requests.IsVendor(g.id) and ": a vendor sells it") or "")
+                        end
+                    end
+                end
                 row.info:SetText(miss and ("|cff%sMAIN CRAFT|r   |cffff5a4a%s|r"):format(UI.AccentHex(), MissingText(miss))
+                    or short and ("|cff%sMAIN CRAFT|r   |cffff7070%s|r"):format(UI.AccentHex(), short)
                     or ("|cff%sMAIN CRAFT|r   you can make |cff%s%d|r now"):format(UI.AccentHex(), can > 0 and "59d959" or "ff7070", can))
                 row.btn.text:SetText(("Make %d"):format(math.max(1, math.min(e.need, math.max(can, 1)))))
                 row.btn:SetEnabledLook(can > 0 and not miss)
@@ -1863,7 +1891,7 @@ function RefreshGuide()
     end
     if #order > #card.rows then card.hint:SetText(("(%d more: make the window taller)"):format(#order - #card.rows)) end
     card.planBtn.label = (crafts > 1 and (crafts .. "x ") or "") .. main.name .. " (guide)"
-    card.planBtn.main, card.planBtn.crafts, card.planBtn.upTo = main, crafts, step.max
+    card.planBtn.main, card.planBtn.crafts, card.planBtn.upTo = main, crafts, stepTo
     card.planBtn:Show()
     card.makeNext:Show()
     card.next:SetText(nextStep and ("|cff9e9ea8Next: %d+  %s|r"):format(nextStep.min or 0, tostring(nextStep.title or "")) or "")
