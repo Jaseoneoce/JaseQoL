@@ -1,7 +1,7 @@
 """Build Data/Recipes.lua: how crafted gear is made (profession, skill, materials).
 
     python -I gen_recipes.py <build> <SpellEffect.csv> <SpellReagents.csv> <SkillLineAbility.csv>
-                             <SkillLine.csv> <ItemSparse.csv> <Item.csv> <SpellName.csv> <out.lua>
+                             <SkillLine.csv> <ItemSparse.csv> <Item.csv> <SpellName.csv> <ItemEffect.csv> <out.lua>
 
 The CSVs are wago.tools DB2 exports for the game build, with hotfixes:
     https://wago.tools/db2/<Table>/csv?build=<build>&useHotfixes=true
@@ -11,13 +11,13 @@ is what reads them). One line per recipe:
 and one line per material: id <tab> quality <tab> name.
 Every profession recipe is kept too, by its name (the Professions window plans a
 leveling guide's steps from them, learned or not):
-    profession <tab> recipe name <tab> item made (0: none) <tab> how many <tab> materials
+    profession <tab> recipe name <tab> item made (0: none) <tab> how many <tab> skill needed <tab> 1 (a trainer teaches it) or 0 (an item does: a drop, a vendor) <tab> materials
 """
 import csv
 import io
 import sys
 
-build, f_effect, f_reagents, f_ability, f_line, f_sparse, f_item, f_spell, out = sys.argv[1:10]
+build, f_effect, f_reagents, f_ability, f_line, f_sparse, f_item, f_spell, f_itemeffect, out = sys.argv[1:11]
 csv.field_size_limit(10 ** 9)
 
 NOT_GEAR = {0, 18, 19, 24, 27}      # as gen_items.py: not worn or wielded
@@ -70,15 +70,16 @@ makes = {}     # spell -> (item, how many)
 for r in rows(f_effect):
     if r["Effect"] == "24" and int(r["EffectItemType"] or 0) > 0 and int(r["SpellID"]) not in makes:
         makes[int(r["SpellID"])] = (int(r["EffectItemType"]), max(1, int(float(r["EffectBasePointsF"] or 1))))
+by_item = {int(r["SpellID"]) for r in rows(f_itemeffect) if r["TriggerType"] == "6"}   # spells an item teaches
 trade = {}
 for spell in sorted(learnt):
     name = " ".join(spell_names.get(spell, "").split())
     if spell in reagents and name:
         key = (learnt[spell][0], name)
         if key not in trade:
-            trade[key] = makes.get(spell, (0, 1)) + (reagents[spell],)
+            trade[key] = makes.get(spell, (0, 1)) + (learnt[spell][1], 0 if spell in by_item else 1, reagents[spell])
 
-mats = sorted({m for _, _, ms in recipes.values() for m, _ in ms} | {m for _, _, ms in trade.values() for m, _ in ms})
+mats = sorted({m for _, _, ms in recipes.values() for m, _ in ms} | {m for _, _, _, _, ms in trade.values() for m, _ in ms})
 missing = [m for m in mats if m not in names]
 
 CHUNK = 1500
@@ -95,8 +96,8 @@ def blobs(lines):
 
 recipe_lines = ["%d\t%s\t%d\t%s" % (item, prof, skill, ",".join("%d:%d" % m for m in ms))
                 for item, (prof, skill, ms) in sorted(recipes.items())]
-trade_lines = ["%s\t%s\t%d\t%d\t%s" % (prof, name, item, n, ",".join("%d:%d" % m for m in ms))
-               for (prof, name), (item, n, ms) in sorted(trade.items())]
+trade_lines = ["%s\t%s\t%d\t%d\t%d\t%d\t%s" % (prof, name, item, n, skill, trainer, ",".join("%d:%d" % m for m in ms))
+               for (prof, name), (item, n, skill, trainer, ms) in sorted(trade.items())]
 mat_lines = ["%d\t%d\t%s" % (m, names[m][1], names[m][0]) for m in mats if m in names]
 
 with io.open(out, "w", encoding="utf-8", newline="\n") as f:
@@ -105,7 +106,7 @@ with io.open(out, "w", encoding="utf-8", newline="\n") as f:
     f.write("local _, JQ = ...\n")
     f.write('JQ.RECIPES_BUILD = "%s"\n' % build)
     f.write("JQ.RECIPES = {\n" + blobs(recipe_lines) + "\n}\n")
-    f.write("-- Every profession recipe: profession <tab> name <tab> item made <tab> how many <tab> material:count,...\n")
+    f.write("-- Every profession recipe: profession <tab> name <tab> item made <tab> how many <tab> skill needed <tab> trainer (1) or item (0) <tab> material:count,...\n")
     f.write("JQ.TRADE_RECIPES = {\n" + blobs(trade_lines) + "\n}\n")
     f.write("-- The materials: id <tab> quality <tab> name\n")
     f.write("JQ.RECIPE_MATS = {\n" + blobs(mat_lines) + "\n}\n")

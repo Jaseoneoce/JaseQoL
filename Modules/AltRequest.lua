@@ -354,7 +354,7 @@ local function MakeLeft(recipient)
         seen = seen or {}
         if seen[id] then return 0 end
         seen[id] = true
-        local rec = MakeRecipe(id, recipient)
+        local rec = Learn.Recipe(id, recipient)
         local lv = 0
         for rid in pairs((rec and rec.r) or {}) do
             if inList[rid] and rid ~= id then lv = math.max(lv, Level(rid, seen) + 1) end
@@ -366,7 +366,7 @@ local function MakeLeft(recipient)
     for _, e in ipairs(out) do
         e.level = Level(e.id)
         -- the first thing on the list it waits for
-        local rec = MakeRecipe(e.id, recipient)
+        local rec = Learn.Recipe(e.id, recipient)
         for rid in pairs((rec and rec.r) or {}) do
             if inList[rid] and rid ~= e.id and (not e.after or Level(rid) > Level(e.after)) then e.after = rid end
         end
@@ -385,7 +385,7 @@ end
 local function VendorLeft(recipient, makes)
     local need = {}
     for _, m in ipairs(makes or MakeLeft(recipient)) do
-        local rec = MakeRecipe(m.id, recipient)
+        local rec = Learn.Recipe(m.id, recipient)
         if rec and rec.r then
             local crafts = math.ceil(m.n / math.max(1, rec.n or 1))
             for rid, q in pairs(rec.r) do
@@ -1013,6 +1013,64 @@ function MakeRecipe(id, me)
         end
     end
     return smelt, mine, makers
+end
+
+-- A recipe a character hasn't learned but can: the list that comes with
+-- JaseTools has one a trainer teaches that makes the item, in a profession the
+-- character has.
+-- reach: true = at any skill; { [profession] = skill } = the skill a leveling
+-- plan takes that profession to; nil = only what its skill allows now.
+-- Returns { n, r = { [reagent] = qty }, prof, skill, name } or nil.
+local Learn = {}
+function Learn.Able(id, who, reach)
+    if not Learn.byOut then
+        Learn.byOut = {}
+        for _, blob in ipairs(JQ.TRADE_RECIPES or {}) do
+            for prof, name, out, n, skill, trainer, mats in blob:gmatch("([^\t\n]*)\t([^\t\n]*)\t(%d+)\t(%d+)\t(%d+)\t(%d)\t([^\n]*)\n") do
+                out = tonumber(out)
+                if out > 0 and trainer == "1" then      -- (not what a drop or a vendor's pattern teaches)
+                    local e = { n = math.max(1, tonumber(n) or 1), r = {}, prof = prof, skill = tonumber(skill) or 0, name = name }
+                    for rid, q in mats:gmatch("(%d+):(%d+)") do e.r[tonumber(rid)] = tonumber(q) end
+                    if next(e.r) and not e.r[out] then
+                        Learn.byOut[out] = Learn.byOut[out] or {}
+                        table.insert(Learn.byOut[out], e)
+                    end
+                end
+            end
+        end
+    end
+    local list = Learn.byOut[id]
+    if not list then return nil end
+    local data = who and Alts.RealmTable()[who]
+    local profs = data and data.profs
+    if not profs then return nil end
+    for _, e in ipairs(list) do
+        local rank = profs[e.prof]
+        if rank then
+            local upTo = reach == true and math.huge or math.max(rank, type(reach) == "table" and reach[e.prof] or 0)
+            if upTo >= e.skill then return e end
+        end
+    end
+end
+
+-- A make step's recipe this character still has to learn (nil: it knows it, or
+-- there's none to learn): { prof, skill, name, n, r }.
+function Learn.To(id, who)
+    local rec, can = MakeRecipe(id, who)
+    if rec and can then return nil end
+    return Learn.Able(id, who, true)
+end
+
+-- How a make step is made by the character it's for: the learned recipe, else one it can learn.
+function Learn.Recipe(id, who)
+    local rec, can = MakeRecipe(id, who)
+    if rec and can then return rec end
+    return Learn.Able(id, who, true) or rec
+end
+
+-- "learn it first" for a recipe: where and at what skill.
+function Learn.Text(l)
+    return ("learn it first: %s trainer%s"):format(l.prof, (l.skill or 0) > 1 and (", skill " .. l.skill) or "")
 end
 
 -- How a bundle can be filled. used = { bags = {[id] = n}, alts = {[id] = n} }:
@@ -2334,6 +2392,11 @@ end
 local function MakeNow(id, n, quiet)
     if not id or InCombatLockdown() then return end
     local name = ItemName(id)
+    local learn = Learn.To(id, Alts.MyName())
+    if learn then
+        Status(("You haven't learned %s yet: %s."):format(learn.name or name, Learn.Text(learn)))
+        return
+    end
     local T = C_TradeSkillUI
     if T and T.GetAllRecipeIDs and T.CraftRecipe and ProfessionsFrame then
         local open = ProfessionsFrame:IsShown()
@@ -2717,8 +2780,10 @@ local function MiniLines()
                 local bags, bank, mail = Holdings(recipient)
                 local nextUp = recipient == me and NextMake(me) or nil
                 for mi, m in ipairs(makes) do
-                    local rec = MakeRecipe(m.id, recipient)
-                    local word = (nextUp and nextUp.id == m.id and ("|cff%snext: click|r"):format(UI.AccentHex()))
+                    local rec = Learn.Recipe(m.id, recipient)
+                    local learn = Learn.To(m.id, recipient)
+                    local word = (learn and ("|cffff9a3c" .. Learn.Text(learn) .. "|r"))
+                        or (nextUp and nextUp.id == m.id and ("|cff%snext: click|r"):format(UI.AccentHex()))
                         or (m.after and ("|cff9e9ea8after %s|r"):format(ItemName(m.after)))
                         or (recipient == me and "click to make" or "make")
                     lines[#lines + 1] = { sub = true, now = ready, item = m.id, text = ("%d. %s"):format(mi, ItemText(m.id, m.n)),
@@ -3443,10 +3508,18 @@ local function Breakdown(list, crafts, opts)
             local known, can = MakeRecipe(id, me)
             if known and can then rec = { n = known.n, r = known.r, by = { [me] = true } } end
         end
+        -- a recipe this character hasn't learned but can (the trainer has it at its
+        -- skill, or the leveling plan gets there): made all the same, after learning it
+        local learn
+        if not (rec and rec.r and rec.by and rec.by[me]) then
+            learn = Learn.Able(id, me, opts.reach)
+            if learn then rec = { n = learn.n, r = learn.r, by = { [me] = true } } end
+        end
         if rec and rec.r and depth < 3 and not seen[id] and MakeAllowed(id) and CheaperToMake(id, still, rec) then
             local makes = math.ceil(still / (rec.n or 1))
             row.kind, row.make, row.makeQty = "make", makes, still
             row.maker = rec.by and (rec.by[me] and "you" or next(rec.by)) or nil
+            row.learn = learn
             seen[id] = true
             for rid, q in pairs(rec.r) do walk(rid, q * makes, depth + 1, seen) end
             seen[id] = nil
@@ -3612,6 +3685,7 @@ local function BuildSide(parent)
                     tag = "  |cff9e9ea8vendor|r"
                 elseif e.kind == "make" then
                     tag = ("  |cffffd233make %d%s|r"):format(e.make, (e.maker and e.maker ~= "you") and (" - " .. Alts.Display(e.maker)) or "")
+                        .. (e.learn and ("  |cffff9a3c" .. Learn.Text(e.learn) .. "|r") or "")
                 end
                 r.name:SetText(iname .. tag)
                 if e.kind == "vendor" then r.name:SetTextColor(0.6, 0.6, 0.62) else r.name:SetTextColor(UI.QualityColor(q)) end
@@ -4114,7 +4188,9 @@ end
 -- goal = { id = the item made, n = how many } (optional): the craft itself stays
 -- on the plan as its last step until that many have been made.
 -- who = the character it's for (this one by default): its alts send to it.
-function PlanFor(label, list, crafts, title, goal, who)
+-- reach = { [profession] = skill } (optional): a leveling plan takes that
+-- profession there, so recipes learned on the way count as ones it can make.
+function PlanFor(label, list, crafts, title, goal, who, reach)
     local me = Alts and Alts.MyName()
     if not (me and label) then return false end
     who = who or me
@@ -4122,7 +4198,7 @@ function PlanFor(label, list, crafts, title, goal, who)
     local whose = who ~= me and (" (for " .. Alts.Display(who) .. ")") or ""
     local again = TakeOut(RequestOf(who), label)
     local preHave, preAlts = PreUsed(who, label)
-    local rows, request, tot, used = Breakdown(list, crafts or 1, { who = who, preHave = preHave, preAlts = preAlts })
+    local rows, request, tot, used = Breakdown(list, crafts or 1, { who = who, preHave = preHave, preAlts = preAlts, reach = reach })
     local own, made = PlanOwn(who, rows, preHave, label)
     -- (before AddRequest: its tidy-up keeps a plan only while it has something left)
     AddGoal(who, goal, label)
@@ -4165,7 +4241,9 @@ function PlanFor(label, list, crafts, title, goal, who)
     if made > 0 then
         local parts = {}
         for _, e in ipairs(rows) do
-            if e.kind == "make" and (e.makeQty or 0) > 0 then parts[#parts + 1] = ItemText(e.id, e.makeQty) end
+            if e.kind == "make" and (e.makeQty or 0) > 0 then
+                parts[#parts + 1] = ItemText(e.id, e.makeQty) .. (e.learn and (" (" .. Learn.Text(e.learn) .. ")") or "")
+            end
         end
         JQ.Print("To make" .. (who == me and " yourself" or whose) .. ": " .. table.concat(parts, ", ") .. ". The plan gathers what they're made from.")
     end
@@ -4187,10 +4265,10 @@ function PlanFor(label, list, crafts, title, goal, who)
 end
 
 -- A plan in numbers, before it's made: { bank, alts, make, buy, vendor, cost, unpriced, buyList }.
-local function Preview(list, crafts, who, label)
+local function Preview(list, crafts, who, label, reach)
     who = who or Alts.MyName()
     local preHave, preAlts = PreUsed(who, label)
-    local rows = Breakdown(list, crafts or 1, { who = who, preHave = preHave, preAlts = preAlts })
+    local rows = Breakdown(list, crafts or 1, { who = who, preHave = preHave, preAlts = preAlts, reach = reach })
     local bags = Holdings(who)
     local p = { bank = 0, alts = 0, make = 0, buy = 0, vendor = 0, cost = 0, unpriced = 0, buyList = {} }
     for _, e in ipairs(rows) do
@@ -4200,6 +4278,10 @@ local function Preview(list, crafts, who, label)
             p.alts = p.alts + 1
         elseif e.kind == "make" then
             p.make = p.make + 1
+            if e.learn then
+                p.learn = p.learn or {}
+                p.learn[#p.learn + 1] = ("%s (%s trainer%s)"):format(e.learn.name, e.learn.prof, (e.learn.skill or 0) > 1 and (", skill " .. e.learn.skill) or "")
+            end
         elseif e.kind == "vendor" then
             p.vendor = p.vendor + 1
         elseif e.kind == "missing" then
@@ -4228,14 +4310,15 @@ local function PreviewText(label, p, who)
         text = text .. "\n\nTo buy: " .. table.concat(p.buyList, ", ", 1, math.min(#p.buyList, 6))
             .. (#p.buyList > 6 and (" and %d more"):format(#p.buyList - 6) or "")
     end
+    if p.learn then text = text .. "\n\nTo learn on the way: " .. table.concat(p.learn, ", ") end
     return text
 end
 
 -- PlanFor, after a box that sums the plan up (unless Confirm plans first is off).
 -- after (optional): run once it's planned.
-function PlanConfirm(label, list, crafts, title, goal, who, after)
+function PlanConfirm(label, list, crafts, title, goal, who, after, reach)
     if not (JQ.IsEnabled(CONFIRM_KEY) and StaticPopup_Show and StaticPopupDialogs) then
-        local ok = PlanFor(label, list, crafts, title, goal, who)
+        local ok = PlanFor(label, list, crafts, title, goal, who, reach)
         if after then pcall(after) end
         return ok
     end
@@ -4243,13 +4326,13 @@ function PlanConfirm(label, list, crafts, title, goal, who, after)
         text = "%s", button1 = "Plan it", button2 = CANCEL or "Cancel",
         OnAccept = function(_, data)
             if not data then return end
-            JQ.Try("plan", PlanFor, data[1], data[2], data[3], data[4], data[5], data[6])
+            JQ.Try("plan", PlanFor, data[1], data[2], data[3], data[4], data[5], data[6], data.reach)
             if data.after then pcall(data.after) end
         end,
         timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
     }
-    local p = Preview(list, crafts, who, label)
-    local data = { label, list, crafts, title, goal, who, after = after }
+    local p = Preview(list, crafts, who, label, reach)
+    local data = { label, list, crafts, title, goal, who, after = after, reach = reach }
     StaticPopup_Show("JASEQOL_PLAN_CONFIRM", PreviewText(label, p, who), nil, data)
     return true
 end
@@ -4311,6 +4394,8 @@ JQ.Requests = {
     -- fn(label, itemID, n) when a plan's craft has been made
     OnGoalDone = function(fn) goalListeners[#goalListeners + 1] = fn end,
     MakeRecipe = MakeRecipe, IsVendor = function(id) return IsVendor(id) end, Money = Money,
+    -- a recipe a character hasn't learned but can (see Learnable), and the words for it
+    Learnable = Learn.Able, ToLearn = Learn.To, LearnText = Learn.Text,
     Dock = function(host) dockHost = host; QueueMini() end,
     Undock = function()
         dockHost = nil
@@ -4343,7 +4428,7 @@ JQ.Requests = {
     end }
 
 -- for tests
-JQ._AltRequest = { Breakdown = Breakdown, ScanRecipes = ScanRecipes, IsVendor = IsVendor, Plan = Plan, MyJobs = MyJobs, AddRequest = AddRequest, Remaining = Remaining,
+JQ._AltRequest = { Learnable = Learn.Able, Breakdown = Breakdown, ScanRecipes = ScanRecipes, IsVendor = IsVendor, Plan = Plan, MyJobs = MyJobs, AddRequest = AddRequest, Remaining = Remaining,
     PullFromBank = PullFromBank, StartSend = StartSend, Rows = Rows, FillableCrates = FillableCrates,
     MailWants = MailWants, BankPulls = BankPulls, AutoRun = AutoRun, MakeNow = MakeNow, MakePrepare = MakePrepare,
     MakeLeft = MakeLeft, GoalLeft = GoalLeft, TidyOwn = TidyOwn, Bought = function(id, n) return Bought(id, n) end,

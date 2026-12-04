@@ -2,6 +2,15 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.20.1 - 2026-12-04
+
+### Changed
+- **One Plan mats row on the guide** - the Wowhead guide tab now has a single row at the bottom, **Plan mats: This step / To skill** with the skill box beside it. **Plan it too** is gone (To skill covers it) and **Skip step** sits bottom right.
+
+### Fixed
+- **Plans sent you to the auction house for a material you could learn to make** - a material whose recipe a trainer teaches (Medium Leather from Light Leather, bolts of cloth, bars, blasting powder) now stays a make step even before you've learned it, marked **learn it first** with the trainer's profession and skill, in every profession. A leveling plan (To skill) counts the recipes you reach on the way. It shows in the plan, the confirm box, chat and the guide's order of work; recipes from drops or vendor patterns are not counted. Plan again with **To skill** to refresh a plan made before this.
+- **Planning a guide step twice** - **This step** on a step your To skill plan already covers no longer plans its materials a second time; it says so and opens the plan.
+
 ## v1.20.0 - 2026-12-04
 
 ### New

@@ -1401,7 +1401,7 @@ local function BundledRecipe(prof, title)
     if not bundled then
         bundled = {}
         for _, blob in ipairs(JQ.TRADE_RECIPES or {}) do
-            for p, name, out, per, mats in blob:gmatch("([^\t\n]*)\t([^\t\n]*)\t(%d+)\t(%d+)\t([^\n]*)\n") do
+            for p, name, out, per, mats in blob:gmatch("([^\t\n]*)\t([^\t\n]*)\t(%d+)\t(%d+)\t%d+\t%d\t([^\n]*)\n") do
                 local r = { name = name, per = tonumber(per) or 1, reagents = {}, bundled = true }
                 if tonumber(out) and tonumber(out) > 0 then r.out = tonumber(out) end
                 for id, n in mats:gmatch("(%d+):(%d+)") do r.reagents[#r.reagents + 1] = { id = tonumber(id), per = tonumber(n) } end
@@ -1543,7 +1543,7 @@ local function WorkOrder(main, crafts)
             return
         end
         local sub = byOut[id]                    -- made in the open profession
-        local per, list, other = nil, nil, false
+        local per, list, other, learn = nil, nil, false, nil
         if sub then
             per, list = sub.per, sub.reagents
         else
@@ -1551,12 +1551,19 @@ local function WorkOrder(main, crafts)
             if rec and can and rec.r then
                 per, list, other = rec.n or 1, {}, true
                 for rid, q in pairs(rec.r) do list[#list + 1] = { id = rid, per = q } end
+            else
+                -- or by a recipe you haven't learned yet: it's still a sub-craft, after the trainer
+                learn = R.Learnable and R.Learnable(id, me, true)
+                if learn then
+                    per, list = learn.n or 1, {}
+                    for rid, q in pairs(learn.r) do list[#list + 1] = { id = rid, per = q } end
+                end
             end
         end
         if not per then return end
         if R.MakeAllowed and not R.MakeAllowed(id) then return end   -- to buy, not make (Plans make sub-materials)
         local have = (bags[id] or 0) + (bank[id] or 0) + (mail[id] or 0)
-        local e = { id = id, need = qty, have = have, make = math.max(0, qty - have), recipe = sub, other = other, per = per }
+        local e = { id = id, need = qty, have = have, make = math.max(0, qty - have), recipe = sub, other = other, per = per, learn = learn }
         if e.make > 0 and depth < 3 then
             local n = math.ceil(e.make / math.max(1, per))
             for _, g in ipairs(list) do add(g.id, g.per * n, depth + 1) end   -- what it needs comes before it
@@ -1589,6 +1596,8 @@ local function MakeOrderEntry(e)
         local want = e.main and e.need or math.ceil(e.make / math.max(1, r.per))
         PickInGame(r.id)
         CraftNow(r.id, math.max(1, math.min(want, can)), r.name)
+    elseif e.learn then
+        JQ.Print(("You haven't learned %s yet: %s."):format(e.learn.name, JQ.Requests.LearnText(e.learn)))
     elseif JQ.Requests.MakeNow then
         JQ.Requests.MakeNow(e.id, e.make)   -- another profession's: it opens that one
     end
@@ -1597,14 +1606,26 @@ end
 local SKIP_UNDO = 15   -- seconds Undo skip takes back just the last one
 
 -- Plan one guide step (its main craft as the plan's goal), after the confirm box.
-function PlanGuideStep(main, crafts, label)
+function PlanGuideStep(main, crafts, label, upTo)
     local R = JQ.Requests
     if not (main and R and R.PlanFor) then return end
+    local _, prof = Guide()
+    -- the leveling plan (To skill) already has this step's materials: planning it
+    -- again would count them twice and send you back to the auction house
+    local me = JQ.Alts and JQ.Alts.MyName()
+    local covered = me and prof and db.guideTo and db.guideTo[me .. "|" .. prof]
+    local r = covered and R.RequestOf and R.RequestOf(me)
+    local level = prof and (prof .. " leveling (guide)")
+    if r and upTo and covered >= upTo and ((r.uses and r.uses[level]) or (r.plans and r.plans[level])) then
+        JQ.Print(("%s is already in your %s plan (to skill %d): its materials are planned. Plan again with To skill to refresh it."):format(main.name, prof, covered))
+        JQ.Try("professions window: tab", SetTab, "plan")
+        return
+    end
     local list = {}
     for _, g in ipairs(main.reagents) do list[#list + 1] = { id = g.id, per = g.per } end
     local plan = R.PlanConfirm or R.PlanFor
     plan(label, list, crafts, main.name, main.out and { id = main.out, n = crafts * math.max(1, main.per or 1) } or nil, nil,
-        function() JQ.Try("professions window: tab", SetTab, "plan") end)
+        function() JQ.Try("professions window: tab", SetTab, "plan") end, (prof and upTo) and { [prof] = upTo } or nil)
 end
 
 -- The skill Plan to offers first: the next rank's cap above yours, as far as the guide goes.
@@ -1679,15 +1700,20 @@ function PlanGuideTo(target)
     local list = {}
     for _, id in ipairs(order) do list[#list + 1] = { id = id, per = need[id] } end
     local plan = R.PlanConfirm or R.PlanFor
+    local me = JQ.Alts and JQ.Alts.MyName()
+    if me then
+        db.guideTo = db.guideTo or {}
+        db.guideTo[me .. "|" .. prof] = target
+    end
     plan(prof .. " leveling (guide)", list, 1, ("%s to %d"):format(prof, target), nil, nil,
-        function() JQ.Try("professions window: tab", SetTab, "plan") end)
+        function() JQ.Try("professions window: tab", SetTab, "plan") end, { [prof] = target })
 end
 
 -- The next thing to make in an order of work: the first sub-craft still short, then the main craft.
 function NextOrderEntry(order)
     for _, e in ipairs(order or {}) do
         if e.main then return e end
-        if (e.make or 0) > 0 and (e.recipe or e.other) then return e end
+        if (e.make or 0) > 0 and (e.recipe or e.other or e.learn) then return e end
     end
 end
 
@@ -1698,7 +1724,6 @@ function RefreshGuide()
     card.planBtn:Hide()
     card.skipBtn:Hide()
     card.unskipBtn:Hide()
-    card.nextPlanBtn:Hide()
     card.makeNext:Hide()
     card.skillBg:Hide()
     card.skillBar:Hide()
@@ -1710,7 +1735,7 @@ function RefreshGuide()
     local skill = info and info.skillLevel or 0
     win.importBtn.text:SetText(g and "Import again" or "Import from Wowhead")
     card.guide = g
-    win.toLabel:SetShown(g ~= nil)
+    card.planLabel:SetShown(g ~= nil)
     win.toBox:SetShown(g ~= nil)
     win.toBtn:SetShown(g ~= nil)
     if g and not win.toBox:HasFocus() and (win.toBox.guide ~= g or (tonumber(win.toBox:GetText()) or 0) <= skill) then
@@ -1781,7 +1806,7 @@ function RefreshGuide()
         local known = BundledRecipe(prof, step.title)
         if known and #known.reagents > 0 then
             card.planBtn.label = (crafts > 1 and (crafts .. "x ") or "") .. known.name .. " (guide)"
-            card.planBtn.main, card.planBtn.crafts = known, crafts
+            card.planBtn.main, card.planBtn.crafts, card.planBtn.upTo = known, crafts, step.max
             card.planBtn:Show()
         end
         return
@@ -1824,11 +1849,11 @@ function RefreshGuide()
                     local can = r and CanMake(r) or nil
                     local miss = r and Missing(r) or nil
                     row.info:SetText(("|cffffd25aSUB-CRAFT|r   have %d   |cffffffffmake %d|r%s"):format(e.have, e.make,
-                        e.other and "   |cff9e9ea8(another profession)|r"
+                        (e.learn and ("   |cffff9a3c" .. JQ.Requests.LearnText(e.learn) .. "|r")) or e.other and "   |cff9e9ea8(another profession)|r"
                         or (miss and ("   |cffff5a4a" .. MissingText(miss) .. "|r"))
                         or (can and can < 1 and "   |cffff7070mats not in bags|r") or ""))
-                    row.btn.text:SetText(("Make %d"):format(e.make))
-                    row.btn:SetEnabledLook(e.other or (can ~= nil and can > 0 and not miss))
+                    row.btn.text:SetText(e.learn and "Learn" or ("Make %d"):format(e.make))
+                    row.btn:SetEnabledLook(not e.learn and (e.other or (can ~= nil and can > 0 and not miss)))
                     row.btn:Show()
                     row.done:Hide()
                 end
@@ -1838,17 +1863,9 @@ function RefreshGuide()
     end
     if #order > #card.rows then card.hint:SetText(("(%d more: make the window taller)"):format(#order - #card.rows)) end
     card.planBtn.label = (crafts > 1 and (crafts .. "x ") or "") .. main.name .. " (guide)"
-    card.planBtn.main, card.planBtn.crafts = main, crafts
+    card.planBtn.main, card.planBtn.crafts, card.planBtn.upTo = main, crafts, step.max
     card.planBtn:Show()
     card.makeNext:Show()
-    -- the next step: into the same plan, when its recipe is known here
-    local nextMain = nextStep and not nextStep.note and StepRecipe(nextStep, prof)
-    if nextMain and #nextMain.reagents > 0 then
-        local n = StepCrafts(nextStep)
-        card.nextPlanBtn.main, card.nextPlanBtn.crafts = nextMain, n
-        card.nextPlanBtn.label = (n > 1 and (n .. "x ") or "") .. nextMain.name .. " (guide)"
-        card.nextPlanBtn:Show()
-    end
     card.next:SetText(nextStep and ("|cff9e9ea8Next: %d+  %s|r"):format(nextStep.min or 0, tostring(nextStep.title or "")) or "")
 end
 
@@ -2121,36 +2138,6 @@ local function Build()
         GameTooltip:Show()
     end)
     win.importBtn:SetScript("OnLeave", UI.HideTip)
-    -- every step up to a skill you name, as one plan
-    win.toLabel = UI.Text(win.guideHost, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
-    win.toLabel:SetPoint("TOPLEFT", 2, -3)
-    win.toLabel:SetText("To skill")
-    win.toBox = CreateFrame("EditBox", nil, win.guideHost)
-    win.toBox:SetSize(38, 18)
-    win.toBox:SetPoint("LEFT", win.toLabel, "RIGHT", 6, 0)
-    win.toBox:SetAutoFocus(false)
-    win.toBox:SetNumeric(true)
-    win.toBox:SetMaxLetters(3)
-    win.toBox:SetJustifyH("CENTER")
-    UI.SetFont(win.toBox, 11)
-    UI.Fill(win.toBox, 0, 0, 0, 0.5)
-    UI.Border(win.toBox)
-    win.toBtn = UI.Button(win.guideHost, "Plan", 50, 18)
-    win.toBtn:SetPoint("LEFT", win.toBox, "RIGHT", 6, 0)
-    local function planTo()
-        win.toBox:ClearFocus()
-        JQ.Try("professions window: plan the guide to a skill", PlanGuideTo, win.toBox:GetText())
-    end
-    win.toBtn:SetScript("OnClick", planTo)
-    win.toBox:SetScript("OnEnterPressed", planTo)
-    win.toBox:SetScript("OnEscapePressed", win.toBox.ClearFocus)
-    win.toBtn:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Plan to this skill", 1, 1, 1)
-        GameTooltip:AddLine("Adds up the materials of every guide step from your skill to the one in the box, with the guide's \"to be safe\" crafts, into one plan: one bank run, one round of alts, one buy list. Steps you skipped stay out. Planning again replaces it.", 0.8, 0.8, 0.8, true)
-        GameTooltip:Show()
-    end)
-    win.toBtn:SetScript("OnLeave", UI.HideTip)
     local card = UI.Panel(win.guideHost)
     win.guideCard = card
     card:SetPoint("TOPLEFT", 0, -24)
@@ -2222,10 +2209,40 @@ local function Build()
     card.hint:SetPoint("BOTTOMLEFT", 10, 52)
     card.hint:SetPoint("RIGHT", -10, 0)
     card.hint:SetWordWrap(true)
-    card.planBtn = UI.Button(card, "Plan step", 90, 22)
-    card.planBtn:SetPoint("BOTTOMLEFT", 10, 26)
+    -- one row for planning materials: this step, or every step up to a skill
+    card.planLabel = UI.Text(card, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
+    card.planLabel:SetPoint("BOTTOMLEFT", 10, 31)
+    card.planLabel:SetText("Plan mats")
+    card.planBtn = UI.Button(card, "This step", 76, 22)
+    card.planBtn:SetPoint("BOTTOMLEFT", 72, 26)
+    win.toBtn = UI.Button(card, "To skill", 66, 22)
+    win.toBtn:SetPoint("LEFT", card.planBtn, "RIGHT", 6, 0)
+    win.toBox = CreateFrame("EditBox", nil, card)
+    win.toBox:SetSize(40, 22)
+    win.toBox:SetPoint("LEFT", win.toBtn, "RIGHT", 6, 0)
+    win.toBox:SetAutoFocus(false)
+    win.toBox:SetNumeric(true)
+    win.toBox:SetMaxLetters(3)
+    win.toBox:SetJustifyH("CENTER")
+    UI.SetFont(win.toBox, 12)
+    UI.Fill(win.toBox, 0, 0, 0, 0.5)
+    UI.Border(win.toBox)
+    local function planTo()
+        win.toBox:ClearFocus()
+        JQ.Try("professions window: plan the guide to a skill", PlanGuideTo, win.toBox:GetText())
+    end
+    win.toBtn:SetScript("OnClick", planTo)
+    win.toBox:SetScript("OnEnterPressed", planTo)
+    win.toBox:SetScript("OnEscapePressed", win.toBox.ClearFocus)
+    win.toBtn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText("Plan mats to this skill", 1, 1, 1)
+        GameTooltip:AddLine("Adds up the materials of every guide step from your skill to the one in the box, with the guide's \"to be safe\" crafts, into one plan: one bank run, one round of alts, one buy list. Steps you skipped stay out. Planning again replaces it.", 0.8, 0.8, 0.8, true)
+        GameTooltip:Show()
+    end)
+    win.toBtn:SetScript("OnLeave", UI.HideTip)
     card.planBtn:SetScript("OnClick", function(self)
-        JQ.Try("professions window: plan the guide step", PlanGuideStep, self.main, self.crafts, self.label)
+        JQ.Try("professions window: plan the guide step", PlanGuideStep, self.main, self.crafts, self.label, self.upTo)
     end)
     card.planBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -2234,20 +2251,6 @@ local function Build()
         GameTooltip:Show()
     end)
     card.planBtn:SetScript("OnLeave", UI.HideTip)
-    -- the step after this one, into the same plan (one bank run for both)
-    card.nextPlanBtn = UI.Button(card, "Plan it too", 90, 18)
-    card.nextPlanBtn:SetPoint("BOTTOMRIGHT", -10, 6)
-    card.nextPlanBtn:SetScript("OnClick", function(self)
-        JQ.Try("professions window: plan the next guide step", PlanGuideStep, self.main, self.crafts, self.label)
-    end)
-    card.nextPlanBtn:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Plan the next step too", 1, 1, 1)
-        GameTooltip:AddLine("Adds the next step's materials to the plan, so one bank run and one round of alts covers both. Plans add up: what one counts on, the next doesn't count again.", 0.8, 0.8, 0.8, true)
-        GameTooltip:Show()
-    end)
-    card.nextPlanBtn:SetScript("OnLeave", UI.HideTip)
-    card.nextPlanBtn:Hide()
     -- the next thing to make in the order of work, one click at a time
     card.makeNext = UI.Button(card, "Make next", 90, 20)
     card.makeNext:SetPoint("TOPRIGHT", -10, -8)
@@ -2285,9 +2288,8 @@ local function Build()
     card.skillBg:Hide()
     card.skillBar:Hide()
     -- skip the step shown (a recipe you won't make, mats you won't buy), and get skipped ones back
-    card.skipBtn = UI.Button(card, "Skip step", 80, 22)
-    card.skipBtn:SetPoint("LEFT", card.planBtn, "RIGHT", 6, 0)
-    card.skipBtn:SetPoint("BOTTOM", card, "BOTTOM", 0, 26)
+    card.skipBtn = UI.Button(card, "Skip step", 70, 18)
+    card.skipBtn:SetPoint("BOTTOMRIGHT", -10, 5)
     card.skipBtn:SetScript("OnClick", function(self)
         if not (self.key and card.guide) then return end
         Skipped(card.guide, true)[self.key] = true
@@ -2305,8 +2307,8 @@ local function Build()
         GameTooltip:Show()
     end)
     card.skipBtn:SetScript("OnLeave", UI.HideTip)
-    card.unskipBtn = UI.Button(card, "Undo skips", 110, 22)
-    card.unskipBtn:SetPoint("LEFT", card.skipBtn, "RIGHT", 6, 0)
+    card.unskipBtn = UI.Button(card, "Undo skips", 96, 18)
+    card.unskipBtn:SetPoint("RIGHT", card.skipBtn, "LEFT", -6, 0)
     card.unskipBtn:SetScript("OnClick", function()
         if not card.guide then return end
         local last = card.lastSkip
@@ -2321,7 +2323,9 @@ local function Build()
     end)
     card.next = UI.Text(card, 11)
     card.next:SetPoint("BOTTOMLEFT", 10, 8)
-    card.next:SetPoint("RIGHT", card.nextPlanBtn, "LEFT", -6, 0)
+    card.next:SetPoint("RIGHT", card.unskipBtn, "LEFT", -6, 0)
+    card.next:SetWordWrap(false)
+    card.next:SetJustifyH("LEFT")
 
     -- middle: the picked recipe
     local mid = UI.Panel(win)
@@ -2928,7 +2932,7 @@ local function GoalDone(label, id, n)
             SetTab("guide")
             local b = win.guideCard and win.guideCard.planBtn
             if b and b:IsShown() and b.main then
-                PlanGuideStep(b.main, b.crafts, b.label)
+                PlanGuideStep(b.main, b.crafts, b.label, b.upTo)
             else
                 JQ.Print("The guide's next step has nothing to plan here (a recipe to learn, or nothing to craft).")
             end
