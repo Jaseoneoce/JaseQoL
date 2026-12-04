@@ -57,7 +57,7 @@ local QUEST_KEY = "questPlan"
 JQ.AddModule({
     key = QUEST_KEY,
     label = "Plan quest items",
-    description = "The Requests tab lists the items your quests still need (20 Thorium Bar, 10 Rugged Leather...) with a Plan button: the bank run, your alts and the buy list, as for a recipe. Items only a quest drops are left out. Needs Request mats from alts.",
+    description = "The Requests tab lists the items your quests still need (20 Thorium Bar, 10 Rugged Leather...) with a Plan button: the bank run, your alts, what to make and the buy list, as for a recipe. Quest-only and bind on pickup items are left out. Needs Request mats from alts.",
     default = true,
 })
 
@@ -1652,6 +1652,18 @@ local function QuestOnly(id)
     return classID == 12 or bindType == 1 or bindType == 4
 end
 
+-- A material's ID by its name, from the list that comes with JaseTools (for a
+-- quest item this account hasn't seen yet).
+function Learn.MatID(name)
+    if not Learn.matNames then
+        Learn.matNames = {}
+        for _, blob in ipairs(JQ.RECIPE_MATS or {}) do
+            for id, mat in blob:gmatch("(%d+)\t%d*\t([^\n]*)\n") do Learn.matNames[mat:lower()] = tonumber(id) end
+        end
+    end
+    return Learn.matNames[name:lower()]
+end
+
 -- { {quest, items = {{id, total, have}}, unknown = {names}}, ... }: quests with something still to collect
 local function QuestPlanRows()
     if not (JQ.IsEnabled(QUEST_KEY) and JQ.QuestItemObjectives) then return {} end
@@ -1669,10 +1681,14 @@ local function QuestPlanRows()
                 local ok, _, link = pcall(ItemInfoFn, o.name)
                 id = ok and link and tonumber(link:match("item:(%d+)")) or nil
             end
-            -- only what one of your characters can make (bars, potions, gear):
-            -- drops and quest items can't be planned
-            if id and not QuestOnly(id) and MakeRecipe(id, Alts.MyName()) then
+            if not id then id = Learn.MatID(o.name) end
+            -- anything that can change hands: made by one of your characters, held
+            -- by an alt or bought at the auction house. Quest items and bind on
+            -- pickup drops can't be planned.
+            if id and not QuestOnly(id) then
                 q.items[#q.items + 1] = { id = id, total = o.total, have = o.have }
+            elseif not id then
+                q.unknown[#q.unknown + 1] = o.name
             end
         end
     end
@@ -1772,8 +1788,14 @@ local function Rows()
         for _, label in ipairs((plan and plan.recipes) or {}) do planned[label] = true end
         for _, q in ipairs(quests) do
             local parts = {}
+            local cost, priced = 0, 0
             for _, it in ipairs(q.items) do
                 parts[#parts + 1] = ("%d/%d %s"):format(it.have, it.total, ItemName(it.id))
+                local c = CostToBuy(it.id, it.total - it.have)
+                if c then cost, priced = cost + c, priced + 1 end
+            end
+            if priced > 0 then
+                parts[#parts + 1] = ("about %s to buy%s"):format(Money(cost), priced < #q.items and (" (%d without a price)"):format(#q.items - priced) or "")
             end
             add({ text = ("|cffffd25a%s|r  |cff9e9ea8%s|r"):format(q.quest, table.concat(parts, ", ")), indent = true,
                   button = #q.items > 0 and (planned["Quest: " .. q.quest] and "Plan again" or "Plan") or nil,

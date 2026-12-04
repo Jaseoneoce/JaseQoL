@@ -2,6 +2,11 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.20.3 - 2026-12-04
+
+### Fixed
+- **Quest items you can buy were missing from the Requests tab** - **Items your quests need** only listed what one of your characters can craft. It now lists every quest item that can change hands (made, held by an alt or bought at the auction house), each quest with its **Plan** button and what the rest costs to buy when a scan has prices. Quest-only and bind on pickup items are still left out. Common materials are found by name even if this account hasn't seen one yet.
+
 ## v1.20.2 - 2026-12-04
 
 ### Changed
