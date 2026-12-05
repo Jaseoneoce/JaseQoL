@@ -284,8 +284,18 @@ end
 local function MakeBar(i)
     local b = CreateFrame("Button", nil, main)
     b:SetSize(BAR_W, BAR_H - 4)
-    UI.Fill(b, 0, 0, 0, 0.5)
-    UI.Border(b)
+    UI.Fill(b, 0, 0, 0, 0.6)
+    -- A light outline: the shared black UI.Border vanishes against the dark panel.
+    local function edge()
+        local t = b:CreateTexture(nil, "BORDER", nil, 7)
+        t:SetColorTexture(1, 1, 1, 0.45)
+        return t
+    end
+    local et, eb, el, er = edge(), edge(), edge(), edge()
+    et:SetPoint("TOPLEFT"); et:SetPoint("TOPRIGHT"); et:SetHeight(1)
+    eb:SetPoint("BOTTOMLEFT"); eb:SetPoint("BOTTOMRIGHT"); eb:SetHeight(1)
+    el:SetPoint("TOPLEFT"); el:SetPoint("BOTTOMLEFT"); el:SetWidth(1)
+    er:SetPoint("TOPRIGHT"); er:SetPoint("BOTTOMRIGHT"); er:SetWidth(1)
     b.bar = CreateFrame("StatusBar", nil, b)
     b.bar:SetPoint("TOPLEFT", 1, -1)
     b.bar:SetPoint("BOTTOMRIGHT", -1, 1)

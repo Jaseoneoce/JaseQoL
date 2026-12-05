@@ -2,6 +2,14 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.20.4 - 2026-12-06
+
+### Changed
+- **Rep bars are easier to see** - the reputation bars at the bottom of the Hand-in counter have a light outline, so the empty part of each bar stands out from the panel.
+
+### Fixed
+- **Error when ordering a list of things to make** - sorting a character's make list (what is made from what goes first) could throw a Lua error on the Requests tab. It now works.
+
 ## v1.20.3 - 2026-12-04
 
 ### Fixed

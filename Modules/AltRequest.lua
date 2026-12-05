@@ -171,6 +171,7 @@ local goalListeners = {}   -- fn(label, itemID, n): a plan's craft has been made
 local PlanConfirm, CancelPlan, CanUndoCancel, UndoCancel   -- forward (bottom)
 local NextMake, StartChain   -- forward (craft order, with the plan popout)
 local MakeRecipe             -- forward (how an item is made, below)
+local Learn                  -- forward (what can be made or learned, below)
 
 local function Remaining(recipient)
     local r = RequestOf(recipient)
@@ -1040,7 +1041,7 @@ end
 -- reach: true = at any skill; { [profession] = skill } = the skill a leveling
 -- plan takes that profession to; nil = only what its skill allows now.
 -- Returns { n, r = { [reagent] = qty }, prof, skill, name } or nil.
-local Learn = {}
+Learn = {}
 function Learn.Able(id, who, reach)
     if not Learn.byOut then
         Learn.byOut = {}
