@@ -52,9 +52,11 @@ function W.On() return JQ.IsEnabled(KEY) end
 
 local function Secret(v) return issecretvalue ~= nil and issecretvalue(v) or false end
 
-local charKey
+-- The name this character's lists are filed under: its full name from Alt
+-- tracking ("First Last"), else "Name-Realm". Asked afresh each time, never
+-- kept: early in loading Alt tracking doesn't know the name yet, and a name
+-- kept from then filed the session under the wrong one (every list empty).
 local function CharKey()
-    if charKey then return charKey end
     local name = JQ.Alts and JQ.Alts.MyName and JQ.Alts.MyName()
     if type(name) ~= "string" or name == "" then
         local n = UnitName and UnitName("player")
@@ -63,8 +65,7 @@ local function CharKey()
             name = n .. ((type(r) == "string" and not Secret(r)) and ("-" .. r) or "")
         end
     end
-    if type(name) == "string" and name ~= "" then charKey = name end
-    return charKey or "?"
+    return (type(name) == "string" and name ~= "") and name or "?"
 end
 
 -- A wishlist per spec. The spec you're looking at (and that the character
@@ -275,6 +276,20 @@ local function Char()
             end
         end
     end
+    if (db.tidied or 0) < 3 then
+        -- empty records left under a "Name-Realm" name by a session filed
+        -- under the wrong name (see CharKey)
+        db.tidied = 3
+        for k, ch in pairs(db.chars) do
+            if k ~= key and type(k) == "string" and k:find("-", 1, true) then
+                local picks = 0
+                for _, lists in pairs(type(ch) == "table" and ch.specs or {}) do
+                    for _, list in pairs(lists) do picks = picks + #list end
+                end
+                if picks == 0 then db.chars[k] = nil end
+            end
+        end
+    end
     if not c.specs then
         -- a list from before specs: it becomes the first spec's
         local old = {}
@@ -294,6 +309,17 @@ function W.Spec()
     end
     c.spec = specs[1]
     return c.spec
+end
+
+-- The spec you are in right now ("Protection"), or nil when it can't be told
+-- (the Spec swap module reads it; without it the picked spec stands in).
+function W.ActiveSpec()
+    local specs = W.Specs()
+    if #specs < 2 then return specs[1] end
+    local read = JQ.SpecSwap and JQ.SpecSwap.ActiveSpec
+    if not read then return nil end
+    local ok, s = pcall(read, specs)
+    return ok and s or nil
 end
 
 -- A spec's lists (the picked spec's when none is named): { [slot] = { entry, ... } }
@@ -1249,6 +1275,8 @@ end
 -------------------------------------------------------------------------------
 --  Character sheet: what you're wearing that is on the list gets its rank
 --  ("#2") in the corner of its slot, or "BIS" when it's marked best in slot.
+--  Rated against the list of the spec you are in, not the one picked in the
+--  Wishlist window: holy gloves worn as Protection are not Protection's BIS.
 -------------------------------------------------------------------------------
 local SHEET = {
     [1] = "Head", [2] = "Neck", [3] = "Shoulder", [15] = "Back", [5] = "Chest", [9] = "Wrist", [10] = "Hands",
@@ -1259,8 +1287,10 @@ local marks = {}   -- [slot id] = the font string on that slot's button
 local sheetHooked = false
 
 local function UpdateSheet()
-    if not (PaperDollFrame and PaperDollFrame:IsShown() and JaseQoLDB) then return end
+    -- (IsVisible, not IsShown: the sheet counts as shown inside a closed character window)
+    if not (PaperDollFrame and PaperDollFrame:IsVisible() and JaseQoLDB) then return end
     local on = W.On()
+    local spec = W.ActiveSpec() or W.Spec()
     for slotID, name in pairs(SHEET) do
         local btn = _G["Character" .. name .. "Slot"]
         if btn then
@@ -1268,7 +1298,7 @@ local function UpdateSheet()
             if on and GetInventoryItemID then
                 local id = GetInventoryItemID("player", slotID)
                 if type(id) == "number" and not Secret(id) then
-                    local slot, rank, _, e = W.Find(id)
+                    local slot, rank, _, e = W.Find(id, spec)
                     if slot then text = W.Tag(e, rank) end
                 end
             end
@@ -1317,8 +1347,11 @@ end
 local ev = CreateFrame("Frame")
 ev:SetScript("OnEvent", function(_, event, a1)
     HookSheet()
+    -- nothing before login: talent events come while the game is still loading
+    if IsLoggedIn and not IsLoggedIn() then return end
     if event == "PLAYER_LOGIN" then JQ.Try("wishlist: vendor sources", PullSources) end
-    if event == "PLAYER_EQUIPMENT_CHANGED" or event == "PLAYER_LOGIN" then
+    if event == "PLAYER_EQUIPMENT_CHANGED" or event == "PLAYER_LOGIN" or event == "ACTIVE_TALENT_GROUP_CHANGED"
+        or event == "PLAYER_TALENT_UPDATE" then
         JQ.Try("wishlist: character sheet", UpdateSheet)
         return
     end
@@ -1332,7 +1365,8 @@ ev:SetScript("OnEvent", function(_, event, a1)
         JQ.Try("wishlist: loot window", OnLoot)
     end
 end)
-for _, e in ipairs({ "START_LOOT_ROLL", "LOOT_OPENED", "MERCHANT_SHOW", "PLAYER_LOGIN", "PLAYER_EQUIPMENT_CHANGED" }) do pcall(ev.RegisterEvent, ev, e) end
+for _, e in ipairs({ "START_LOOT_ROLL", "LOOT_OPENED", "MERCHANT_SHOW", "PLAYER_LOGIN", "PLAYER_EQUIPMENT_CHANGED",
+    "ACTIVE_TALENT_GROUP_CHANGED", "PLAYER_TALENT_UPDATE" }) do pcall(ev.RegisterEvent, ev, e) end
 W._OnMerchant = OnMerchant
 
 -------------------------------------------------------------------------------

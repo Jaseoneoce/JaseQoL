@@ -550,6 +550,34 @@ JQ.byKey[KEY].onDisable = Disable
 -- any gear set named after it. { name = the set's, items = { [slot ID] = item
 -- ID }, active = that spec group is the one you're in }, or nil.
 JQ.SpecSwap = {}
+
+-- For the loot wishlist: which of these spec names ({ "Holy", "Protection",
+-- ... }) is the spec group you are in. Its leading talent tree's name; else the
+-- gear set picked here for it, when its name says a spec ("Prot" is
+-- Protection). nil when neither tells.
+function JQ.SpecSwap.ActiveSpec(specs)
+    local g = ActiveGroup()
+    local name = GroupInfo(g)
+    if type(name) == "string" then
+        for _, s in ipairs(specs) do
+            if s:lower() == name:lower() then return s end
+        end
+    end
+    if not JQ.IsEnabled(KEY) then return nil end
+    local c = Char()
+    local set = c[g] and c[g].set
+    if type(set) ~= "string" then return nil end
+    set = set:lower()
+    for _, s in ipairs(specs) do
+        if set:find(s:lower(), 1, true) then return s end
+    end
+    if #set >= 3 then
+        for _, s in ipairs(specs) do
+            if s:lower():sub(1, #set) == set then return s end
+        end
+    end
+    return nil
+end
 function JQ.SpecSwap.GearFor(spec)
     local ES = C_EquipmentSet
     if type(spec) ~= "string" or spec == "" or not (ES and ES.GetItemIDs) then return nil end

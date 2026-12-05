@@ -2,6 +2,11 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.20.5 - 2026-12-06
+
+### Fixed
+- **BIS marks on the character sheet were for the wrong spec** - the rating in the corner of each gear slot (BIS, Great, #2...) was read from whichever spec was picked in the Wishlist window, so Holy gloves worn as Protection said BIS. It now uses the list of the spec you are in, and updates when you swap spec. The Wishlist window's own character panel still shows the spec picked at its top.
+
 ## v1.20.4 - 2026-12-06
 
 ### Changed
