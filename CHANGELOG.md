@@ -2,6 +2,15 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.22.0 - 2026-12-07
+
+### New
+- **Mats view in the Market tab** (`/jmarket mats`) - every crafting material you and your alts hold, with what it's worth now, how its price compares with the last 30 days, which way it's heading (change a week) and a hint: sell while it's high, sell soon while it's falling, hold or buy while it's low. Search to look up any material. Price history comes from Auctionator's saved history plus JaseTools' own daily notes.
+- **Sell raw or craft first** - the Mats view's **Craft +** column shows how much more a unit earns made into something by your best known recipe than sold as it is (ore into bars, cloth into bolts...). Hover a material for every recipe that uses it, what each pays a unit, and who knows it.
+
+### Changed
+- **Daily price notes cover every crafting material** - the sales ledger's daily auction price note now includes raw materials too, not just what you craft or have sold, so their price history builds up from now on.
+
 ## v1.21.0 - 2026-12-07
 
 ### New

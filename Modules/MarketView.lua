@@ -11,6 +11,10 @@
 --    Stop     what isn't paying its way, and why.
 --    Items    everything you've posted, with its record.
 --    Log      every post, newest first, and what became of it.
+--    Mats     crafting materials you and your alts hold: worth now, against
+--             the last 30 days, the trend, a sell / hold hint, and what a
+--             unit earns crafted into something (your best known recipe)
+--             against selling it raw (MarketMats.lua).
 --    Summary  income, deposits lost, sell-through, how right the forecasts
 --             have been, and what it has learned about pricing.
 --  Style (Steady / Balanced / Bold) sets how cautious the ranking is;
@@ -34,6 +38,7 @@ local VIEWS = {
     { key = "stop", label = "Stop" },
     { key = "items", label = "Items" },
     { key = "log", label = "Log" },
+    { key = "mats", label = "Mats" },
     { key = "summary", label = "Summary" },
 }
 
@@ -43,6 +48,7 @@ local COLS = {
     test = { who = "Made by", { "Upside/day", 78 }, { "Profit/sale", 78 }, { "Post at", 74 }, { "Sells in", 58 }, { "Chance", 52 }, { "Have", 52 } },
     stop = { who = "Why", { "Sold", 64 }, { "Deposits lost", 86 }, { "Profit", 78 } },
     items = { who = "Last sale", { "Sold", 64 }, { "Sell rate", 62 }, { "Time to sell", 76 }, { "Avg sale", 78 }, { "Profit", 78 }, { "Up now", 52 } },
+    mats = { who = "Hint", { "Trend/wk", 64 }, { "vs 30d", 56 }, { "Now", 70 }, { "Craft +", 70 }, { "Held", 52 }, { "Value", 78 } },
     log = { who = "What happened", { "Qty", 44 }, { "Price each", 78 }, { "Posted", 70 }, { "By", 90 } },
     summary = { who = "" },
 }
@@ -192,6 +198,46 @@ local function LogRows()
     end
     table.sort(out, function(a, b) return a.t > b.t end)
     while #out > 300 do table.remove(out) end
+    return out
+end
+
+-- Crafting materials: price now against their history, and what to do.
+local HINT_COLOUR = { [6] = "ffb040", [5] = "ffd25a", [4] = "ffb040", [3] = "9e9ea8", [2] = "59d959", [1] = "59d959", [0] = "ff7070", [-1] = "6e6e78" }
+local function PctSigned(v)
+    if not v then return Muted("-") end
+    local s = ("%s%d%%"):format(v >= 0 and "+" or "", math.floor(v * 100 + (v >= 0 and 0.5 or -0.5)))
+    if v >= 0.05 then return Green(s) elseif v <= -0.05 then return Red(s) end
+    return s
+end
+local function MatRows()
+    local out = {}
+    for _, r in ipairs(M.MatRows(win.search:Needle())) do
+        local t = r.trend
+        local name, q = M.MatName(r.id)
+        out[#out + 1] = {
+            id = r.id, name = name, q = q, mat = r,
+            who = ("|cff%s%s|r"):format(HINT_COLOUR[t.hintKey] or "9e9ea8", t.hint)
+                .. ((r.gainPct and r.gainPct >= 0.1) and ("  " .. Green("craft: " .. (M.MatName(r.best.out)))) or ""),
+            whoKey = t.hintKey,
+            keys = { t.weekPct, t.vs30, t.now, r.gain, r.held, r.value },
+            cols = {
+                PctSigned(t.weekPct),
+                PctSigned(t.vs30),
+                t.now and Money(t.now) or Muted("-"),
+                r.gain and ((r.gain >= 0 and Green or Red)(Money(math.abs(r.gain)))
+                    .. (r.gainPct and Muted((" %s%d%%"):format(r.gainPct >= 0 and "+" or "-", math.floor(math.abs(r.gainPct) * 100 + 0.5))) or ""))
+                    or Muted("-"),
+                r.held > 0 and tostring(r.held) or Muted("-"),
+                r.value and Money(r.value) or Muted("-"),
+            },
+        }
+    end
+    -- the usual order: what your stock is worth, most first
+    table.sort(out, function(a, b)
+        local x, y = a.mat.value or -1, b.mat.value or -1
+        if x ~= y then return x > y end
+        return a.name < b.name
+    end)
     return out
 end
 
@@ -406,7 +452,53 @@ local function RowEnter(self)
         local ok, e = pcall(M.Evaluate, d.id)
         if ok then ev = e end
     end
-    if d.L then
+    if d.mat then
+        local r, t = d.mat, d.mat.trend
+        local function L2(l, v) GameTooltip:AddDoubleLine(l, v, 0.8, 0.8, 0.8, 1, 1, 1) end
+        GameTooltip:AddLine(" ")
+        L2("Lowest on the AH now", t.now and Money(t.now) or "-")
+        if t.med7 then L2("Middle of the last 7 days", Money(t.med7)) end
+        if t.med30 then L2("Middle of the last 30 days", Money(t.med30)) end
+        if t.lo30 then L2("30-day low / high", Money(t.lo30) .. " / " .. Money(t.hi30)) end
+        if t.weekPct then L2("Trend (last 2 weeks)", PctSigned(t.weekPct) .. " a week") end
+        if t.supplyNow or t.supply30 then
+            L2("Listed now / usual", (t.supplyNow and tostring(t.supplyNow) or "?") .. " / " .. (t.supply30 and tostring(math.floor(t.supply30 + 0.5)) or "?"))
+        end
+        L2("History", ("%d days%s"):format(t.days, t.from ~= "" and (" (" .. t.from .. ")") or ""))
+        if r.held > 0 then L2("You and your alts hold", ("%d (%d on this character)"):format(r.held, r.mine)) end
+        GameTooltip:AddLine(" ")
+        local tips = {
+            [6] = "Above its usual price and no longer climbing: a good time to sell what you don't need.",
+            [5] = "Above its usual price and still climbing: selling now is fine; waiting may get a little more.",
+            [4] = "Falling but not yet cheap: sell what you don't need before it drops further.",
+            [3] = "Close to its usual price.",
+            [2] = "Cheap and recovering: holding should pay; a good time to buy what you'll need.",
+            [1] = "Below its usual price: hold, and buy what you'll need while it's cheap.",
+            [0] = "Already well below its usual price and still dropping: selling now locks in a low price. If you can wait, hold until it turns, or buy what you'll need once it stops falling.",
+            [-1] = "Not enough price history yet: scan the auction house on a few more days.",
+        }
+        GameTooltip:AddLine(tips[t.hintKey] or "", 0.85, 0.85, 0.88, true)
+        -- sell raw, or craft it first
+        local conv, rawNet = M.Conversions(d.id)
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Sell raw or craft first (a unit, after the AH cut)", 1, 0.82, 0.35)
+        L2("Sold as it is", rawNet and Money(rawNet) or "no price")
+        for i, c in ipairs(conv) do
+            if i > 5 then GameTooltip:AddLine(("  and %d more"):format(#conv - 5), 0.62, 0.62, 0.66) break end
+            local who = c.known and (c.makers and c.makers[1] and (JQ.Alts.Display and JQ.Alts.Display(c.makers[1]) or c.makers[1]) or "known")
+                or (c.trainer and "not learned (trainer)" or "not learned (recipe)")
+            local better = rawNet and c.perUnit > rawNet
+            GameTooltip:AddDoubleLine(("%s  |cff9e9ea8%s, %s|r"):format(M.MatName(c.out), c.prof, who),
+                (better and Green or Red)(Money(math.max(0, c.perUnit))) .. (c.perUnit < 0 and Red(" (loss)") or ""),
+                c.known and 0.9 or 0.6, c.known and 0.9 or 0.6, c.known and 0.92 or 0.62)
+        end
+        if #conv == 0 then GameTooltip:AddLine("No priced recipe makes an item from it.", 0.62, 0.62, 0.66, true) end
+        if r.best and r.held > 0 and r.gain and r.gain > 0 then
+            GameTooltip:AddLine(("Crafting all %d into %s: about %s more than selling raw, if it sells (%s up now)."):format(
+                r.held, M.MatName(r.best.out), Money(r.gain * r.held), r.best.listed and tostring(r.best.listed) or "?"), 0.35, 0.85, 0.35, true)
+        end
+        GameTooltip:AddLine("Craft prices: what it's made into at today's lowest price, other materials bought today. Deposits and how fast it sells aren't counted. A guide from past prices, not a forecast.", 0.62, 0.62, 0.66, true)
+    elseif d.L then
         local L = d.L
         GameTooltip:AddLine(" ")
         GameTooltip:AddDoubleLine("Posted", ("%d x %s for %dh by %s"):format(L.q or 0, Money(L.u), L.dur or 48, L.who or "?"), 0.8, 0.8, 0.8, 1, 1, 1)
@@ -534,6 +626,7 @@ local function Refresh()
             else items = StopRows(rec.stop) end
         elseif view == "items" then items = ItemRows()
         elseif view == "log" then items = LogRows()
+        elseif view == "mats" then items = MatRows()
         else items = SummaryRows() end
     end)
     if ok and view ~= "summary" then SortRows(items, view) end
@@ -548,6 +641,7 @@ local function Refresh()
             stop = "Nothing to stop: everything you've posted is paying its way.",
             items = "Nothing posted yet. Post on the auction house and it's recorded here.",
             log = "No posts yet.",
+            mats = "No crafting materials held (as far as JaseTools has seen). Search to look up any material.",
         }
         items = { { text = Muted(empty[view] or "") } }
     end
@@ -565,7 +659,7 @@ local function Build()
     win.viewBtns = {}
     local prev
     for _, v in ipairs(VIEWS) do
-        local b = UI.Button(win, v.label, 74, 22)
+        local b = UI.Button(win, v.label, 64, 22)
         if prev then b:SetPoint("LEFT", prev, "RIGHT", 4, 0) else b:SetPoint("TOPLEFT", 10, -32) end
         b.key = v.key
         b:SetScript("OnClick", function(self) db.view = self.key; Refresh() end)
@@ -574,7 +668,7 @@ local function Build()
     end
     win.search = UI.SearchBox(win, "Search", Refresh)
     win.search:SetPoint("LEFT", prev, "RIGHT", 10, 0)
-    win.search:SetWidth(160)
+    win.search:SetWidth(140)
 
     win.durBtn = UI.Button(win, "", 96, 22)
     win.durBtn:SetPoint("TOPRIGHT", -10, -32)
@@ -633,7 +727,7 @@ local function Build()
         if s and s.col == col then
             if s.desc == s.first then s.desc = not s.desc else db.sort[view] = nil end
         else
-            local first = not (col == "name" or col == "who")   -- numbers: biggest first; words: A-Z
+            local first = not (col == "name" or (col == "who" and view ~= "mats"))   -- numbers: biggest first; words: A-Z
             db.sort[view] = { col = col, desc = first, first = first }
         end
         win.list.offset = 0

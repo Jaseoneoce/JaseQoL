@@ -31,6 +31,7 @@ Modules\AltRequest.lua
 Modules\ProfessionView.lua
 Modules\MarketLedger.lua
 Modules\MarketBrain.lua
+Modules\MarketMats.lua
 Modules\MarketView.lua
 Modules\BoEGuard.lua
 Modules\QuestItemGuard.lua

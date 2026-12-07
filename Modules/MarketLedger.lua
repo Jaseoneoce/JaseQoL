@@ -21,7 +21,7 @@
 --    cancelled  C_AuctionHouse.CancelAuction
 --    bought     "Auction won" invoices (what you paid, for flips)
 --    market     a daily snapshot of the lowest price and how many are listed
---               for every item you can make or have sold (from Mastercraft's
+--               for every item you can make or have sold and every crafting material (from Mastercraft's
 --               or Auctionator's last scan); units that vanish between scans
 --               are counted as the market's own turnover
 --
@@ -41,7 +41,7 @@ local KEY = "salesLedger"
 JQ.AddModule({
     key = KEY,
     label = "Sales ledger and craft advisor",
-    description = "Records every auction you post and what became of it: sold (and how long it took), expired, cancelled, the money from the sale mail and the deposit lost. From that it learns what really sells and recommends what to craft for steady gold: the Market tab (/jmarket). Also keeps a daily note of auction prices and how many are listed for what you can make.",
+    description = "Records every auction you post and what became of it: sold (and how long it took), expired, cancelled, the money from the sale mail and the deposit lost. From that it learns what really sells and recommends what to craft for steady gold: the Market tab (/jmarket). Also keeps a daily note of auction prices and how many are listed for what you can make and every crafting material (the Mats view: price trends and sell raw or craft first).",
     default = true,
 })
 
@@ -601,6 +601,8 @@ function M.Watched()
     local ids = {}
     for out in pairs((JaseQoLDB and JaseQoLDB.recipeIndex) or {}) do ids[out] = true end
     for _, L in pairs(M.Book().listings) do if L.id then ids[L.id] = true end end
+    -- every crafting material too, for the Mats view's price trends (MarketMats.lua)
+    for id in pairs(M.MatIDs and M.MatIDs() or {}) do ids[id] = true end
     return ids
 end
 
