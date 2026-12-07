@@ -1714,6 +1714,9 @@ local function Rows()
     local function add(r) rows[#rows + 1] = r end
     local me = Alts.MyName()
 
+    -- A recipe being priced (the search box): what it was looked up for, so first.
+    JQ.Try("requests: recipe prices", Learn.PriceRows, add)
+
     -- Jobs for this character first: that's what to do right now.
     local jobs = MyJobs()
     if #jobs > 0 then
@@ -1919,6 +1922,7 @@ local function Rows()
         end
     end
     if #rows == 0 then
+        add({ text = "Type a recipe in the box above to price its materials.", muted = true })
         add({ text = "No requests. Open a profession window, pick a recipe and press Request, or carry a waylaid crate.", muted = true })
     end
     return rows
@@ -2005,8 +2009,35 @@ local function Build()
     win.status = UI.Text(win, 11, 1, 0.82, 0.2)
     win.status:SetPoint("TOPLEFT", 12, -34)
     win.status:SetPoint("RIGHT", win.fillSpot, "LEFT", -8, 0)
+    -- price a recipe: its name (part of it) and how many crafts
+    win.find = UI.SearchBox(win, "Price a recipe: its name (Revelation, Thorium Bar...)", function()
+        Learn.priceFind.pick = nil
+        win:Refresh()
+    end)
+    win.find:SetPoint("TOPLEFT", 10, -54)
+    win.find:SetWidth(340)
+    win.count = CreateFrame("EditBox", nil, win)
+    win.count:SetSize(44, 20)
+    win.count:SetAutoFocus(false)
+    win.count:SetNumeric(true)
+    win.count:SetMaxLetters(4)
+    win.count:SetJustifyH("CENTER")
+    UI.SetFont(win.count, 12)
+    UI.Fill(win.count, 0, 0, 0, 0.5)
+    UI.Border(win.count)
+    win.count:SetText("1")
+    win.count:SetPoint("LEFT", win.find, "RIGHT", 6, 0)
+    win.count:SetScript("OnEnterPressed", win.count.ClearFocus)
+    win.count:SetScript("OnEscapePressed", win.count.ClearFocus)
+    win.count:SetScript("OnTextChanged", function(_, user)
+        if user then win:Refresh() end
+    end)
+    local craftsLabel = UI.Text(win, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
+    craftsLabel:SetPoint("LEFT", win.count, "RIGHT", 6, 0)
+    craftsLabel:SetText("crafts")
+    Learn.priceFind.box, Learn.priceFind.countBox = win.find, win.count
     local panel = UI.Panel(win)
-    panel:SetPoint("TOPLEFT", 10, -54)
+    panel:SetPoint("TOPLEFT", 10, -80)
     panel:SetPoint("BOTTOMRIGHT", -10, 10)
     win.list = UI.List(panel, ROW_H, function(L)
         local row = CreateFrame("Button", nil, L)
@@ -3389,6 +3420,183 @@ local function HaveAndAlts(id, who)
     end
     return have, alts
 end
+
+-------------------------------------------------------------------------------
+--  Price a recipe: type any profession recipe (learned or not, any profession,
+--  enchants too) in the Requests tab and see what its materials cost by the
+--  last auction scan, what you and your alts already hold, and a Plan button.
+-------------------------------------------------------------------------------
+do
+local priceFind = { pick = nil }
+Learn.priceFind = priceFind
+
+local allRecipes, matNames
+local function AllRecipes()
+    if allRecipes then return allRecipes end
+    allRecipes = {}
+    for _, blob in ipairs(JQ.TRADE_RECIPES or {}) do
+        for prof, name, out, n, skill, trainer, mats in blob:gmatch("([^\t\n]*)\t([^\t\n]*)\t(%d+)\t(%d+)\t(%d+)\t(%d)\t([^\n]*)\n") do
+            local e = { prof = prof, name = name, out = tonumber(out), n = math.max(1, tonumber(n) or 1),
+                        skill = tonumber(skill) or 0, trainer = trainer == "1", mats = {} }
+            for rid, q in mats:gmatch("(%d+):(%d+)") do e.mats[#e.mats + 1] = { id = tonumber(rid), q = tonumber(q) } end
+            if #e.mats > 0 then allRecipes[#allRecipes + 1] = e end
+        end
+    end
+    table.sort(allRecipes, function(a, b)
+        if a.name ~= b.name then return a.name < b.name end
+        return a.prof < b.prof
+    end)
+    return allRecipes
+end
+
+-- A material's name: live item info, else the list that comes with JaseTools.
+local function MatName(id)
+    local name, q = UI.ItemNameQuality(id)
+    if name:sub(1, 5) ~= "item:" then return name, q end
+    if not matNames then
+        matNames = {}
+        for _, blob in ipairs(JQ.RECIPE_MATS or {}) do
+            for mid, mq, mat in blob:gmatch("(%d+)\t(%d*)\t([^\n]*)\n") do matNames[tonumber(mid)] = { mat, tonumber(mq) or 1 } end
+        end
+    end
+    local m = matNames[id]
+    if m then return m[1], m[2] end
+    return name, q
+end
+
+local function MatText(id, n)
+    local name, q = MatName(id)
+    local r, g, b = UI.QualityColor(q)
+    return ("%d |cff%02x%02x%02x%s|r"):format(n, r * 255, g * 255, b * 255, name)
+end
+
+-- What making qty of a material from its own materials costs (by a trainer
+-- recipe that makes it), or nil: cost, recipe.
+local function MakeCost(id, qty)
+    Learn.Able(0)   -- builds Learn.byOut
+    local best, bestRec
+    for _, rec in ipairs((Learn.byOut or {})[id] or {}) do
+        local crafts = math.ceil(qty / rec.n)
+        local total, ok = 0, true
+        for rid, q in pairs(rec.r) do
+            if not IsVendor(rid) then
+                local c = CostToBuy(rid, crafts * q)
+                if not c then ok = false; break end
+                total = total + c
+            end
+        end
+        if ok and (not best or total < best) then best, bestRec = total, rec end
+    end
+    return best, bestRec
+end
+
+local function Crafts()
+    local n = tonumber(priceFind.countBox and priceFind.countBox:GetText() or "") or 1
+    return math.max(1, math.min(n, 9999))
+end
+
+local function PriceMatches(needle)
+    local out = {}
+    for _, e in ipairs(AllRecipes()) do
+        if e.name:lower():find(needle, 1, true) then out[#out + 1] = e end
+    end
+    return out
+end
+
+-- One material of n crafts: the cheaper of buying it and making it.
+-- Returns cost (nil: no price), text, source.
+local function MatPrice(id, qty)
+    if IsVendor(id) then return 0, "  |cff9e9ea8vendor|r" end
+    local c, enough, src, age = CostToBuy(id, qty)
+    local mk, rec = MakeCost(id, qty)
+    local from = src and FromScan(src, age)
+    if c and mk and mk < c then
+        return mk, ("  |cffffffff%s|r  |cff60d060or make for %s (%s)|r"):format(Money(c), Money(mk), rec.prof), from
+    elseif c then
+        return c, ("  |cffffffff%s|r%s"):format(Money(c), enough == false and "  |cffff9050(fewer listed)|r" or ""), from
+    elseif mk then
+        return mk, ("  |cff60d060make for %s (%s)|r"):format(Money(mk), rec.prof), from
+    end
+    return nil, "  |cffff7070no price yet|r", from
+end
+
+local function RecipeCost(e, n)
+    local total, unpriced = 0, 0
+    for _, m in ipairs(e.mats) do
+        local c = MatPrice(m.id, m.q * n)
+        if c then total = total + c else unpriced = unpriced + 1 end
+    end
+    return total, unpriced
+end
+
+local MAX_MATCHES = 12
+
+function Learn.PriceRows(add)
+    local box = priceFind.box
+    local needle = box and box:Needle() or ""
+    if #needle < 3 then return end
+    local matches = PriceMatches(needle)
+    local n = Crafts()
+    add({ head = "Recipe prices" })
+    if #matches == 0 then
+        add({ text = "No recipe has \"" .. needle .. "\" in its name.", muted = true, indent = true })
+        return
+    end
+    local pick
+    for _, e in ipairs(matches) do
+        if priceFind.pick == e or e.name:lower() == needle then pick = pick or e end
+    end
+    if #matches == 1 then pick = matches[1] end
+
+    if not pick then
+        for i, e in ipairs(matches) do
+            if i > MAX_MATCHES then
+                add({ text = ("and %d more: type more of the name"):format(#matches - MAX_MATCHES), muted = true, indent = true })
+                break
+            end
+            local total, unpriced = RecipeCost(e, n)
+            add({ icon = e.out > 0 and e.out or nil, indent = true,
+                  text = ("%s  |cff9e9ea8%s %d - %s|r"):format(e.name, e.prof, e.skill,
+                      total > 0 and (("about %s"):format(Money(total)) .. (unpriced > 0 and (", %d unpriced"):format(unpriced) or "")) or "no prices yet"),
+                  button = "Price", enabled = true, action = function() priceFind.pick = e end })
+        end
+        return
+    end
+
+    local e = pick
+    add({ icon = e.out > 0 and e.out or nil, indent = true,
+          text = ("|cffffd25a%s|r  |cff9e9ea8%s %d, %s%s|r"):format(e.name, e.prof, e.skill,
+              e.trainer and "from a trainer" or "from a recipe or pattern",
+              n > 1 and (" - for " .. n .. " crafts") or ""),
+          button = #matches > 1 and "Back to list" or nil, enabled = true,
+          action = #matches > 1 and function() priceFind.pick = nil end or nil })
+    local total, unpriced, from = 0, 0, nil
+    local list = {}
+    for _, m in ipairs(e.mats) do
+        local qty = m.q * n
+        list[#list + 1] = { id = m.id, per = m.q }
+        local have, alts = HaveAndAlts(m.id)
+        local c, priceText, src = MatPrice(m.id, qty)
+        if c then total = total + c else unpriced = unpriced + 1 end
+        from = from or src
+        add({ icon = m.id, itemID = m.id, indent = true,
+              text = MatText(m.id, qty) .. priceText .. ("  |cff9e9ea8you %d, alts %d|r"):format(have, alts) })
+    end
+    add({ indent = true,
+          text = (total > 0 and ("About |cffffffff%s|r for it all"):format(Money(total)) or "No prices yet")
+              .. (unpriced > 0 and total > 0 and (", %d without a price"):format(unpriced) or "")
+              .. (from and ("  |cff9e9ea8(prices: %s)|r"):format(from) or ""),
+          button = "Plan", enabled = true,
+          action = function()
+              PlanConfirm("Recipe: " .. e.name, list, n, e.name, nil, nil, function()
+                  if win and win:IsShown() then win:Refresh() end
+              end)
+          end })
+    if total == 0 and unpriced > 0 then
+        add({ text = "Scan the auction house with Mastercraft or Auctionator to get prices.", muted = true, indent = true })
+    end
+end
+end -- price a recipe
 
 -------------------------------------------------------------------------------
 --  Vendor items (never requested) and the recipe index (for drill-down)

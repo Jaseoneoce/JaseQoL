@@ -2,6 +2,14 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.21.0 - 2026-12-07
+
+### New
+- **Price a recipe** - the Requests tab has a search box at the top: type any profession recipe (learned or not, enchants too, e.g. "Revelation") and a craft count to see each material with its auction price, whether making it yourself is cheaper, what you and your alts already hold, and the total. A **Plan** button turns it into a plan (bank run, alts, buy list).
+
+### Changed
+- **Wishlist in the dungeon tracker hides killed bosses** - bosses you have already killed this run drop off the list under the boss tracker, so it only shows what you can still get.
+
 ## v1.20.5 - 2026-12-06
 
 ### Fixed

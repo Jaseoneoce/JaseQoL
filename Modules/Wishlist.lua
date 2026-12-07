@@ -1492,8 +1492,9 @@ local function UpdateTrackPanel()
                 if it.bis then bis = true end
             end
         end
-        if #need > 0 then
-            rows[#rows + 1] = { name = b.name, items = need, dead = killed[b.name] }
+        -- bosses already down this run are left out: nothing more to get from them
+        if #need > 0 and not killed[b.name] then
+            rows[#rows + 1] = { name = b.name, items = need }
             local f = portrait[b.name]
             if f then
                 if not f.jqWish then
@@ -1541,8 +1542,8 @@ local function UpdateTrackPanel()
         y = y + 14
     end
     for _, r in ipairs(rows) do
-        local alpha = r.dead and 0.45 or 1
-        put((r.dead and "|cff9e9ea8" or "|cffffffff") .. r.name .. (r.dead and "  (killed)" or "") .. "|r", 0, nil, alpha)
+        local alpha = 1
+        put("|cffffffff" .. r.name .. "|r", 0, nil, alpha)
         for _, it in ipairs(r.items) do
             local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[it.q or 1]
             put(it.tag .. " " .. ((c and c.hex) or "|cffffffff") .. tostring(it.name) .. "|r"
