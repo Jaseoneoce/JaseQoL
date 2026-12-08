@@ -49,6 +49,8 @@ local K_MU = 1.5
 local MARKET_SHARE = 0.3        -- of the market's turnover you'd get as cheapest
 local DEFAULT_CUT = 0.05
 local PROVEN = 3                -- units sold before an item counts as proven
+local TEST_DAYS = 4             -- scanned days an untested item must have been seen on
+local TEST_CAP = 1.25           -- an untested item is judged at no more than this x its usual price
 
 local STYLE = {
     steady   = { z = 1.28, risk = 1.0, label = "Steady" },
@@ -68,7 +70,10 @@ local BUCKETS = {
     { max = 99,   prior = 0.25, label = "15%+ over" },
 }
 M.BUCKETS = BUCKETS
-local TRY_RATIOS = { 0.93, 0.97, 1.0, 1.04, 1.1 }
+-- (never under the lowest: at the same price the auction house sells the
+-- oldest listing first, so matching is enough and undercutting only pushes
+-- the price down)
+local TRY_RATIOS = { 1.0, 1.04, 1.1 }
 
 local function Bucket(r)
     for i, bk in ipairs(BUCKETS) do if r <= bk.max then return i end end
@@ -98,18 +103,26 @@ local function Weight(t, now) return 0.5 ^ (math.max(0, now - (t or now)) / DAY 
 
 -------------------------------------------------------------------------------
 --  Cost to make one: each material bought or made from its own materials
---  (two levels down), whichever is cheaper. Vendor materials count nothing.
+--  (three levels down), whichever is cheaper. A material made several a craft
+--  is charged for the part used, not a whole batch. Vendor materials count
+--  nothing.
 -------------------------------------------------------------------------------
 local costCache, costStamp = {}, 0
 local function BestCost(id, qty, depth, seen)
     local R = JQ.Requests
     if R and R.IsVendor and R.IsVendor(id) then return 0, true end
     local buy = JQ.CostToBuy and JQ.CostToBuy(id, qty) or nil
+    -- a lowball listing won't supply a run of crafts: cost it at the usual price
+    if buy and M.RobustNow then
+        local fair, low = M.RobustNow(id)
+        if low and fair then buy = math.max(buy, fair * qty) end
+    end
     local rec = JaseQoLDB.recipeIndex and JaseQoLDB.recipeIndex[id]
     local make
-    if depth < 2 and type(rec) == "table" and rec.r and not seen[id] then
+    if depth < 4 and type(rec) == "table" and rec.r and not seen[id] then
         seen[id] = true
-        local crafts = math.ceil(qty / math.max(1, rec.n or 1))
+        local per = math.max(1, rec.n or 1)
+        local crafts = math.ceil(qty / per)
         local total = 0
         for rid, q in pairs(rec.r) do
             local c = BestCost(rid, q * crafts, depth + 1, seen)
@@ -117,10 +130,23 @@ local function BestCost(id, qty, depth, seen)
             total = total + c
         end
         seen[id] = nil
-        make = total
+        -- the part of the batches this many units use (the rest is left over to use or sell)
+        make = total and total * qty / (crafts * per) or nil
     end
     if buy and make then return math.min(buy, make), true end
     return buy or make, (buy or make) ~= nil
+end
+
+-- What one unit of a recipe costs to make: r = { [material] = qty }, per = made a craft.
+-- For recipes that aren't on record (not learned yet). nil when a material has no price.
+function M.RecipeCost(r, per, out)
+    local total = 0
+    for rid, q in pairs(r) do
+        local c = BestCost(rid, q, 1, { [out or 0] = true })
+        if not c then return nil end
+        total = total + c
+    end
+    return total / math.max(1, per or 1)
 end
 
 -- cost of one unit (copper) or nil, and whether it came from the recipe
@@ -278,8 +304,11 @@ function M.Stats()
                 -- grading the forecast made when it was posted
                 -- (the bias is learned against the raw forecast, before any
                 -- correction, so the correction doesn't feed on itself)
-                if L.st == "done" and L.pP and (L.q or 0) > 0 then
-                    local o = sold / L.q
+                -- (cancelled units never had the listing's full time, so they
+                -- are left out rather than counted as not sold)
+                local graded = (L.q or 0) - (L.can or 0)
+                if L.st == "done" and L.pP and graded > 0 then
+                    local o = math.min(1, sold / graded)
                     local raw = L.pR or L.pP
                     local _, c2 = Category(id)
                     local cc = cal.c[c2] or { n = 0, err = 0 }
@@ -398,30 +427,102 @@ function M.MarketShape(id)
     end
     out.medianN = Median(counts)
     out.n = s.ln
-    if days >= 2 then out.turnover = drops / days end
+    -- (only when the scans kept counts: with none, nothing can be seen to leave,
+    -- and "0 a day" would read as "nobody buys it" for every item)
+    if days >= 2 and #counts >= 2 then out.turnover = drops / days end
+    -- measured between scans a few hours apart, with expiries taken out: that
+    -- is the figure to trust once there is one (MarketLedger.lua, ScanDemand)
+    local sd = M.ScanDemand and M.ScanDemand(id)
+    if sd then out.turnover, out.measured = sd.day, sd end
     return out
 end
 
 -------------------------------------------------------------------------------
 --  Evaluating an item
 -------------------------------------------------------------------------------
--- What a deposit costs per unit per hour listed: the item's own, else its
--- type's, else a guess from the vendor price (15% per 12 h).
-local function DepositPerHour(id, st, it)
-    if it and it.depU > 0 then return it.depPaid / it.depU end
+-- What the deposit on one unit listed D hours is, and where the figure is
+-- from: "game" (the auction house itself worked it out for this length:
+-- MarketSell.lua asks it for what is in your bags), "yours" (deposits you
+-- paid on this item, by the hour), "type" (the same for its type of item),
+-- or "guess" (15% of the vendor price per 12 hours: only when nothing better
+-- is known, and the working says so).
+local function Deposit(id, st, it, D)
+    local g = M.GameDeposit and M.GameDeposit(id, D)
+    if g then return g, "game" end
+    if it and it.depU > 0 then return it.depPaid / it.depU * D, "yours" end
     local s = it and st.sub[it.c2]
-    if s and s.depU > 0 then return s.depPaid / s.depU end
+    if s and s.depU > 0 then return s.depPaid / s.depU * D, "type" end
     local vendor = GetItemInfo and select(11, GetItemInfo(id))
-    if type(vendor) == "number" and vendor > 0 then return vendor * 0.15 / 12 end
-    return 0
+    if type(vendor) == "number" and vendor > 0 then return vendor * 0.15 / 12 * D, "guess" end
+    return 0, "guess"
+end
+
+-- The deposit on one unit of id listed `hours` long -> copper, where from (see Deposit).
+function M.DepositFor(id, hours)
+    local st = M.Stats()
+    return Deposit(id, st, st.items[id], hours or M.Settings().dur or 24)
+end
+
+-- The listing length to post id at: the shortest of the game's lengths that
+-- covers how long yours usually take to sell (three in four of your sales of
+-- it were inside this), so no more deposit is paid than needed.
+-- -> hours, the usual time to sell (hours); nil when you haven't sold it
+-- three times yet.
+function M.PostLength(id)
+    local it = M.Stats().items[id]
+    local h = it and it.hours
+    if type(h) ~= "table" or #h < 3 then return nil end
+    local c = {}
+    for i, v in ipairs(h) do c[i] = v end
+    table.sort(c)
+    local usual = c[math.ceil(#c * 0.75)]
+    local lengths = M.DurHours and M.DurHours() or { 12, 24, 48 }
+    for _, len in ipairs(lengths) do
+        if len >= usual then return len, usual end
+    end
+    return lengths[#lengths], usual
+end
+
+-- How sure a suggestion is, as data: key, label, rank (higher is surer), colour.
+--   proven        you have sold it yourself, several times
+--   measured      the scans have MEASURED it selling (scans hours apart)
+--   seen leaving  the listed count falls from day to day: sales, but
+--                 listings running out too
+--   guess         nothing to see either way: price history alone
+--   none sold     measured, and nothing sold between scans
+local CONF = {
+    proven = { "proven", 4, "59d959" },
+    measured = { "measured selling", 3, "4fc3f7" },
+    seen = { "seen leaving", 2, "ffb040" },
+    guess = { "guess", 1, "9e9ea8" },
+    none = { "none sold", 0, "ff7070" },
+}
+function M.Confidence(id, ev)
+    local key = "guess"
+    if ev and ev.proven then
+        key = "proven"
+    else
+        local t = M.MatTrend and id and M.MatTrend(id) or {}
+        if t.sellScans then key = (t.sellDay or 0) > 0 and "measured" or "none"
+        elseif (t.sellDay or 0) > 0 then key = "seen" end
+    end
+    local c = CONF[key]
+    return key, c[1], c[2], c[3]
+end
+-- The same as a short coloured tag for a row.
+function M.ConfidenceTag(id, ev)
+    local _, label, _, hex = M.Confidence(id, ev)
+    return ("|cff%s%s|r"):format(hex, label)
 end
 
 local function RoundPrice(id, p)
+    -- always rounded UP: rounding down would land under the lowest listing,
+    -- which is an undercut
     if MaxStack(id) <= 1 then
         -- WoW Forever won't post single items with copper in the price
-        return math.max(100, math.floor(p / 100 + 0.5) * 100)
+        return math.max(100, math.ceil(p / 100 - 0.0001) * 100)
     end
-    return math.max(1, math.floor(p + 0.5))
+    return math.max(1, math.ceil(p - 0.0001))
 end
 
 -- ev = { price, ref, p, hours, net, cost, profitU, depLoss, mu, gpd (for the
@@ -437,6 +538,13 @@ function M.Evaluate(id, opts)
     local parent = st.sub[c2] or st.cats[c1] or st.G
     local shape = M.MarketShape(id)
     local mkt, listed, scanT = M.MarketNow(id)
+    -- one listing far under the last days' prices is a lowball, not the market:
+    -- price against what it usually goes for (it sells once the lowball is gone)
+    local lowball
+    if mkt and M.RobustNow then
+        local fair, low = M.RobustNow(id)
+        if low and fair then lowball, mkt = mkt, fair end
+    end
     local ev = { id = id, flags = {}, why = {}, market = mkt, listed = listed, scanT = scanT, shape = shape, item = it }
 
     -- reference price: the market's lowest now, else what it has sold for
@@ -472,12 +580,17 @@ function M.Evaluate(id, opts)
     bias = bias * K_LAMBDA / (S + K_LAMBDA)
     ev.bias = bias
 
-    local cost = M.UnitCost(id)
+    if lowball then
+        ev.flags.lowball = true
+        ev.why[#ev.why + 1] = ("lowest listing (%s) is a lowball: priced against the last days"):format(M.Money(lowball))
+    end
+    local cost = opts.cost or M.UnitCost(id)
     if not cost and it and it.profitU > 0 then cost = (it.net - it.profit) / it.profitU end
     ev.cost = cost
     if not cost then ev.flags.noCost = true end
     local cut = st.cut or DEFAULT_CUT
-    local depH = DepositPerHour(id, st, it)
+    local depU, depFrom = Deposit(id, st, it, D)
+    ev.depFrom = depFrom
 
     -- market shape: price jumping about, supply piling up, price sliding
     local riskF = 1
@@ -489,19 +602,21 @@ function M.Evaluate(id, opts)
     end
     local trendF = 1
     if shape.trend and shape.trend < 0.97 then
-        trendF = 1 - (1 - shape.trend) * style.risk
+        -- a sliding price is a risk to the gold a day, not a reason to post
+        -- under the lowest (that used to score as "undercut: sells faster")
+        riskF = riskF * (1 - (1 - shape.trend) * style.risk)
         ev.flags.falling = true
     elseif shape.trend and shape.trend > 1.05 then
         ev.flags.rising = true
     end
 
     local function at(ratio, price)
-        price = price or RoundPrice(id, ref * ratio * trendF)
+        price = price or RoundPrice(id, ref * ratio)
         local m = st.mult[Bucket(price / (mkt or ref))] / mBar
         local lam = lambda * m
         local function p(l) return Clamp(1 - math.exp(-l * D) + bias, 0.02, 0.99) end
         local pMean, pLow, pHigh = p(lam), p(lam * lowF), p(lam * highF)
-        local dep = depH * D
+        local dep = depU
         local net = price * (1 - cut)
         local function profit(pp) return net - (cost or 0) - dep * (1 / pp - 1) end
         local u = mu * m
@@ -612,11 +727,34 @@ function M.Recommend()
         local makers, mine = Makers(rec)
         if not stopped[id] and #makers > 0 then
             local ev = M.Evaluate(id)
+            -- not sold by you yet: how long the scans have seen it, whether any
+            -- leave the auction house, and its usual price. One silly-high
+            -- listing of something nobody buys is not what it would sell for,
+            -- so it is judged at no more than its usual price (the price to
+            -- post at stays the lowest listing, matched: never under it).
+            local seen, sellDay
+            if not ev.noPrice and not ev.proven and M.MatTrend then
+                local t = M.MatTrend(id)
+                seen, sellDay = math.max(t.days or 0, ev.shape and ev.shape.days or 0), t.sellDay
+                if t.med30 and ev.ref and ev.ref > t.med30 * TEST_CAP then
+                    local ok, capped = pcall(M.Evaluate, id, { price = RoundPrice(id, t.med30) })
+                    if ok and capped and not capped.noPrice then
+                        capped.judged, capped.price, capped.ratio = capped.price, ev.price, ev.ratio
+                        ev = capped
+                    end
+                end
+            end
             if not ev.noPrice then
                 ev.makers, ev.mine, ev.per = makers, mine, math.max(1, rec.n or 1)
+                ev.seenDays, ev.sellDay = seen, sellDay
+                -- nobody sells more a day than the whole market is seen to take:
+                -- an untested item's upside is held to that
+                if not ev.proven and (sellDay or 0) > 0 and (ev.profitU or 0) > 0 and ev.gpdHigh then
+                    ev.gpdHigh = math.min(ev.gpdHigh, ev.profitU * sellDay)
+                end
                 local have, listed = M.Stock(id)
                 ev.have, ev.listedMine = have, listed
-                if ev.proven and ev.gpd > 0 and ev.profitU > 0 then
+                if ev.proven and ev.gpd > 0 and ev.profitU > 0 and not ev.flags.noCost then
                     -- one listing period's worth, but no more than a step past
                     -- what you've already had up at once and seen sell: it
                     -- scales up as the market proves it takes more
@@ -630,8 +768,12 @@ function M.Recommend()
                     ev.toMake = math.max(0, ev.target - have - listed)
                     ev.crafts = math.ceil(ev.toMake / ev.per)
                     make[#make + 1] = ev
-                elseif not ev.proven and ev.profitU > 0 and ev.pHigh > 0.08 and not ev.flags.noCost then
-                    -- a small test
+                elseif not ev.proven and ev.profitU > 0 and ev.pHigh > 0.08 and not ev.flags.noCost
+                    and (seen or 0) >= TEST_DAYS
+                    and ((sellDay or 0) > 0 or (sellDay == nil and (ev.listed or 0) >= 2)) then
+                    -- a small test: only for something the scans have seen on
+                    -- several days, and that is seen to sell (or, when the scans
+                    -- kept no counts, that at least two people are selling)
                     ev.target = 2
                     ev.toMake = math.max(0, 2 - have - listed)
                     ev.crafts = math.ceil(ev.toMake / ev.per)
@@ -641,11 +783,86 @@ function M.Recommend()
         end
     end
     table.sort(make, function(a, b) return a.gpd > b.gpd end)
-    table.sort(test, function(a, b) return a.gpdHigh > b.gpdHigh end)
+    -- (the ones seen to sell first: they are the safer tests)
+    table.sort(test, function(a, b)
+        local x, y = (a.sellDay or 0) > 0, (b.sellDay or 0) > 0
+        if x ~= y then return x end
+        return a.gpdHigh > b.gpdHigh
+    end)
     table.sort(stop, function(a, b) return a.stopScore > b.stopScore end)
     recCache = { make = make, test = test, stop = stop }
     recVersion, recStamp, recStyle = M.version, now, set.style .. set.dur
     return recCache
+end
+
+-- Where the ones you hold are: { {who, n} }, this character first.
+function M.StockWhere(id)
+    local out, me = {}, M.Me()
+    local Alts = JQ.Alts
+    if not (Alts and Alts.List and Alts.Count) then return out end
+    for _, e in ipairs(Alts.List(true) or {}) do
+        local n = Alts.Count(e.data, id) or 0
+        if n > 0 then out[#out + 1] = { who = e.name, n = n } end
+    end
+    table.sort(out, function(a, b)
+        if (a.who == me) ~= (b.who == me) then return a.who == me end
+        return a.n > b.n
+    end)
+    return out
+end
+
+-- The evidence behind a suggestion, short enough for a row: your own sales
+-- when there are some, else what the scans show of the market.
+function M.EvidenceText(ev)
+    local it = ev and ev.item
+    local done = it and (it.soldN + it.expN + it.canN) or 0
+    if it and it.soldN > 0 then return ("you sold %d of %d"):format(it.soldN, done) end
+    local bits = {}
+    if ev and ev.listed then bits[#bits + 1] = ev.listed .. " listed" end
+    local d = ev and ev.id and M.DemandText and M.DemandText(ev.id)
+    bits[#bits + 1] = d or "no sales data yet"
+    return table.concat(bits, ", ")
+end
+
+-- One plain line for a recipe being priced elsewhere (the Plans page):
+-- what the made item sells for and what a craft clears. cost = what one
+-- craft's materials cost (copper, or nil), per = how many a craft makes
+-- (default: the recipe on record, else 1). nil when it has no auction price.
+function M.PriceLine(id, cost, per)
+    if not (M.On() and id) then return nil end
+    local ok, price, listed = pcall(M.MarketNow, id)
+    if not ok then return nil end
+    if price and M.RobustNow then price = (M.RobustNow(id)) or price end
+    if type(price) ~= "number" or price <= 0 then return nil end
+    -- one silly-high listing isn't what it sells for: no more than its usual price
+    local usual = false
+    local t = M.MatTrend and M.MatTrend(id)
+    if t and t.med30 and price > t.med30 * TEST_CAP then price, usual = t.med30, true end
+    local rec = JaseQoLDB.recipeIndex and JaseQoLDB.recipeIndex[id]
+    per = math.max(1, tonumber(per) or (type(rec) == "table" and rec.n) or 1)
+    local cut = M.Book().cut or DEFAULT_CUT
+    local it = M.Stats().items[id]
+    local sold = it and it.soldN or 0
+    local sellDay = M.Demand and M.Demand(id) or nil
+    local bits = {}
+    if listed then bits[#bits + 1] = listed .. " listed" end
+    if sold > 0 then
+        bits[#bits + 1] = "you have sold " .. sold
+    elseif (sellDay or 0) > 0 then
+        bits[#bits + 1] = M.DemandText(id)
+    end
+    local note = #bits > 0 and (" (" .. table.concat(bits, ", ") .. ")") or ""
+    local noSign = sold == 0 and sellDay ~= nil and sellDay <= 0
+    local head
+    if noSign then
+        head = ("%s %s each%s, but no sign it sells"):format(usual and "Usually listed at" or "Listed at", M.Money(price), note)
+    else
+        head = ("%s %s each%s"):format(usual and "Usually sells for" or "Sells for", M.Money(price), note)
+    end
+    if type(cost) ~= "number" then return head end
+    local profit = price * per * (1 - cut) - cost
+    return head .. (": %sabout %s %s a craft after the cut"):format(noSign and "on paper " or "",
+        M.Money(math.abs(profit)), profit >= 0 and "profit" or "loss")
 end
 
 -- A number to sort recipes by elsewhere (the Professions window): the
@@ -703,26 +920,39 @@ function M.Explain(ev)
         if fails > 0 and it.soldN == 0 then L[#L + 1] = { "|cffff7070It has never sold yet.|r" } end
     else
         L[#L + 1] = { "|cff9e9ea8You haven't sold this yet: the numbers are estimates from similar items and the market.|r" }
+        if ev.seenDays or ev.sellDay then
+            L[#L + 1] = { "On the auction house", ("seen on %d scanned days, %s"):format(ev.seenDays or 0,
+                (M.DemandText and M.DemandText(ev.id)) or "no sales data yet") }
+        end
     end
     L[#L + 1] = { " " }
     if ev.market then
-        L[#L + 1] = { "Lowest on the AH", M_(ev.market) .. (ev.listed and ("  (" .. ev.listed .. " up)") or "") }
+        L[#L + 1] = { "Lowest on the auction house", M_(ev.market) .. (ev.listed and ("  (" .. ev.listed .. " up)") or "") }
     end
     if ev.price then
-        L[#L + 1] = { "Best price to post", ("%s  (%s)"):format(M_(ev.price), BUCKETS[Bucket(ev.ratio or 1)].label) }
+        -- (prices are never set under the lowest listing, so anything at or a hair under it reads "at the lowest")
+        L[#L + 1] = { "Price to post at", ("%s each  (%s)"):format(M_(ev.price), BUCKETS[math.max(3, Bucket(ev.ratio or 1))].label) }
+        if ev.judged then
+            L[#L + 1] = { ("|cffffb040The lowest listing is far above its usual price, so the profit here is worked out at the usual %s each.|r"):format(M_(ev.judged)) }
+        end
         L[#L + 1] = { ("Chance it sells in %dh"):format(ev.dur or 48), ("%d%%  (%d-%d%%)"):format(ev.p * 100, ev.pLow * 100, ev.pHigh * 100) }
         L[#L + 1] = { "Expected time to sell", M.Hours(ev.hours) }
-        L[#L + 1] = { "You get (after the AH cut)", M_(ev.net) }
-        if ev.cost then L[#L + 1] = { "Costs to make", M_(ev.cost) } end
+        L[#L + 1] = { "You get (after the auction house cut)", M_(ev.net) .. " each" }
+        if ev.cost then L[#L + 1] = { "Costs to make", M_(ev.cost) .. " each" } end
+        if ev.dep then
+            local from = { game = "from the auction house", yours = "from deposits you paid", type = "from similar items you posted",
+                           guess = "|cffffb040deposit estimated|r" }
+            L[#L + 1] = { ("Deposit for %dh"):format(ev.dur or 48), ("%s each  (%s)"):format(M_(ev.dep), from[ev.depFrom] or from.guess) }
+        end
         if ev.depLoss and ev.depLoss >= 1 then L[#L + 1] = { "Deposits lost on relists", M_(ev.depLoss) .. " per sale" } end
-        L[#L + 1] = { "Profit per sale", M_(ev.profitU) }
+        L[#L + 1] = { "Profit per sale", M_(ev.profitU) .. " each" }
         L[#L + 1] = { "Sells about", ("%.1f a day while you have some up"):format(ev.mu) }
         L[#L + 1] = { ev.style.label .. " gold a day", M_(ev.gpd) }
         L[#L + 1] = { "Range", ("%s to %s a day"):format(M_(ev.gpdLow), M_(ev.gpdHigh)) }
         if ev.roiDay then L[#L + 1] = { "Return on gold tied up", ("%.0f%% a day"):format(ev.roiDay * 100) } end
     end
     local f = ev.flags or {}
-    if f.stale then L[#L + 1] = { "|cffffb040Prices are over 3 days old: scan the auction house.|r" } end
+    if f.stale then L[#L + 1] = { "|cffffb040Prices are over 3 days old: run a full scan at the auction house.|r" } end
     if f.noCost then L[#L + 1] = { "|cffffb040Some materials have no price, so the cost isn't known.|r" } end
     if f.flooded then L[#L + 1] = { "|cffffb040More are listed than usual right now.|r" } end
     if f.falling then L[#L + 1] = { ("|cffffb040Price has slipped %d%% this week.|r"):format((1 - (ev.shape.trend or 1)) * 100) } end
@@ -745,7 +975,7 @@ local TIP_KEY = "salesTooltip"
 JQ.AddModule({
     key = TIP_KEY,
     label = "Sales history on item tooltips",
-    description = "Item tooltips show how that item has sold for you (sold / posted, time to sell, average sale, profit) and the advisor's gold a day. Needs the Sales ledger.",
+    description = "Item tooltips show how it has sold for you and the advisor's gold a day. Needs the Sales ledger.",
     default = true,
 })
 

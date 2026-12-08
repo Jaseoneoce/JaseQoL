@@ -694,7 +694,8 @@ end)
 JQ.AddModule({
     key = KEY,
     label = "Explore challenge waypoints",
-    description = "In Legacy Challenges, each place of an Explore challenge you haven't found yet shows its coordinates as a button. Click it for a TomTom waypoint and to see the place outlined on the world map; shift-click for every place still missing in that challenge; right-click to clear. Places drop off as you explore them.",
+    description = "Legacy Challenges: click an unexplored place for a waypoint and to see it on the map.",
+    longDescription = "In Legacy Challenges, each place of an Explore challenge you haven't found yet shows its coordinates as a button. Click it for a TomTom waypoint and to see the place outlined on the world map; shift-click for every place still missing in that challenge; right-click to clear. Places drop off as you explore them.",
     default = true,
     onLoad = function()
         local loaded = C_AddOns and C_AddOns.IsAddOnLoaded or IsAddOnLoaded
@@ -731,7 +732,8 @@ JQ.AddModule({
 JQ.AddModule({
     key = KEY_ZONE,
     label = "Show this zone's places on the map",
-    description = "Outlines and fills in pink, on the world map (OpenMap's or the game's own), every place still to explore in the zone the map shows and the zone you're in. Needs Explore challenge waypoints.",
+    description = "Draws this zone's unexplored places on the world map in pink. Needs Explore challenge waypoints.",
+    longDescription = "Outlines and fills in pink, on the world map (OpenMap's or the game's own), every place still to explore in the zone the map shows and the zone you're in. Needs Explore challenge waypoints.",
     default = false,
     onEnable = function() Refresh() end,
     onDisable = function() Refresh() end,
@@ -740,7 +742,8 @@ JQ.AddModule({
 JQ.AddModule({
     key = KEY_ALL,
     label = "Show every zone's places on the map",
-    description = "The same for every zone at once: every place still to explore in Eastern Kingdoms and Kalimdor, in pink on the world map. Needs Explore challenge waypoints.",
+    description = "Draws every zone's unexplored places on the world map. Needs Explore challenge waypoints.",
+    longDescription = "The same for every zone at once: every place still to explore in Eastern Kingdoms and Kalimdor, in pink on the world map. Needs Explore challenge waypoints.",
     default = false,
     onEnable = function() Refresh() end,
     onDisable = function() Refresh() end,

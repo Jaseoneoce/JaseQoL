@@ -13,7 +13,8 @@ local KEY = "boeGuard"
 JQ.AddModule({
     key = KEY,
     label = "Warn when selling BoE items",
-    description = "Selling a Bind on Equip item to a vendor shows a big on-screen warning with the item, so you can buy it back from the Buyback tab. For a BoE label on bag slots, turn on EllesmereUI > Bags > Show BoE / Warbound Text.",
+    description = "A big warning when you sell a Bind on Equip item to a vendor, so you can buy it back.",
+    longDescription = "Selling a Bind on Equip item to a vendor shows a big on-screen warning with the item, so you can buy it back from the Buyback tab. For a BoE label on bag slots, turn on EllesmereUI > Bags > Show BoE / Warbound Text.",
     default = true,
 })
 

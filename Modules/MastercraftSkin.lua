@@ -19,7 +19,8 @@ local SKIN_NAME = "Mastercraft"
 JQ.AddModule({
     key = KEY,
     label = "Mastercraft skin",
-    description = "Skins Mastercraft in the EllesmereUI style: EUI window frames, neutral dark panels, your EUI accent instead of Mastercraft's blue, and your EUI font. Puts Mastercraft on its flat Classic look underneath (your own choice comes back if you switch this off). Needs EllesmereUI Blizzard Skins+.",
+    description = "Gives Mastercraft the EllesmereUI look. Needs EllesmereUI Blizzard Skins+ and Mastercraft.",
+    longDescription = "Skins Mastercraft in the EllesmereUI style: EUI window frames, neutral dark panels, your EUI accent instead of Mastercraft's blue, and your EUI font. Puts Mastercraft on its flat Classic look underneath (your own choice comes back if you switch this off). Needs EllesmereUI Blizzard Skins+.",
     default = true,
     needsReload = true,
 })
@@ -190,12 +191,20 @@ local function Watch(f, shell)
             SkinTree(f, 0)
         end)
     end
-    f:HookScript("OnShow", function() SkinTree(f, 0); Start() end)
+    f:HookScript("OnShow", function()
+        SkinTree(f, 0); Start()
+        -- a Mastercraft window opening is when its other windows get made
+        if JQ._mcFind then JQ._mcFind(10) end
+    end)
     if f:IsShown() then Start() end
 end
 
-local finder
+-- Looks for Mastercraft's windows once a second, for a bounded number of
+-- tries (it makes most of them the first time they are opened): a minute at
+-- login, and ten seconds more each time one of its windows opens.
+local finder, triesLeft = nil, 0
 local function FindWindows()
+    triesLeft = triesLeft - 1
     local missing = false
     for _, n in ipairs(WINDOWS) do
         local f = _G[n]
@@ -205,14 +214,19 @@ local function FindWindows()
         local f = _G[n]
         if f then Watch(f, false) else missing = true end
     end
-    if not missing and finder then finder:Cancel(); finder = nil end
+    if (not missing or triesLeft <= 0) and finder then finder:Cancel(); finder = nil end
+end
+JQ._mcFind = function(tries)
+    if not S then return end
+    triesLeft = math.max(triesLeft, tries or 10)
+    if not finder then finder = C_Timer.NewTicker(1, FindWindows) end
 end
 
 local function Apply(facade)
     S = facade
     FindWindows()
     -- Mastercraft creates most windows the first time they are opened
-    finder = C_Timer.NewTicker(1, FindWindows)
+    JQ._mcFind(60)
 end
 
 -------------------------------------------------------------------------------

@@ -7,6 +7,9 @@
 --  JQ.UI.Fill / Border / Accent / SetFont
 --  JQ.UI.List(parent, rowHeight, create(row), update(row, data))  pooled scrolling list
 --  JQ.UI.SearchBox(parent, hint, onChange)
+--  JQ.UI.SortHeading(parent, label, key, state, onSort, justify)  a column heading that sorts on click
+--  JQ.UI.SortBy(items, state, get)  sorts items by the heading picked
+--  JQ.UI.AskNumber(text, default, onAccept, max)  a small "how many?" box
 --  JQ.UI.ItemIcon(id), QualityColor(q), ItemTip(owner, id, extra)
 -------------------------------------------------------------------------------
 local _, JQ = ...
@@ -32,6 +35,38 @@ function UI.AccentHex()
 end
 
 UI.MUTED = { 0.62, 0.62, 0.66 }
+-- The shades every page shares, as hex for coloured text: UI.Color(UI.GOOD, "ready")
+UI.MUTED_HEX = "9e9ea8"
+UI.GOOD = "59d959"
+UI.BAD = "ff7070"
+UI.WARN = "ffb040"
+function UI.Color(hex, text)
+    return "|cff" .. hex .. tostring(text) .. "|r"
+end
+
+-- Money as text: "12g 05s", "3s 07c", "45c" ("?" when there is no figure).
+function UI.Money(c)
+    if not c then return "?" end
+    local neg = c < 0
+    c = math.floor(math.abs(c) + 0.5)
+    local g, s, cc = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
+    local out
+    if g > 0 then out = ("%dg %02ds"):format(g, s)
+    elseif s > 0 then out = ("%ds %02dc"):format(s, cc)
+    else out = cc .. "c" end
+    return (neg and "-" or "") .. out
+end
+
+-- Panels that can be dragged: each gives a function that puts it back where
+-- a new install has it. Settings and Help have "Reset panel positions".
+local resetFns = {}
+function UI.OnResetPositions(fn)
+    if type(fn) == "function" then resetFns[#resetFns + 1] = fn end
+end
+function UI.ResetPositions()
+    for i, fn in ipairs(resetFns) do JQ.Try("reset panel positions (" .. i .. ")", fn) end
+    JQ.Print("Panels are back where they started.")
+end
 
 function UI.SetFont(fs, size, flags)
     local path, fl = STANDARD_TEXT_FONT, ""
@@ -77,6 +112,8 @@ end
 function UI.Button(parent, label, w, h)
     local b = CreateFrame("Button", nil, parent)
     b:SetSize(w or 90, h or 22)
+    -- a greyed button still shows its tooltip (it can say why it is greyed)
+    if b.SetMotionScriptsWhileDisabled then b:SetMotionScriptsWhileDisabled(true) end
     b.bg = UI.Fill(b, 1, 1, 1, 0.06)
     UI.Fill(b, 1, 1, 1, 0.08, "HIGHLIGHT")
     UI.Border(b)
@@ -181,6 +218,7 @@ function UI.SearchBox(parent, hintText, onChange)
     glass:SetVertexColor(0.7, 0.7, 0.7)
     local hint = UI.Text(e, 12, 0.45, 0.45, 0.5)
     hint:SetPoint("LEFT", 22, 0)
+    hint:SetPoint("RIGHT", -8, 0)   -- (a hint longer than the box is cut short, never drawn over what is beside it)
     hint:SetText(hintText or "Search")
     e:SetScript("OnEscapePressed", function(self)
         if self:GetText() ~= "" then self:SetText("") else self:ClearFocus() end
@@ -200,6 +238,153 @@ function UI.SearchBox(parent, hintText, onChange)
         return (s:gsub("^%s+", ""):gsub("%s+$", ""))
     end
     return e
+end
+
+-- A column heading that sorts its list on click. state = { key = column,
+-- rev = bool } (the caller's own table, usually saved): the first click sorts
+-- by this column in its natural order (names A-Z, numbers biggest first: the
+-- caller's comparator decides), the second reverses it, the third goes back
+-- to the list's own order. onSort() redraws the list. Call h:Update() on
+-- every heading after a click (onSort is the place) so the arrow moves.
+function UI.SortHeading(parent, label, key, state, onSort, justify)
+    local h = CreateFrame("Button", nil, parent)
+    h:SetHeight(16)
+    -- The arrow is its own bit of text with its own room, so the label is
+    -- never cut short to fit it: after the label, or before it when the label
+    -- is right-aligned (the label stays lined up with its column).
+    local right = justify == "RIGHT"
+    h.text = UI.Text(h, 10, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], justify)
+    h.text:SetPoint("TOP"); h.text:SetPoint("BOTTOM")
+    if right then
+        h.text:SetPoint("LEFT", 11, 0); h.text:SetPoint("RIGHT", 0, 0)
+    else
+        h.text:SetPoint("LEFT", 0, 0); h.text:SetPoint("RIGHT", -11, 0)
+    end
+    h.arrow = UI.Text(h, 10, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "CENTER")
+    h.arrow:SetWidth(10)
+    h.label, h.key = label, key
+    function h:Update()
+        local on = state.key == key
+        self.text:SetText(on and ("|cff%s%s|r"):format(UI.AccentHex(), self.label) or self.label)
+        self.arrow:SetShown(on)
+        if not on then return end
+        self.arrow:SetText(("|cff%s%s|r"):format(UI.AccentHex(), state.rev and "^" or "v"))
+        local room = math.max(0, (self:GetWidth() or 0) - 11)
+        local w = math.min(self.text:GetStringWidth() or 0, room > 0 and room or 1000)
+        self.arrow:ClearAllPoints()
+        if right then
+            self.arrow:SetPoint("RIGHT", self, "RIGHT", -(w + 1), 0)
+        else
+            self.arrow:SetPoint("LEFT", self, "LEFT", w + 1, 0)
+        end
+    end
+    h:SetScript("OnSizeChanged", function(self) self:Update() end)
+    h:SetScript("OnClick", function(self)
+        if state.key ~= key then
+            state.key, state.rev = key, nil
+        elseif not state.rev then
+            state.rev = true
+        else
+            state.key, state.rev = nil, nil
+        end
+        if onSort then onSort() end
+        self:Update()
+    end)
+    h:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText("Sort by " .. self.label, 1, 1, 1)
+        GameTooltip:AddLine("Click again to reverse, a third time for the usual order.", 0.62, 0.62, 0.66, true)
+        GameTooltip:Show()
+    end)
+    h:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    h:Update()
+    return h
+end
+
+-- Sort items by a heading's column. get(item, key) gives the value; text
+-- sorts A-Z and numbers biggest first, reversed when state.rev. Does nothing
+-- when no heading is picked (the list keeps its own order).
+function UI.SortBy(items, state, get)
+    local key = state and state.key
+    if not key then return items end
+    local rev = state.rev and true or false
+    -- each item's value once, and where it was (ties keep the list's own
+    -- order). Kept beside the items, not on them: an item may be a saved table.
+    local at, val, rank = {}, {}, {}
+    for i, it in ipairs(items) do
+        local ok, v = pcall(get, it, key)
+        if not ok then v = nil end
+        local t = type(v)
+        if t == "string" then v = v:lower() elseif t ~= "number" then v = nil end
+        -- numbers together, then text; a row with no value goes last either way
+        at[it], val[it], rank[it] = i, v, (t == "number" and 1) or (t == "string" and 2) or 3
+    end
+    table.sort(items, function(a, b)
+        if a == b then return false end
+        local ra, rb = rank[a], rank[b]
+        if ra ~= rb then return ra < rb end
+        local x, y = val[a], val[b]
+        if ra == 3 or x == y then return at[a] < at[b] end
+        local less
+        if ra == 1 then less = x > y else less = x < y end
+        if rev then return not less end
+        return less
+    end)
+    return items
+end
+
+-- A small "how many?" box (JaseTools' own: the game's StaticPopup system is
+-- left alone, so its protected confirmations never get tainted). text = the
+-- question; onAccept(n) runs with a whole number of 1 or more (no more than
+-- max, when given). Enter or OK accepts, Esc or Cancel closes.
+local ask
+function UI.AskNumber(text, default, onAccept, max)
+    if not ask then
+        ask = CreateFrame("Frame", "JaseQoLAskNumber", UIParent)
+        ask:SetSize(320, 116)
+        ask:SetPoint("CENTER", 0, 120)
+        ask:SetFrameStrata("DIALOG")
+        ask:EnableMouse(true)
+        UI.Fill(ask, 0.045, 0.045, 0.05, 0.97)
+        UI.Border(ask)
+        tinsert(UISpecialFrames, "JaseQoLAskNumber")
+        ask.text = UI.Text(ask, 12, 1, 1, 1, "CENTER")
+        ask.text:SetPoint("TOPLEFT", 10, -12)
+        ask.text:SetPoint("TOPRIGHT", -10, -12)
+        ask.text:SetWordWrap(true)
+        if ask.text.SetMaxLines then ask.text:SetMaxLines(2) end
+        ask.box = CreateFrame("EditBox", nil, ask)
+        ask.box:SetSize(80, 22)
+        ask.box:SetPoint("TOP", 0, -50)
+        ask.box:SetAutoFocus(false)
+        ask.box:SetNumeric(true)
+        ask.box:SetMaxLetters(5)
+        ask.box:SetJustifyH("CENTER")
+        UI.SetFont(ask.box, 12)
+        UI.Fill(ask.box, 0, 0, 0, 0.5)
+        UI.Border(ask.box)
+        local function Accept()
+            local n = math.floor(tonumber(ask.box:GetText()) or 0)
+            if ask.max and n > ask.max then n = ask.max end
+            local fn = ask.onAccept
+            ask:Hide()
+            if n >= 1 and fn then JQ.Try("how many box", fn, n) end
+        end
+        ask.box:SetScript("OnEnterPressed", Accept)
+        ask.box:SetScript("OnEscapePressed", function() ask:Hide() end)
+        local ok = UI.Button(ask, "OK", 90, 22)
+        ok:SetPoint("BOTTOMRIGHT", ask, "BOTTOM", -4, 10)
+        ok:SetScript("OnClick", Accept)
+        local cancel = UI.Button(ask, "Cancel", 90, 22)
+        cancel:SetPoint("BOTTOMLEFT", ask, "BOTTOM", 4, 10)
+        cancel:SetScript("OnClick", function() ask:Hide() end)
+    end
+    ask.onAccept, ask.max = onAccept, max
+    ask.text:SetText(text or "How many?")
+    ask.box:SetText(tostring(default or 1))
+    ask:Show()
+    ask.box:SetFocus()
+    ask.box:HighlightText()
 end
 
 -- Pooled list: only visible rows exist. items = array of data; update(row, data, index).

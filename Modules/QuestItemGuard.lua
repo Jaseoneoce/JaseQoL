@@ -17,14 +17,16 @@ local KEY = "questItemGuard"
 JQ.AddModule({
     key = KEY,
     label = "Flag items your quests need",
-    description = "Items a quest in your log asks for (like Scorpok Pincer) get a yellow \"QST\" tag on their bag slot and a \"Needed for\" line on their tooltip, and selling one to a vendor shows a big warning so you can buy it back.",
+    description = "Tags bag items your quests need (QST), says so on the tooltip and warns if you sell one.",
+    longDescription = "Items a quest in your log asks for (like Scorpok Pincer) get a yellow \"QST\" tag on their bag slot and a \"Needed for\" line on their tooltip, and selling one to a vendor shows a big warning so you can buy it back.",
     default = true,
 })
 local CAT_KEY = "questBagCategory"
 JQ.AddModule({
     key = CAT_KEY,
     label = "Quests category in EllesmereUI bags",
-    description = "Adds a Quests category to EllesmereUI's bags (All Items view) holding every quest item: pure quest items and items a quest in your log needs (like Scorpok Pincer). Items you've assigned to a category yourself stay where you put them. Needs EllesmereUI Bags.",
+    description = "A Quests category in EllesmereUI's bags holding every quest item. Needs EllesmereUI Bags.",
+    longDescription = "Adds a Quests category to EllesmereUI's bags (All Items view) holding every quest item: pure quest items and items a quest in your log needs (like Scorpok Pincer). Items you've assigned to a category yourself stay where you put them. Needs EllesmereUI Bags.",
     default = true,
 })
 

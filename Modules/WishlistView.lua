@@ -36,6 +36,8 @@ local KEY = "wishlist"
 local UI = JQ.UI
 local W = JQ.Wishlist
 
+UI.GOOD, UI.BAD, UI.WARN = UI.GOOD or "59d959", UI.BAD or "ff7070", UI.WARN or "ffb040"
+
 local win, state
 local ROW_H = 38
 local RESULT_MAX = 200
@@ -57,6 +59,109 @@ end
 
 local function Adding()
     return state.add ~= nil or (win and win.search:Needle() ~= "")
+end
+
+-------------------------------------------------------------------------------
+--  Up and Down: the pick moves on the list at once (the drop alert goes by
+--  it), but its row stays where it is, lit, saying its new place, until the
+--  mouse leaves the row: a row that moved away under the mouse would give the
+--  next click to another pick. held = { e, spec, slot, order = the slot's
+--  picks as they were shown, row }.
+-------------------------------------------------------------------------------
+local held
+
+local function MoveHeld(row, delta)
+    local e = row.entry
+    if not e then return end
+    local slot = W.Find(e.id)
+    if not slot or not W.CanMove(e.id, delta) then
+        W.Move(e.id, delta)     -- (says why it can't)
+        return
+    end
+    if not (held and held.e == e) then
+        local order = {}
+        for i, x in ipairs(W.Lists()[slot]) do order[i] = x end
+        held = { e = e, spec = W.Spec(), slot = slot, order = order }
+    end
+    held.row = row
+    win.holdWatch:Show()
+    W.Move(e.id, delta)
+end
+
+-- A slot's picks in the order they are shown: as they were while one is held.
+local function ShownOrder(slot, list)
+    if not (held and held.slot == slot and held.spec == W.Spec()) then return list end
+    local on, out, seen = {}, {}, {}
+    for _, e in ipairs(list) do on[e] = true end
+    for _, e in ipairs(held.order) do
+        if on[e] then out[#out + 1] = e; seen[e] = true end
+    end
+    for _, e in ipairs(list) do
+        if not seen[e] then out[#out + 1] = e end
+    end
+    return out
+end
+
+-------------------------------------------------------------------------------
+--  The Rate menu: one small box for every row, under the Rate button clicked.
+-------------------------------------------------------------------------------
+local rateMenu
+local RATE_CHOICES = { { "BiS", "BIS" }, { "Great", "Great" }, { "Good", "Good" }, { "Option", "Option" }, { nil, "No rating" } }
+
+local function HideRateMenu()
+    if rateMenu then rateMenu:Hide() end
+end
+
+local function ShowRateMenu(btn, row)
+    local e = row.entry
+    if not e then return end
+    local m = rateMenu
+    if m and m:IsShown() and m.entry == e then m:Hide() return end
+    if not m then
+        m = CreateFrame("Frame", nil, win)
+        rateMenu = m
+        m:SetFrameStrata("DIALOG")
+        m:SetSize(96, #RATE_CHOICES * 22 + 6)
+        m:EnableMouse(true)
+        if m.SetClampedToScreen then m:SetClampedToScreen(true) end
+        UI.Fill(m, 0.07, 0.07, 0.08, 0.98)
+        UI.Border(m)
+        m.btns = {}
+        for i, c in ipairs(RATE_CHOICES) do
+            local b = UI.Button(m, c[2], 88, 20)
+            b:SetPoint("TOPLEFT", 4, -4 - (i - 1) * 22)
+            b.tier = c[1]
+            b:SetScript("OnClick", function(self)
+                local entry = m.entry
+                m:Hide()
+                if entry then JQ.Try("wishlist: rating", W.SetTier, entry.id, self.tier) end
+            end)
+            m.btns[i] = b
+        end
+        -- it goes away by itself: the row scrolled or changed, or the mouse left it and the button
+        m:SetScript("OnUpdate", function(self, elapsed)
+            local o = self.owner
+            if not (o and o:IsVisible() and self.row and self.row.entry == self.entry) then self:Hide() return end
+            if self:IsMouseOver() or o:IsMouseOver() then
+                self.away = 0
+            else
+                self.away = (self.away or 0) + elapsed
+                if self.away > 0.8 then self:Hide() end
+            end
+        end)
+    end
+    m.entry, m.owner, m.row, m.away = e, btn, row, 0
+    local tier = W.Tier(e)
+    for _, b in ipairs(m.btns) do b:SetOn(b.tier == tier) end
+    m:ClearAllPoints()
+    -- (under the button, or above it at the foot of the window)
+    local low = (btn:GetBottom() or 0) - m:GetHeight() - 4 < (win:GetBottom() or 0)
+    if low then
+        m:SetPoint("BOTTOMRIGHT", btn, "TOPRIGHT", 0, 2)
+    else
+        m:SetPoint("TOPRIGHT", btn, "BOTTOMRIGHT", 0, -2)
+    end
+    m:Show()
 end
 
 -------------------------------------------------------------------------------
@@ -100,24 +205,48 @@ local function CreateRow(L)
     row.sub = UI.Text(row, 10, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
     row.tag = UI.Text(row, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "RIGHT")
     row.tag:SetPoint("RIGHT", -8, 0)
-    row.tag:SetWidth(190)
+    row.tag:SetWidth(210)     -- ("on your list: Option for Off hand" whole)
 
     row.del = UI.Button(row, "x", 22, 20)
     row.del:SetPoint("RIGHT", -6, 0)
     row.del:SetScript("OnClick", function() if row.entry then W.Remove(row.entry.id) end end)
     row.down = UI.Button(row, "Down", 46, 20)
     row.down:SetPoint("RIGHT", row.del, "LEFT", -4, 0)
-    row.down:SetScript("OnClick", function() if row.entry then W.Move(row.entry.id, 1) end end)
+    row.down:SetScript("OnClick", function() JQ.Try("wishlist: move a pick", MoveHeld, row, 1) end)
+    row.down:SetScript("OnEnter", function(self)
+        Tip(self, "Down", "One place down among the picks with the same rating. The row stays under your mouse while you click, and goes to its new place when the mouse leaves it.")
+    end)
+    row.down:SetScript("OnLeave", UI.HideTip)
     row.up = UI.Button(row, "Up", 36, 20)
     row.up:SetPoint("RIGHT", row.down, "LEFT", -4, 0)
-    row.up:SetScript("OnClick", function() if row.entry then W.Move(row.entry.id, -1) end end)
+    row.up:SetScript("OnClick", function() JQ.Try("wishlist: move a pick", MoveHeld, row, -1) end)
+    row.up:SetScript("OnEnter", function(self)
+        Tip(self, "Up", "One place up among the picks with the same rating. The row stays under your mouse while you click, and goes to its new place when the mouse leaves it.")
+    end)
+    row.up:SetScript("OnLeave", UI.HideTip)
     row.rate = UI.Button(row, "Rate", 52, 20)
     row.rate:SetPoint("RIGHT", row.up, "LEFT", -4, 0)
-    row.rate:SetScript("OnClick", function() if row.entry then W.CycleTier(row.entry.id) end end)
-    row.rate:SetScript("OnEnter", function(self)
-        Tip(self, "Rating", "How good this pick is: BIS, Great, Good or Option, as Wowhead's guides rate gear. Click to change it (after Option: no rating, and the pick shows its place on the list, #2). It shows here, in the drop alert and on your character sheet when you wear it.")
+    -- (the pick stays put while you click through the ratings, and moves to its
+    -- rating's place once the mouse leaves the button: a row that moved away
+    -- under the mouse would give the next click to another pick)
+    -- Click: the menu of ratings. Right-click: the next rating, as before.
+    row.rate:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    row.rate:SetScript("OnClick", function(self, button)
+        if not row.entry then return end
+        if button == "RightButton" then
+            HideRateMenu()
+            W.CycleTier(row.entry.id, true)
+        else
+            JQ.Try("wishlist: rating menu", ShowRateMenu, self, row)
+        end
     end)
-    row.rate:SetScript("OnLeave", UI.HideTip)
+    row.rate:SetScript("OnEnter", function(self)
+        Tip(self, "Rating", "Click: pick a rating from a short list (BIS, Great, Good, Option or none).\nRight-click: step through them one at a time; the pick then goes to its rating's place when the mouse leaves the button.\nThe list is kept best first, and the drop alert goes by it. Up and Down order picks that have the same rating.")
+    end)
+    row.rate:SetScript("OnLeave", function()
+        UI.HideTip()
+        JQ.Try("wishlist: rating order", W.Settle)
+    end)
 
     -- two lines about a pick: words at the left, a value at the right
     row.info = {}
@@ -162,6 +291,7 @@ local function CreateRow(L)
                 GameTooltip:AddDoubleLine(W.Tag(p.e, p.rank) .. " " .. (p.e.name or "?"),
                     (p.slot or "") .. (p.boss and ("  " .. p.boss) or ""), r, g, b, 0.62, 0.62, 0.66)
             end
+            if self.opens then GameTooltip:AddLine("Click: open it in the Dungeon Journal, showing your picks", 0.62, 0.62, 0.66) end
             GameTooltip:Show()
         elseif self.itemID then
             UI.ItemEnter(self)
@@ -171,11 +301,19 @@ local function CreateRow(L)
             if self.kind == "found" then
                 GameTooltip:AddLine(W.Find(self.itemID) and "Click: take it off your wishlist" or "Click: add it to your wishlist", 0.62, 0.62, 0.66)
                 GameTooltip:Show()
+            elseif self.kind == "pick" then
+                GameTooltip:AddLine("Right-click: take it off your wishlist (Undo remove puts it back)", 0.62, 0.62, 0.66)
+                GameTooltip:Show()
             end
         end
     end)
     row:SetScript("OnLeave", UI.HideTip)
     row:SetScript("OnClick", function(self, button)
+        -- a place that is a dungeon: its page in the Dungeon Journal
+        if self.kind == "place" and self.opens and self.group and button == "LeftButton" then
+            JQ.Try("wishlist: open the dungeon", JQ.JournalDungeon.Open, self.group.name, true)
+            return
+        end
         local e = self.entry
         if not e then return end
         if IsModifiedClick("CHATLINK") or IsModifiedClick("DRESSUP") then return UI.ItemClick(self) end
@@ -194,7 +332,18 @@ local function UpdateRow(row, d)
     local item = kind == "pick" or kind == "found"
     local pick, place = kind == "pick", kind == "place"
     row:EnableMouse(item or place)
+    -- (a place lights up under the mouse only when a click opens it)
+    row.opens = place and JQ.JournalDungeon ~= nil and JQ.JournalDungeon.Has(d.group.name) or false
+    row.hover:SetVertexColor(1, 1, 1, (place and not row.opens) and 0 or 0.08)
     row.plate:SetShown(item or place)
+    -- (the pick Up or Down just moved: lit until the mouse leaves its row)
+    local isHeld = pick and held ~= nil and held.e == d.entry
+    if isHeld then
+        local ar, ag, ab = UI.Accent()
+        row.plate:SetVertexColor(ar, ag, ab, 0.2)
+    else
+        row.plate:SetVertexColor(1, 1, 1, 0.03)
+    end
     row.line:SetShown(kind == "head")
     row.head:SetShown(kind == "head")
     row.note:SetShown(kind == "note")
@@ -230,9 +379,9 @@ local function UpdateRow(row, d)
         row.iconBorder:SetColorTexture(r * 0.8, g * 0.8, b * 0.8, 1)
         row.icon:SetTexture(UI.ItemIcon(e.id))
         row.name:SetPoint("TOPLEFT", row.iconBorder, "TOPRIGHT", 8, -1)
-        row.name:SetPoint("RIGHT", pick and -190 or -204, 0)
+        row.name:SetPoint("RIGHT", pick and -190 or -224, 0)
         row.sub:SetPoint("BOTTOMLEFT", row.iconBorder, "BOTTOMRIGHT", 8, 1)
-        row.sub:SetPoint("RIGHT", pick and -190 or -204, 0)
+        row.sub:SetPoint("RIGHT", pick and -190 or -224, 0)
         row.name:SetText(e.name or ("item " .. tostring(e.id)))
         row.name:SetTextColor(r, g, b)
         local sub = {}
@@ -240,16 +389,19 @@ local function UpdateRow(row, d)
         if e.from and e.from ~= "" then sub[#sub + 1] = e.from end
         row.sub:SetText(table.concat(sub, "  •  "))
         row.check:SetShown(W.Owned(e.id))
-        local slot, rank, _, listed = W.Find(e.id)
+        local slot, rank, count, listed = W.Find(e.id)
+        if isHeld and rank then
+            row.sub:SetText(("|cff" .. UI.WARN .. "Now %d of %d for %s.|r It goes there when your mouse leaves this row."):format(rank, count, slot))
+        end
         row.rank:SetText(listed and W.Tag(listed, rank) or "")
         if pick then
             local tier = W.Tier(listed)
             row.rate.text:SetText(tier and W.Label(listed) or "Rate")
             row.rate:SetOn(tier ~= nil)
-            row.up:SetAlpha(d.rank > 1 and 1 or 0.3)
-            row.down:SetAlpha(d.rank < d.count and 1 or 0.3)
+            row.up:SetAlpha(W.CanMove(e.id, -1) and 1 or 0.3)
+            row.down:SetAlpha(W.CanMove(e.id, 1) and 1 or 0.3)
         else
-            row.tag:SetText(slot and ("|cffffd233on your list: %s for %s|r"):format(W.Label(listed, rank), slot) or "click to add")
+            row.tag:SetText(slot and ("|cff" .. UI.WARN .. "on your list: %s for %s|r"):format(W.Label(listed, rank), slot) or "click to add")
         end
     elseif place then
         local g = d.group
@@ -268,32 +420,31 @@ local function UpdateRow(row, d)
         row.cols.value:SetText(g.value)
         row.cols.value:SetTextColor(UI.Accent())
         row.cols.items:SetText(g.items)
-        row.cols.bis:SetText(g.bis > 0 and ("|cff59d959" .. g.bis .. "|r") or "|cff6a6a70-|r")
-        row.cols.great:SetText(g.great > 0 and ("|cff4da6ff" .. g.great .. "|r") or "|cff6a6a70-|r")
+        row.cols.bis:SetText(g.bis > 0 and ("|cff" .. UI.GOOD .. g.bis .. "|r") or "|cff9e9ea8-|r")
+        row.cols.great:SetText(g.great > 0 and ("|cff4da6ff" .. g.great .. "|r") or "|cff9e9ea8-|r")
     end
 end
 
 -------------------------------------------------------------------------------
 --  What the list shows
 -------------------------------------------------------------------------------
-local function Sort() return state.sort or { col = "value", desc = true } end
-
+-- Where to go is in its usual order (the most value first) until a heading is
+-- clicked: state.placeSort = { key, rev }, as every JaseTools list heading
+-- (UI.SortHeading: sort, the other way round, the usual order again).
 local function PlaceItems()
     local rows = W.Places()
-    local s = Sort()
     table.sort(rows, function(a, b)
-        local x, y = a[s.col], b[s.col]
-        if x == y then
-            if a.value ~= b.value then return a.value > b.value end
-            return a.name < b.name
-        end
-        if s.desc then return x > y end
-        return x < y
+        if a.value ~= b.value then return a.value > b.value end
+        return a.name < b.name
     end)
+    UI.SortBy(rows, state.placeSort, function(g, key) return g[key] end)
     local items = {}
     for _, g in ipairs(rows) do items[#items + 1] = { kind = "place", group = g } end
     if #rows == 0 then
-        items[1] = { kind = "note", text = W.Count() == 0 and "Your wishlist is empty" or "Nothing you still need is left on your wishlist" }
+        -- (said in the middle of the page, as every JaseTools page says what it needs)
+        items.empty = W.Count() == 0
+            and "Your wishlist is empty. Search for an item above or import a Wowhead guide, and the places your picks come from are ranked here."
+            or "Nothing left to get: you have every pick on this wishlist, or a better one for its slot."
     end
     return items
 end
@@ -319,7 +470,8 @@ local function SearchItems()
                 items[#items + 1] = { kind = "note", text = ("No item you can equip has the ID %d"):format(idNeedle) }
             end
         else
-            items[#items + 1] = { kind = "note", text = "Nothing matches. Type part of an item's name, or its item ID." }
+            table.remove(items, 1)
+            items.empty = "Nothing matches. Type part of an item's name, or its item ID."
         end
     end
     return items
@@ -347,9 +499,9 @@ local function InfoLines(e)
         for _, m in ipairs(craft.mats) do
             local value
             if m.need == 0 then
-                value = "|cff59d959have it|r"
+                value = "|cff" .. UI.GOOD .. "have it|r"
             else
-                value = m.cost and (W.Coins(m.cost) .. (m.short and " |cffffd233(few listed)|r" or "")) or "|cff9e9ea8no price|r"
+                value = m.cost and (W.Coins(m.cost) .. (m.short and " |cff" .. UI.WARN .. "(few listed)|r" or "")) or "|cff9e9ea8no price|r"
                 if m.have > 0 then value = ("|cff9e9ea8have %d|r  "):format(m.have) .. value end
             end
             local r, g, b = UI.QualityColor(m.q)
@@ -377,8 +529,8 @@ local function ListItems()
         local only = state.slot == slot
         if (not state.slot and (slot ~= "Other" or #list > 0)) or only then
             items[#items + 1] = { kind = "head", slot = slot,
-                text = slot .. (#list > 0 and ("  (" .. #list .. ")") or "  |cff6a6a70nothing yet|r") }
-            for i, e in ipairs(list) do
+                text = slot .. (#list > 0 and ("  (" .. #list .. ")") or "  |cff9e9ea8nothing yet|r") }
+            for i, e in ipairs(ShownOrder(slot, list)) do
                 items[#items + 1] = { kind = "pick", entry = e, rank = i, count = #list }
                 if only then
                     -- one slot shown: what is known about each pick, two lines a row
@@ -630,7 +782,7 @@ local function ShowImport()
         f.help:SetText(IMPORT_HELP)
         local box = UI.Panel(f)
         box:SetPoint("TOPLEFT", 10, -100)
-        box:SetPoint("BOTTOMRIGHT", -10, 40)
+        box:SetPoint("BOTTOMRIGHT", -10, 70)
         local scroll = CreateFrame("ScrollFrame", nil, box, "UIPanelScrollFrameTemplate")
         scroll:SetPoint("TOPLEFT", 6, -6)
         scroll:SetPoint("BOTTOMRIGHT", -28, 6)
@@ -647,10 +799,12 @@ local function ShowImport()
         box:SetScript("OnMouseDown", function() edit:SetFocus() end)
         f.edit = edit
         f.status = UI.Text(f, 11, 1, 0.44, 0.44)
-        f.status:SetPoint("BOTTOMLEFT", 12, 8)
-        f.status:SetPoint("RIGHT", -200, 0)
-        f.status:SetHeight(26)
+        -- (its own line across the box, above the buttons: the whole message shows)
+        f.status:SetPoint("BOTTOMLEFT", 12, 38)
+        f.status:SetPoint("RIGHT", -12, 0)
+        f.status:SetHeight(28)
         f.status:SetWordWrap(true)
+        f.status:SetJustifyV("TOP")
         f.cancel = UI.Button(f, "Close", 80, 22)
         f.cancel:SetPoint("BOTTOMRIGHT", -10, 10)
         f.cancel:SetScript("OnClick", function() f:Hide() end)
@@ -667,8 +821,8 @@ local function ShowImport()
                     f.status:SetText("None of the guide's items could be found by name. Check it is a best-in-slot gear guide you copied.")
                     return
                 end
-                JQ.Print(("Wishlist: imported the Wowhead guide onto your %s list: %d item%s (%d new)%s."):format(
-                    #W.Specs() > 1 and spec or "wish", n, n == 1 and "" or "s", res.added,
+                JQ.Print(("Imported the Wowhead guide onto your %s: %d item%s (%d new)%s."):format(
+                    #W.Specs() > 1 and (spec .. " wishlist") or "wishlist", n, n == 1 and "" or "s", res.added,
                     res.kept > 0 and (", %d of your own pick%s kept"):format(res.kept, res.kept == 1 and "" or "s") or ""))
                 state.add, state.view = nil, nil
                 win.search:SetText("")
@@ -676,7 +830,7 @@ local function ShowImport()
                 if #res.missing > 0 then
                     -- the box stays, saying which: they are the ones to add by item ID
                     local list = table.concat(res.missing, ", ")
-                    JQ.Print(("Wishlist: couldn't find %d of the guide's items by name: %s. Add them by item ID in the Wishlist window's search box."):format(
+                    JQ.Print(("Couldn't find %d of the guide's items by name (add them by item ID in the Wishlist page's search box): %s."):format(
                         #res.missing, list))
                     f.status:SetText(("Imported %d. Not found: %s"):format(n, list))
                     return
@@ -722,6 +876,16 @@ local function Build()
     win.importBtn:SetScript("OnClick", function() JQ.Try("wishlist: import a guide", ShowImport) end)
     win.importBtn:SetScript("OnEnter", function(self) Tip(self, "Import a Wowhead best-in-slot guide", IMPORT_HELP) end)
     win.importBtn:SetScript("OnLeave", UI.HideTip)
+    -- the pick taken off a moment ago, back on the list
+    win.undoBtn = UI.Button(win, "Undo remove", 100, 22)
+    win.undoBtn:SetPoint("RIGHT", win.importBtn, "LEFT", -6, 0)
+    win.undoBtn:SetScript("OnClick", function() JQ.Try("wishlist: undo remove", W.UndoRemove) end)
+    win.undoBtn:SetScript("OnEnter", function(self)
+        local e = W.CanUndoRemove()
+        Tip(self, "Undo remove", e and ("Puts %s back on your list, with its rating."):format(e.name or "the pick") or nil)
+    end)
+    win.undoBtn:SetScript("OnLeave", UI.HideTip)
+    win.undoBtn:Hide()
 
     -- second row: search, the slot being added to, only what my class can use, back
     win.search = UI.SearchBox(win, "Item name or item ID to add", function() win:Refresh() end)
@@ -777,23 +941,15 @@ local function Build()
     win.heads:SetPoint("TOPRIGHT", -4, -4)
     win.heads:SetHeight(22)
     win.heads.btns = {}
-    local function headClick(self)
-        local s = state.sort
-        if s and s.col == self.col then
-            s.desc = not s.desc
-        else
-            state.sort = { col = self.col, desc = self.first }
-        end
-        win:Refresh()
+    state.sort = nil                                    -- (the setting of the old two-click headings)
+    if type(state.placeSort) ~= "table" then state.placeSort = {} end
+    local known = false
+    for _, c in ipairs(PLACE_COLS) do
+        if state.placeSort.key == c[1] then known = true end
     end
+    if not known then state.placeSort.key, state.placeSort.rev = nil, nil end
     local function head(c, i)
-        local b = CreateFrame("Button", nil, win.heads)
-        b:SetHeight(22)
-        UI.Fill(b, 1, 1, 1, 0.08, "HIGHLIGHT")
-        b.text = UI.Text(b, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], i == 1 and "LEFT" or "RIGHT")
-        b.text:SetAllPoints()
-        b.col, b.label, b.first = c[1], c[2], c[4]
-        b:SetScript("OnClick", headClick)
+        local b = UI.SortHeading(win.heads, c[2], c[1], state.placeSort, function() win:Refresh() end, i == 1 and "LEFT" or "RIGHT")
         win.heads.btns[#win.heads.btns + 1] = b
         return b
     end
@@ -811,6 +967,12 @@ local function Build()
 
     win.list = UI.List(panel, ROW_H, CreateRow, UpdateRow)
     win.list:SetPoint("BOTTOMRIGHT", -4, 4)
+    -- shown when there is nothing to list: what is needed
+    win.empty = UI.Text(panel, 12, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "CENTER")
+    win.empty:SetPoint("LEFT", 40, 0)
+    win.empty:SetPoint("RIGHT", -40, 0)
+    win.empty:SetWordWrap(true)
+    win.empty:Hide()
 
     function win:Refresh(keep)
         if not self:IsShown() then return end
@@ -830,7 +992,7 @@ local function Build()
             end
             b.spec = s
             local count = W.Count(s)
-            b.text:SetText(s .. (count > 0 and ("  |cff8a8a90" .. count .. "|r") or ""))
+            b.text:SetText(s .. (count > 0 and ("  |cff9e9ea8" .. count .. "|r") or ""))
             b:SetOn(s == spec)
             b:ClearAllPoints()
             if prev then b:SetPoint("LEFT", prev, "RIGHT", 4, 0) else b:SetPoint("TOPLEFT", 10, -32) end
@@ -849,21 +1011,25 @@ local function Build()
         self.usableBtn:SetOn(state.usable)
         self.backBtn:SetShown(adding)
         self.placesBtn:SetOn(places)
+        -- Undo remove: there for a few seconds after a pick is taken off
+        local undoEntry, undoLeft = W.CanUndoRemove()
+        local undo = undoEntry ~= nil
+        self.undoBtn:SetShown(undo)
+        if undo and not self.undoTimer then
+            -- (for as long as this pick can still be put back: a timer left
+            -- over from an earlier one comes round sooner and sets the next)
+            self.undoTimer = true
+            C_Timer.After((undoLeft or W.UNDO_TIME) + 0.2, function()
+                win.undoTimer = nil
+                if win:IsShown() then win:Refresh(true) end
+            end)
+        end
         local n = W.Count()
         self.summary:SetText(adding and "" or ("%s%d item%s"):format(#specs > 1 and (spec .. ": ") or "", n, n == 1 and "" or "s"))
 
         self.heads:SetShown(places)
         if places then
-            local s = Sort()
-            for _, b in ipairs(self.heads.btns) do
-                if b.col == s.col then
-                    b.text:SetText(b.label .. (s.desc and "|TInterface\\Buttons\\Arrow-Down-Up:12:12|t" or "|TInterface\\Buttons\\Arrow-Up-Up:12:12|t"))
-                    b.text:SetTextColor(UI.Accent())
-                else
-                    b.text:SetText(b.label)
-                    b.text:SetTextColor(UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
-                end
-            end
+            for _, b in ipairs(self.heads.btns) do b:Update() end     -- (which one is sorted by, and which way)
         end
         self.list:ClearAllPoints()
         self.list:SetPoint("TOPLEFT", 4, places and -28 or -4)
@@ -881,10 +1047,33 @@ local function Build()
         local mode = adding and "add" or (places and "places" or ("list" .. (state.slot or "")))
         self.list:SetItems(items, keep or self.mode == mode)
         self.mode = mode
+        self.empty:SetText(items.empty or "")
+        self.empty:SetShown(items.empty ~= nil)
     end
 
+    -- a pick held where it was (Up, Down): let go when the mouse leaves its row
+    win.holdWatch = CreateFrame("Frame", nil, win)
+    win.holdWatch:Hide()
+    local since = 0
+    win.holdWatch:SetScript("OnUpdate", function(self, elapsed)
+        since = since + elapsed
+        if since < 0.1 then return end
+        since = 0
+        local r = held and held.row
+        if r and r:IsVisible() and r.entry == held.e and r:IsMouseOver() then return end
+        held = nil
+        self:Hide()
+        win:Refresh(true)
+    end)
+
     win:SetScript("OnShow", function(self) self:Refresh() end)
-    win:SetScript("OnHide", function(self) if self.import then self.import:Hide() end end)
+    win:SetScript("OnHide", function(self)
+        held = nil
+        self.holdWatch:Hide()
+        HideRateMenu()
+        if self.import then self.import:Hide() end
+        JQ.Try("wishlist: rating order", W.Settle)     -- (a rating left half set: see the Rate button)
+    end)
     W.OnChange(function() if win:IsShown() then win:Refresh(true) end end)
     JQ.Hub.Attach(win, "wishlist")
 end
@@ -901,7 +1090,10 @@ JQ.Hub.Register({
 })
 
 local function Toggle()
-    if not JQ.IsEnabled(KEY) then JQ.Print("Loot wishlist is off (/jq wishlist).") return end
+    if not JQ.IsEnabled(KEY) then
+        if JQ.OffMessage then JQ.OffMessage(KEY) else JQ.Print("Loot wishlist is switched off. Turn it on in Settings (/jq).") end
+        return
+    end
     JQ.Hub.TogglePage("wishlist")
 end
 JQ.ToggleWishlist = Toggle
@@ -951,6 +1143,8 @@ if SlashCmdList then
     SLASH_JASEQOLWISH1 = "/jwish"
     SLASH_JASEQOLWISH2 = "/jwishlist"
     SlashCmdList.JASEQOLWISH = Toggle
+    JQ.Slash = JQ.Slash or {}
+    JQ.Slash["/jwish"] = "Wishlist"
 end
 
 -- (set here so the wishlist's own onDisable, for the character sheet, still runs)

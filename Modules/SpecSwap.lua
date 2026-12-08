@@ -1,7 +1,7 @@
 -------------------------------------------------------------------------------
 --  JaseTools: spec swap
 --
---  A small window with a button for each of your two specs (WoW Forever's
+--  A small panel with a button for each of your two specs (WoW Forever's
 --  dual spec: the talent window's Primary and Secondary tabs). Click the one
 --  you aren't in and JaseTools switches to it and, once the switch has
 --  landed, equips the gear set, switches to the EllesmereUI profile and sets
@@ -38,7 +38,8 @@ local KEY = "specSwap"
 JQ.AddModule({
     key = KEY,
     label = "Spec swap",
-    description = "A small window with a button for each of your two specs. Click one to switch to it; JaseTools then equips the gear set, switches to the EllesmereUI profile and sets the group role (tank, healer, damage) you picked for that spec. Set up in the window: pick a gear set, a profile and a role for each spec. /jspec shows or hides it, /jspec swap switches to the other spec.",
+    description = "A small panel to switch spec with its gear set, EllesmereUI profile and group role (/jspec).",
+    longDescription = "A small panel with a button for each of your two specs. Click one to switch to it; JaseTools then equips the gear set, switches to the EllesmereUI profile and sets the group role (tank, healer, damage) you picked for that spec. Set up in the window: pick a gear set, a profile and a role for each spec. /jspec shows or hides it, /jspec swap switches to the other spec.",
     default = true,
 })
 
@@ -148,17 +149,6 @@ local function HasProfile(name)
     return false
 end
 
--- The next pick after cur in list (dir 1 / -1), with "none" (nil) between
--- the last and the first.
-local function Step(list, cur, dir)
-    local at = 0
-    for i, e in ipairs(list) do
-        if e.name == cur then at = i end
-    end
-    at = (at + dir) % (#list + 1)
-    return list[at] and list[at].name or nil
-end
-
 -------------------------------------------------------------------------------
 --  Applying a spec's gear set and profile
 -------------------------------------------------------------------------------
@@ -257,7 +247,7 @@ end
 -- Switch to a spec group (1 / 2). Already in it: its gear set and profile go
 -- back on. The switch is a cast; its gear and profile follow when it lands.
 local function Swap(target)
-    if not enabled then JQ.Print("Spec swap is off (/jq specSwap).") return end
+    if not enabled then JQ.OffMessage(KEY) return end
     if target ~= 1 and target ~= 2 then return end
     if InCombatLockdown() then JQ.Print("You can't change spec in combat.") return end
     if ActiveGroup() == target then Apply(target) return end
@@ -273,12 +263,63 @@ end
 local function PickTip(self)
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:SetText(self.tipTitle, 1, 1, 1)
-    GameTooltip:AddLine("Click for the next one, right-click for the one before. \"none\" leaves it alone when you switch.", 0.62, 0.62, 0.66, true)
+    GameTooltip:AddLine("Click to pick from a list. \"none\" leaves it alone when you switch.", 0.62, 0.62, 0.66, true)
     if self.tipMore then GameTooltip:AddLine(self.tipMore, 0.62, 0.62, 0.66, true) end
     GameTooltip:Show()
 end
 
--- A picker row: a label and a button that steps through a list
+-- The pick list: every choice on its own line, "none" first. One shared frame,
+-- opened under the button that was clicked; a click anywhere else closes it.
+local pickMenu
+local function OpenPick(anchor, options, current, onPick)
+    if not pickMenu then
+        pickMenu = CreateFrame("Frame", "JaseQoLSpecPick", UIParent)
+        pickMenu:SetFrameStrata("DIALOG")
+        pickMenu:SetClampedToScreen(true)
+        pickMenu:EnableMouse(true)
+        UI.Fill(pickMenu, 0.06, 0.06, 0.07, 0.98)
+        UI.Border(pickMenu)
+        pickMenu.rows = {}
+        pickMenu:Hide()
+        tinsert(UISpecialFrames, "JaseQoLSpecPick")
+        pcall(pickMenu.RegisterEvent, pickMenu, "GLOBAL_MOUSE_DOWN")
+        pickMenu:SetScript("OnEvent", function(self)
+            if self:IsShown() and not self:IsMouseOver() and not (self.anchor and self.anchor:IsMouseOver()) then
+                self:Hide()
+            end
+        end)
+    end
+    local m = pickMenu
+    if m:IsShown() and m.anchor == anchor then m:Hide() return end
+    m.anchor = anchor
+    local list = { { label = "|cff" .. UI.MUTED_HEX .. "none|r" } }
+    for _, e in ipairs(options) do list[#list + 1] = { label = ROLE_LABEL[e.name] or e.name, value = e.name } end
+    for i, e in ipairs(list) do
+        local r = m.rows[i]
+        if not r then
+            r = UI.Button(m, "", 10, 20)
+            r.text:SetJustifyH("LEFT")
+            m.rows[i] = r
+        end
+        r:ClearAllPoints()
+        r:SetPoint("TOPLEFT", 3, -3 - (i - 1) * 21)
+        r:SetPoint("TOPRIGHT", -3, -3 - (i - 1) * 21)
+        r:SetOn(e.value == current)
+        r.text:SetText(e.label)
+        r:SetScript("OnClick", function()
+            m:Hide()
+            onPick(e.value)
+        end)
+        r:Show()
+    end
+    for i = #list + 1, #m.rows do m.rows[i]:Hide() end
+    m:SetSize(math.max(150, anchor:GetWidth() or 150), #list * 21 + 5)
+    m:ClearAllPoints()
+    m:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
+    m:Show()
+end
+
+-- A picker row: a label and a button that opens the list of choices
 local function MakePick(parent, group, field, label, list)
     local row = CreateFrame("Frame", nil, parent)
     row:SetHeight(ROW_H)
@@ -289,14 +330,19 @@ local function MakePick(parent, group, field, label, list)
     row.btn = UI.Button(row, "", 10, ROW_H - 2)
     row.btn:SetPoint("LEFT", 68, 0)
     row.btn:SetPoint("RIGHT", 0, 0)
-    row.btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    row.btn.arrow = UI.Text(row.btn, 10, 0.7, 0.7, 0.72, "RIGHT")
+    row.btn.arrow:SetPoint("RIGHT", -6, 0)
+    row.btn.arrow:SetText("v")
+    row.btn.text:SetPoint("RIGHT", row.btn.arrow, "LEFT", -4, 0)
     row.btn.tipTitle = ("%s for %s"):format(label, GROUP_NAME[group]:lower())
     row.btn:SetScript("OnEnter", PickTip)
     row.btn:SetScript("OnLeave", UI.HideTip)
-    row.btn:SetScript("OnClick", function(_, button)
+    row.btn:SetScript("OnClick", function(self)
         local cfg = Char()[group]
-        cfg[field] = Step(list(), cfg[field], button == "RightButton" and -1 or 1)
-        Refresh()
+        OpenPick(self, list(), cfg[field], function(value)
+            Char()[group][field] = value
+            Refresh()
+        end)
     end)
     return row
 end
@@ -316,7 +362,7 @@ local function Build()
         local p, _, rp, x, y = self:GetPoint()
         d.pos = { p, rp, x, y }
     end)
-    if d.pos then win:SetPoint(d.pos[1], UIParent, d.pos[2], d.pos[3], d.pos[4]) else win:SetPoint("CENTER", 0, -120) end
+    if d.pos then win:SetPoint(d.pos[1], UIParent, d.pos[2], d.pos[3], d.pos[4]) else win:SetPoint("TOPLEFT", UIParent, "LEFT", 16, 30) end   -- (left edge, under the J button)
     UI.Fill(win, 0.045, 0.045, 0.05, 0.94)
     UI.Border(win)
 
@@ -330,10 +376,16 @@ local function Build()
 
     win.setupBtn = UI.Button(win, "Set up", 54, 16)
     win.setupBtn:SetPoint("RIGHT", close, "LEFT", -4, 0)
-    win.setupBtn:SetScript("OnClick", function() d.setup = not d.setup; Refresh() end)
+    win.setupBtn:SetScript("OnClick", function()
+        d.setup = not d.setup
+        if pickMenu then pickMenu:Hide() end
+        Refresh()
+    end)
+    win:SetScript("OnHide", function() if pickMenu then pickMenu:Hide() end end)
 
     win.note = UI.Text(win, 10, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "LEFT")
     win.note:SetWidth(W - 2 * PAD)
+    win.note:SetWordWrap(true)   -- (the notes are longer than the panel is wide)
 
     win.groups = {}
     for g = 1, 2 do
@@ -392,13 +444,13 @@ function Refresh()
             b:SetPoint("TOPLEFT", PAD, y)
             y = y - BTN_H - 4
             b:SetOn(g == active)
-            b.text:SetText(name .. (g == active and "  |cff9e9ea8active|r" or ""))
+            b.text:SetText(name .. (g == active and "  |cff" .. UI.MUTED_HEX .. "active|r" or ""))
             local set = cfg.set and FindSet(cfg.set)
+            -- (the talent points are in the tooltip: the line is short on room)
             local parts = {}
-            if points then parts[#parts + 1] = points end
-            if cfg.set then parts[#parts + 1] = set and cfg.set or ("|cffff7070" .. cfg.set .. " (gone)|r") end
+            if cfg.set then parts[#parts + 1] = set and cfg.set or ("|cff" .. UI.BAD .. "" .. cfg.set .. " (gone)|r") end
             if cfg.profile then
-                parts[#parts + 1] = (not hasEUI or HasProfile(cfg.profile)) and cfg.profile or ("|cffff7070" .. cfg.profile .. " (gone)|r")
+                parts[#parts + 1] = (not hasEUI or HasProfile(cfg.profile)) and cfg.profile or ("|cff" .. UI.BAD .. "" .. cfg.profile .. " (gone)|r")
             end
             if ROLE_LABEL[cfg.role] then parts[#parts + 1] = ROLE_LABEL[cfg.role] end
             if not (cfg.set or cfg.profile or cfg.role) then parts[#parts + 1] = "nothing picked yet" end
@@ -409,19 +461,19 @@ function Refresh()
                 b.setRow:ClearAllPoints()
                 b.setRow:SetPoint("TOPLEFT", PAD, y)
                 b.setRow:SetPoint("RIGHT", win, "RIGHT", -PAD, 0)
-                b.setRow.btn.text:SetText(cfg.set or "|cff9e9ea8none|r")
+                b.setRow.btn.text:SetText(cfg.set or "|cff" .. UI.MUTED_HEX .. "none|r")
                 y = y - ROW_H - 2
                 if hasEUI then
                     b.profRow:ClearAllPoints()
                     b.profRow:SetPoint("TOPLEFT", PAD, y)
                     b.profRow:SetPoint("RIGHT", win, "RIGHT", -PAD, 0)
-                    b.profRow.btn.text:SetText(cfg.profile or "|cff9e9ea8none|r")
+                    b.profRow.btn.text:SetText(cfg.profile or "|cff" .. UI.MUTED_HEX .. "none|r")
                     y = y - ROW_H - 2
                 end
                 b.roleRow:ClearAllPoints()
                 b.roleRow:SetPoint("TOPLEFT", PAD, y)
                 b.roleRow:SetPoint("RIGHT", win, "RIGHT", -PAD, 0)
-                b.roleRow.btn.text:SetText(ROLE_LABEL[cfg.role] or "|cff9e9ea8none|r")
+                b.roleRow.btn.text:SetText(ROLE_LABEL[cfg.role] or "|cff" .. UI.MUTED_HEX .. "none|r")
                 y = y - ROW_H - 2
                 y = y - 4
             end
@@ -450,6 +502,24 @@ local function Show(on)
     DB().shown = on and true or false
     win:SetShown(on and true or false)
     if on then Refresh() end
+end
+
+-- Is the panel to show at login? As you left it. Never shown or set up (a new
+-- install): it starts hidden; the J button's menu, the JaseTools window's
+-- Panels list and /jspec show it.
+local function WantShown()
+    local d = DB()
+    if d.shown == nil then
+        local used = d.pos ~= nil
+        for _, c in pairs(d.chars) do
+            for g = 1, 2 do
+                local cfg = type(c) == "table" and c[g]
+                if type(cfg) == "table" and (cfg.set or cfg.profile or cfg.role) then used = true end
+            end
+        end
+        d.shown = used
+    end
+    return d.shown
 end
 
 -------------------------------------------------------------------------------
@@ -520,7 +590,7 @@ local function Enable()
     if IsLoggedIn and IsLoggedIn() then
         last = ActiveGroup()
         grouped = InGroup()
-        if DB().shown ~= false then Show(true) end
+        if WantShown() then Show(true) end
     end
 end
 
@@ -537,7 +607,7 @@ boot:RegisterEvent("PLAYER_LOGIN")
 boot:SetScript("OnEvent", function()
     if not enabled then return end
     last = ActiveGroup()
-    if DB().shown ~= false then JQ.Try("spec swap window", Show, true) end
+    if WantShown() then JQ.Try("spec swap window", Show, true) end
 end)
 
 JQ.byKey[KEY].onLoad = function(on) if on then Enable() end end
@@ -629,10 +699,20 @@ JQ.Hub.Register({
     on = function() return win ~= nil and win:IsShown() end,
 })
 
+-- Reset panel positions
+UI.OnResetPositions(function()
+    if not JaseQoLDB then return end
+    DB().pos = nil
+    if win then
+        win:ClearAllPoints()
+        win:SetPoint("TOPLEFT", UIParent, "LEFT", 16, 30)
+    end
+end)
+
 SLASH_JASEQOLSPEC1 = "/jspec"
 SlashCmdList.JASEQOLSPEC = function(msg)
     msg = strtrim(msg or ""):lower()
-    if not JQ.IsEnabled(KEY) then JQ.Print("Spec swap is off (/jq specSwap).") return end
+    if not JQ.IsEnabled(KEY) then JQ.OffMessage(KEY) return end
     if msg == "swap" then
         Swap(ActiveGroup() == 1 and 2 or 1)
     elseif msg == "1" or msg == "2" then

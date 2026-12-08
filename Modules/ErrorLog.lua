@@ -16,7 +16,8 @@ local UI = JQ.UI
 JQ.AddModule({
     key = "errorNotify",
     label = "Tell me about JaseTools errors",
-    description = "Every JaseTools error is logged (see /jq errors - copy it to send to Jase). With this on, chat also says so the first time an error turns up in a session.",
+    description = "Says in chat the first time a JaseTools error turns up. The log is always kept (/jq errors).",
+    longDescription = "Every JaseTools error is logged (see /jq errors: copy it from there to report it). With this on, chat also says so the first time an error turns up in a session.",
     default = true,
 })
 
@@ -89,16 +90,24 @@ local function LogText()
 end
 
 local function Build()
-    win = JQ.Hub.Page("errors", "JaseQoLErrors", "JaseTools errors")
+    win = JQ.Hub.Page("errors", "JaseQoLErrors", "Errors")
     local hint = UI.Text(win, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
     hint:SetPoint("TOPLEFT", 12, -32)
-    hint:SetText("Ctrl+A, Ctrl+C to copy - paste it to Jase.")
+    hint:SetText("Press Ctrl+C to copy it. If nothing is selected, press Select all first.")
 
     win.clear = UI.Button(win, "Clear", 80, 22)
     win.clear:SetPoint("TOPRIGHT", -12, -28)
     win.clear:SetScript("OnClick", function()
         JaseQoLDB.errors = {}
         win:Refresh()
+        if JQ.Hub and JQ.Hub.UpdateTabs then JQ.Hub.UpdateTabs() end
+    end)
+    -- one press selects the whole log, ready for Ctrl+C
+    win.selectAll = UI.Button(win, "Select all", 90, 22)
+    win.selectAll:SetPoint("RIGHT", win.clear, "LEFT", -6, 0)
+    win.selectAll:SetScript("OnClick", function()
+        win.edit:SetFocus()
+        win.edit:HighlightText()
     end)
 
     local panel = UI.Panel(win)
@@ -124,7 +133,14 @@ local function Build()
         self.edit:SetText(LogText())
         self.edit:SetCursorPosition(0)
     end
-    win:SetScript("OnShow", function(self) self:Refresh() end)
+    -- opened with something in it: selected already, so Ctrl+C is the only step (Esc lets go of it)
+    win:SetScript("OnShow", function(self)
+        self:Refresh()
+        if JaseQoLDB.errors and #JaseQoLDB.errors > 0 then
+            self.edit:SetFocus()
+            self.edit:HighlightText()
+        end
+    end)
     JQ.Hub.Attach(win, "errors")
 end
 
@@ -139,6 +155,7 @@ function JQ.ErrorCommand(arg)
     if arg == "clear" then
         JaseQoLDB.errors = {}
         JQ.Print("Error log cleared.")
+        if JQ.Hub and JQ.Hub.UpdateTabs then JQ.Hub.UpdateTabs() end
         if win and win:IsShown() then win:Refresh() end
         return
     end

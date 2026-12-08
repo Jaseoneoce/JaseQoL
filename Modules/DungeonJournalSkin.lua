@@ -27,7 +27,8 @@ local SKIN_NAME = "ForeverDungeonJournal"
 JQ.AddModule({
     key = KEY,
     label = "Dungeon Journal Skin",
-    description = "Skins the Dungeon Journal (ForeverDungeonJournal) window in the EllesmereUI style. Needs EllesmereUI Blizzard Skins+.",
+    description = "Gives the Dungeon Journal window the EllesmereUI look. Needs EllesmereUI Blizzard Skins+.",
+    longDescription = "Skins the Dungeon Journal (ForeverDungeonJournal) window in the EllesmereUI style. Needs EllesmereUI Blizzard Skins+.",
     default = true,
     needsReload = true,
 })

@@ -1,7 +1,7 @@
 -------------------------------------------------------------------------------
---  JaseTools: Settings tab
+--  JaseTools: Settings page, and the Help page
 --
---  The JaseTools window's Settings tab, the only settings page:
+--  The JaseTools window's Settings page, the only settings page:
 --    * groups down the left, with how many of their switches are on
 --    * the group's switches on the right: name, what it does, an on/off
 --      switch; settings that only work with another one on sit indented under
@@ -17,32 +17,74 @@ local UI = JQ.UI
 
 -- Groups of switches. An entry is a module key, or { key, { child keys } }:
 -- children only work while their parent is on.
+-- The first groups are the window's menu groups, in the menu's order.
 local GROUPS = {
+    { "Today", "The Today page: what to do on this character now", { "home" } },
+    { "Gold", "Market, professions, selling and the auction house", {
+        { "salesLedger", { "salesTooltip", "sellPlan", "marketToday" } },
+        "profView", "mcRequest", "planConfirm", { "planSubMats", { "planMakeCheaper" } }, "craftProgress",
+        "boeGuard", "ahCopperWarn" } },
+    { "Alts", "Plans, Send mats, the alt inventory and crates", {
+        { "altTracker", { "altTooltip", "altInventory", "bankMail", "altRequest", "requestMini" } }, "questPlan" } },
+    { "Gear", "Wishlist and the Dungeon Journal", { "wishlist", "wishlistTracker", "djOverhaul", "djSkin" } },
+    { "Panels", "The small panels and the buttons that open JaseTools", {
+        { "handInCounter", { "handInRepBar" } }, "specSwap",
+        { "hubButton", { "hubMenuDown", "hubButtonSize" } }, "minimapButton" } },
+    { "JaseTools", "Error log and debug tools", { "errorNotify", "ahDebug" } },
+    { "Quests", "Quest items and escorts", {
+        "questItemGuard", "questBagCategory", { "escortGuard", { "escortAnnounce" } } } },
     { "Experience", "XP in chat and XP colours", {
         { "xpChat", { "xpBreakdown", "xpMissedRested", "xpMissedFood" } }, "xpLevelColor" } },
-    { "Quests", "Quest items, escorts and hand-ins", {
-        "questItemGuard", "questBagCategory", "questPlan", { "escortGuard", { "escortAnnounce" } },
-        { "handInCounter", { "handInRepBar" } } } },
-    { "Dungeon Journal", "The new journal view and its skin", { "djOverhaul", "djSkin", "wishlist", "wishlistTracker" } },
     { "Exploring", "Legacy Challenges and the map", {
         { "exploreWaypoints", { "exploreShowZone", "exploreShowAll" } } } },
-    { "Alts, bank & mail", "Alt inventory, Send mats, Requests and crates", {
-        { "altTracker", { "altTooltip", "altInventory", "bankMail", "altRequest", "requestMini" } } } },
-    { "Professions", "The one-window professions view, plans and crafting", { "profView", "mcRequest", "planConfirm", { "planSubMats", { "planMakeCheaper" } }, "craftProgress" } },
-    { "Selling & auction house", "Sell warnings, auction house help and the craft advisor", { "salesLedger", "boeGuard", "ahCopperWarn" } },
-    { "Specs & gear", "Dual spec with its gear set and UI profile", { "specSwap" } },
     { "Skins", "EllesmereUI look for other addons", { "mcSkin", "gosSkin" } },
-    { "Buttons", "Where to open JaseTools from", { { "hubButton", { "hubMenuDown", "hubButtonSize" } }, "minimapButton" } },
-    { "Troubleshooting", "Error log and debug tools", { "errorNotify", "ahDebug" } },
 }
 local SLASH = {
+    home = "/jt", salesLedger = "/jmarket", altRequest = "/jplan",
     djOverhaul = "/jdj", altInventory = "/jinv", bankMail = "/jmats", ahDebug = "/jahlog", errorNotify = "/jq errors",
     handInCounter = "/jhandin", specSwap = "/jspec", wishlist = "/jwish", profView = "/jprof",
 }
 
+-- Switches whose feature has a window or panel: the row gets an Open button
+-- (a page of the JaseTools window, or a panel shown if it is hidden).
+local OPENS = {
+    home = "home",
+    djOverhaul = "journal", wishlist = "wishlist", altInventory = "inventory", bankMail = "mats",
+    altRequest = "requests", salesLedger = "market", errorNotify = "errors",
+    handInCounter = "handInPanel", specSwap = "specSwapPanel",
+}
+local function OpenFor(key)
+    local target = OPENS[key]
+    local tab = target and JQ.Hub.byKey[target]
+    if not tab then return end
+    if tab.on then
+        -- a panel: show it (a click on one already showing would hide it)
+        local ok, up = pcall(tab.on)
+        if ok and up then return end
+    end
+    JQ.Hub.Show(target)
+end
+
+-- Switches that only work with another one on, though they sit in a different
+-- group from it (a module can also say so itself: needs = "key"). They are
+-- greyed out and say "needs ..." while that one is off, like indented children.
+local NEEDS = {
+    planConfirm = "altRequest", planSubMats = "altRequest", craftProgress = "altRequest", mcRequest = "altRequest",
+    profView = "altRequest", questPlan = "altRequest", wishlistTracker = "wishlist",
+    requestMini = "altRequest",   -- (it sits beside Request mats from alts, under Alt tracking)
+}
+local PARENT = {}   -- child key -> the switch it is indented under
+for _, g in ipairs(GROUPS) do
+    for _, entry in ipairs(g[3]) do
+        if type(entry) == "table" then
+            for _, ck in ipairs(entry[2]) do PARENT[ck] = entry[1] end
+        end
+    end
+end
+
 local win, db
 local reloadPending = false
-local ROW_H, SIDE_W, GROUP_H = 54, 190, 34
+local ROW_H, SIDE_W, GROUP_H = 54, 206, 34
 
 -------------------------------------------------------------------------------
 --  The rows: each group's switches, children right after their parent
@@ -85,7 +127,27 @@ local function AllGroups()
     return out
 end
 
-local function Blocked(row) return row.parent and not JQ.IsEnabled(row.parent) end
+-- The switch (its key) that has to be on before this one does anything, if
+-- it is off: the one it is indented under, the one it needs, or one of theirs.
+local function Unmet(key, depth)
+    depth = depth or 0
+    if depth > 6 then return nil end
+    local spec = JQ.byKey[key]
+    local deps = {}
+    if PARENT[key] then deps[#deps + 1] = PARENT[key] end
+    if NEEDS[key] then deps[#deps + 1] = NEEDS[key] end
+    if spec and type(spec.needs) == "string" then deps[#deps + 1] = spec.needs end
+    for _, dep in ipairs(deps) do
+        if JQ.byKey[dep] then
+            if not JQ.IsEnabled(dep) then return dep end
+            local further = Unmet(dep, depth + 1)
+            if further then return further end
+        end
+    end
+    return nil
+end
+
+local function Blocked(row) return row.spec and Unmet(row.spec.key) or nil end
 
 local function CountOn(rows)
     local on, total = 0, 0
@@ -102,6 +164,7 @@ local function Matches(spec, needle)
     if needle == "" then return true end
     return (spec.label or ""):lower():find(needle, 1, true)
         or (spec.description or ""):lower():find(needle, 1, true)
+        or (spec.longDescription or ""):lower():find(needle, 1, true)
         or spec.key:lower():find(needle, 1, true)
 end
 
@@ -145,10 +208,12 @@ local function RowTooltip(row)
     if not spec then return end
     GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
     GameTooltip:SetText(spec.label, 1, 1, 1)
-    GameTooltip:AddLine(spec.description or "", 0.85, 0.85, 0.88, true)
-    if row.parent and not JQ.IsEnabled(row.parent) then
-        local p = JQ.byKey[row.parent]
-        GameTooltip:AddLine("Needs " .. (p and p.label or row.parent) .. " switched on.", 1, 0.45, 0.4, true)
+    -- the row shows the short text; the tooltip has the whole story
+    GameTooltip:AddLine(spec.longDescription or spec.description or "", 0.85, 0.85, 0.88, true)
+    local unmet = Blocked(row)
+    if unmet then
+        local p = JQ.byKey[unmet]
+        GameTooltip:AddLine("Needs " .. (p and p.label or unmet) .. " switched on.", 1, 0.45, 0.4, true)
     end
     if SLASH[spec.key] then GameTooltip:AddLine("Open with " .. SLASH[spec.key], 0.62, 0.62, 0.66) end
     if spec.needsReload then GameTooltip:AddLine("Changes after /reload.", 1, 0.82, 0.2) end
@@ -159,9 +224,11 @@ end
 local function Toggle(row)
     local spec = row.spec
     if not spec then return end
-    if Blocked(row) then
-        local parent = JQ.byKey and JQ.byKey[row.parent]
-        JQ.Print(("%s needs %s switched on first."):format(spec.label or spec.key, parent and parent.label or row.parent))
+    local unmet = Blocked(row)
+    -- (a switch that is on can always be switched off, whatever it is waiting for)
+    if unmet and (spec.choice or not JQ.IsEnabled(spec.key)) then
+        local parent = JQ.byKey and JQ.byKey[unmet]
+        JQ.Print(("%s needs %s switched on first."):format(spec.label or spec.key, parent and parent.label or unmet))
         return
     end
     if spec.choice then
@@ -198,6 +265,17 @@ local function Build()
     end)
     win.reload:SetScript("OnLeave", UI.HideTip)
     win.reload:Hide()
+
+    win.reset = UI.Button(win, "Reset panel positions", 160, 22)
+    win.reset:SetPoint("LEFT", win.search, "RIGHT", 10, 0)
+    win.reset:SetScript("OnClick", function() UI.ResetPositions() end)
+    win.reset:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText("Reset panel positions", 1, 1, 1)
+        GameTooltip:AddLine("Puts every JaseTools button and panel you can drag back where a new install has it.", 0.85, 0.85, 0.88, true)
+        GameTooltip:Show()
+    end)
+    win.reset:SetScript("OnLeave", UI.HideTip)
 
     win.summary = UI.Text(win, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "RIGHT")
     win.summary:SetPoint("RIGHT", win.reload, "LEFT", -12, 0)
@@ -255,8 +333,17 @@ local function Build()
     rule:SetPoint("TOPLEFT", 8, -32); rule:SetPoint("TOPRIGHT", -8, -32); rule:SetHeight(1)
 
     win.list = UI.List(main, ROW_H, function(L)
-        local row = CreateFrame("Button", nil, L)
-        row.hl = UI.Fill(row, 1, 1, 1, 0.04, "HIGHLIGHT")
+        -- The row itself only shows its tooltip. What toggles: the name (it
+        -- lights up under the mouse) and the switch. The description is for
+        -- reading: a click on it changes nothing.
+        local row = CreateFrame("Frame", nil, L)
+        row:EnableMouse(true)
+        row.hit = CreateFrame("Button", nil, row)
+        UI.Fill(row.hit, 1, 1, 1, 0.07, "HIGHLIGHT")
+        row.hit.row = row
+        row.hit:SetScript("OnClick", function(self) Toggle(self.row) end)
+        row.hit:SetScript("OnEnter", function(self) RowTooltip(self.row) end)
+        row.hit:SetScript("OnLeave", UI.HideTip)
         -- group heading (search results)
         row.head = UI.Text(row, 11)
         row.head:SetPoint("BOTTOMLEFT", 10, 8)
@@ -279,8 +366,23 @@ local function Build()
         row.value:SetScript("OnClick", function(self) Toggle(self.row) end)
         row.value:SetScript("OnEnter", function(self) RowTooltip(self.row) end)
         row.value:SetScript("OnLeave", UI.HideTip)
+        -- its window or panel, one click away
+        row.open = UI.Button(row, "Open", 48, 20)
+        row.open:SetPoint("RIGHT", row.switch, "LEFT", -10, 0)
+        row.open.row = row
+        row.open:SetScript("OnClick", function(self)
+            local spec = self.row.spec
+            if spec then JQ.Try("settings: open " .. spec.key, OpenFor, spec.key) end
+        end)
+        row.open:SetScript("OnEnter", function(self)
+            local spec = self.row.spec
+            if not spec then return end
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText("Open " .. spec.label, 1, 1, 1)
+            GameTooltip:Show()
+        end)
+        row.open:SetScript("OnLeave", UI.HideTip)
         row.tag = UI.Text(row, 10, 0.62, 0.62, 0.66, "RIGHT")
-        row.tag:SetPoint("RIGHT", row.switch, "LEFT", -12, 0)
         row.label = UI.Text(row, 13)
         row.desc = UI.Text(row, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
         row.desc:SetWordWrap(true)
@@ -291,34 +393,38 @@ local function Build()
         row.sep:SetPoint("BOTTOMLEFT", 10, 0); row.sep:SetPoint("BOTTOMRIGHT", -10, 0); row.sep:SetHeight(1)
         row:SetScript("OnEnter", RowTooltip)
         row:SetScript("OnLeave", UI.HideTip)
-        row:SetScript("OnClick", Toggle)
         return row
     end, function(row, d)
         row.spec, row.parent = d.spec, d.parent
         if d.header or d.note then
             row.head:SetText(d.note and ("|cffffd133" .. d.note .. "|r")
                 or ("|cff%s%s|r"):format(UI.AccentHex(), d.header:upper()))
-            row.head:Show(); row.hl:Hide(); row.guide:Hide(); row.sep:Hide()
+            row.head:Show(); row.hit:Hide(); row.open:Hide(); row.guide:Hide(); row.sep:Hide()
             row.switch:Hide(); row.value:Hide(); row.tag:Hide(); row.label:Hide(); row.desc:Hide()
             return
         end
-        row.head:Hide(); row.hl:Show(); row.sep:Show()
+        row.head:Hide(); row.hit:Show(); row.sep:Show()
         local choice = d.spec.choice
         row.switch:SetShown(not choice); row.value:SetShown(choice ~= nil)
         row.label:Show(); row.desc:Show(); row.tag:Show()
         local x = d.parent and 34 or 14
         row.guide:SetShown(d.parent ~= nil)
+        local blocked = Blocked(d)
+        local on = choice ~= nil or JQ.IsEnabled(d.spec.key)
+        local lit = on and not blocked
+        -- Open: only while the feature is on (its window is there to open)
+        local opens = lit and not choice and OPENS[d.spec.key] ~= nil and JQ.Hub.byKey[OPENS[d.spec.key]] ~= nil
+        row.open:SetShown(opens)
+        local edge = opens and row.open or row.switch
+        row.tag:ClearAllPoints()
+        row.tag:SetPoint("RIGHT", edge, "LEFT", -12, 0)
         row.label:ClearAllPoints()
         row.label:SetPoint("TOPLEFT", x, -8)
         row.label:SetPoint("RIGHT", row.tag, "LEFT", -10, 0)
         row.desc:ClearAllPoints()
         row.desc:SetPoint("TOPLEFT", row.label, "BOTTOMLEFT", 0, -3)
-        row.desc:SetPoint("RIGHT", row.switch, "LEFT", -14, 0)
+        row.desc:SetPoint("RIGHT", edge, "LEFT", -14, 0)
         row.desc:SetHeight(28)
-
-        local blocked = Blocked(d)
-        local on = choice ~= nil or JQ.IsEnabled(d.spec.key)
-        local lit = on and not blocked
         if choice then
             local ok, v = pcall(choice.get)
             row.value.text:SetText(ok and tostring(v or "") or "?")
@@ -326,12 +432,23 @@ local function Build()
         end
         UI.SetFont(row.label, d.parent and 12 or 13)
         row.label:SetText(d.spec.label)
+        -- the part that toggles: as wide as the name
+        row.hit:ClearAllPoints()
+        row.hit:SetPoint("TOPLEFT", x - 6, -4)
+        row.hit:SetSize(math.max(40, (row.label:GetStringWidth() or 0) + 12), 22)
         row.label:SetTextColor(lit and 1 or 0.55, lit and 1 or 0.55, lit and 1 or 0.58)
         row.desc:SetText(d.spec.description or "")
         row.desc:SetAlpha(blocked and 0.45 or 1)
         row.switch:SetState(on, blocked)
-        row.tag:SetText(d.spec.needsReload and "reload" or (SLASH[d.spec.key] or ""))
-        row.tag:SetTextColor(d.spec.needsReload and 1 or 0.62, d.spec.needsReload and 0.82 or 0.62, d.spec.needsReload and 0.2 or 0.66)
+        if blocked then
+            -- what has to be switched on first
+            local p = JQ.byKey[blocked]
+            row.tag:SetText("needs " .. (p and p.label or blocked))
+            row.tag:SetTextColor(1, 0.45, 0.4)
+        else
+            row.tag:SetText(d.spec.needsReload and "reload" or (SLASH[d.spec.key] or ""))
+            row.tag:SetTextColor(d.spec.needsReload and 1 or 0.62, d.spec.needsReload and 0.82 or 0.62, d.spec.needsReload and 0.2 or 0.66)
+        end
     end)
     win.list:SetPoint("TOPLEFT", 4, -38)
     win.list:SetPoint("BOTTOMRIGHT", -4, 4)
@@ -422,6 +539,72 @@ JQ.Hub.Register({
 })
 
 function JQ.OpenSettings() JQ.Hub.Show("settings") end
+
+-------------------------------------------------------------------------------
+--  Help page: every slash command, Reset panel positions, what's new
+-------------------------------------------------------------------------------
+local help
+local function BuildHelp()
+    help = JQ.Hub.Page("help", "JaseQoLHelp", "Help")
+    local panel = UI.Panel(help)
+    panel:SetPoint("TOPLEFT", 10, -32)
+    panel:SetPoint("BOTTOMRIGHT", -10, 10)
+    local head = UI.Text(panel, 13)
+    head:SetPoint("TOPLEFT", 12, -10)
+    head:SetText("Slash commands")
+    help.cmds = UI.Text(panel, 12, 1, 0.82, 0.2)
+    help.cmds:SetPoint("TOPLEFT", 12, -32)
+    help.cmds:SetWidth(110)
+    help.cmds:SetJustifyV("TOP")
+    help.what = UI.Text(panel, 12, 0.85, 0.85, 0.88)
+    help.what:SetPoint("TOPLEFT", 130, -32)
+    help.what:SetWidth(300)
+    help.what:SetJustifyV("TOP")
+    if help.cmds.SetSpacing then help.cmds:SetSpacing(3); help.what:SetSpacing(3) end
+
+    help.reset = UI.Button(panel, "Reset panel positions", 170, 24)
+    help.reset:SetPoint("TOPLEFT", help.cmds, "BOTTOMLEFT", 0, -18)
+    help.reset:SetScript("OnClick", function() UI.ResetPositions() end)
+    help.resetNote = UI.Text(panel, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
+    help.resetNote:SetPoint("LEFT", help.reset, "RIGHT", 10, 0)
+    help.resetNote:SetText("Puts every button and panel you can drag back where it started.")
+
+    -- what's new: on the right, so a long list of commands never pushes it off
+    help.newHead = UI.Text(panel, 13)
+    help.newHead:SetPoint("TOPLEFT", 460, -10)
+    help.newHead:SetText("What's new")
+    help.news = UI.Text(panel, 12, 0.85, 0.85, 0.88)
+    help.news:SetPoint("TOPLEFT", help.newHead, "BOTTOMLEFT", 0, -8)
+    help.news:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -12, 10)
+    help.news:SetWordWrap(true)
+    help.news:SetJustifyV("TOP")
+    if help.news.SetSpacing then help.news:SetSpacing(3) end
+
+    function help:Refresh()
+        local cmds = {}
+        for cmd in pairs(JQ.Slash or {}) do cmds[#cmds + 1] = cmd end
+        table.sort(cmds)
+        local what = {}
+        for i, cmd in ipairs(cmds) do what[i] = tostring(JQ.Slash[cmd]) end
+        self.cmds:SetText(table.concat(cmds, "\n"))
+        self.what:SetText(table.concat(what, "\n"))
+        local news = type(JQ.WHATS_NEW) == "string" and JQ.WHATS_NEW or ""
+        self.newHead:SetShown(news ~= "")
+        self.news:SetShown(news ~= "")
+        self.news:SetText(news)
+    end
+    help:SetScript("OnShow", function(self) self:Refresh() end)
+    JQ.Hub.Attach(help, "help")
+end
+
+JQ.Hub.Register({
+    key = "help", label = "Help", group = "JaseTools", order = 20,
+    frame = function() return help end,
+    open = function()
+        if not help then BuildHelp() end
+        return help
+    end,
+})
 
 -- Changes made elsewhere (/jq) show here too.
 local origApply = JQ.ApplyChange

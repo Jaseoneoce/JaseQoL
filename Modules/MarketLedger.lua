@@ -31,9 +31,18 @@
 --      mail), rev (copper, est units at list price), cut, sT (unit-hours to
 --      sale), exp, inf (expiry inferred from time), can, tEnd, tSold, hints,
 --      mkt, cost, pP, pH, adopt } },
---    nextID, seenMail = { {k, s, ty} }, buys = { {id, name, n, c, t} },
---    snaps = { [itemID] = { d = { [day] = {p, n} }, lp, ln, lt, drop = { [day] = n } } },
---    cut, mailLife, firstT }
+--    nextID, seenMail = { {k, s, ty, v} }, buys = { {id, name, n, c, t} },
+--    snaps = { [itemID] = { d = { [day] = {p, n} }, lp, ln, lt, drop = { [day] = n },
+--                           sc = { {t, p, n}, ... } (the listed count at every scan) } },
+--    cut, firstT, fix (which one-off repairs have run),
+--    scanLog = { time of each full scan that fed the scan points, ... },
+--    depGame = { [itemID] = { [1..3] = deposit a unit for that listing length,
+--                             as the game itself worked it out } },
+--    flipBudget (copper, nil: no limit: MarketToday.lua) }
+--
+--  Listing lengths: a post is made with length 1, 2 or 3. What those are in
+--  hours depends on the game: 12 / 24 / 48 on most, 2 / 8 / 24 on WoW Forever
+--  (M.DurHours). L.dur and the Listing setting are in real hours.
 -------------------------------------------------------------------------------
 local _, JQ = ...
 local KEY = "salesLedger"
@@ -41,7 +50,7 @@ local KEY = "salesLedger"
 JQ.AddModule({
     key = KEY,
     label = "Sales ledger and craft advisor",
-    description = "Records every auction you post and what became of it: sold (and how long it took), expired, cancelled, the money from the sale mail and the deposit lost. From that it learns what really sells and recommends what to craft for steady gold: the Market tab (/jmarket). Also keeps a daily note of auction prices and how many are listed for what you can make and every crafting material (the Mats view: price trends and sell raw or craft first).",
+    description = "Records what you post and how it sells, and advises what to make for steady gold: the Market page (/jmarket).",
     default = true,
 })
 
@@ -51,8 +60,31 @@ JQ.Market = M
 local HOUR, DAY = 3600, 86400
 local KEEP_DAYS = 180
 local SNAP_DAYS = 45
-local DUR_HOURS = { 12, 24, 48 }
 local DEFAULT_CUT = 0.05
+local MAIL_DAYS = 30            -- how long an auction house mail stays in the inbox
+
+-- The game's three listing lengths in hours, shortest first. Auctionator
+-- knows them for the game it is running on (guarded: it may not be there);
+-- without it, WoW Forever (builds 16000-19999) has 2 / 8 / 24 and the rest
+-- 12 / 24 / 48. Taking Forever's as 12 / 24 / 48 booked listings that had
+-- simply run out as "left early, so sold".
+local durHours
+local function DurHours()
+    if durHours then return durHours end
+    local out
+    local d = Auctionator and Auctionator.Constants and Auctionator.Constants.Durations
+    if type(d) == "table" and type(d.Short) == "number" and type(d.Medium) == "number" and type(d.Long) == "number"
+        and d.Short > 0 and d.Short < d.Medium and d.Medium < d.Long then
+        out = { d.Short, d.Medium, d.Long }
+    else
+        local build = GetBuildInfo and select(4, GetBuildInfo())
+        out = (type(build) == "number" and build >= 16000 and build < 20000) and { 2, 8, 24 } or { 12, 24, 48 }
+    end
+    -- (kept once the game has loaded everything: until then Auctionator may still be to come)
+    if IsLoggedIn and IsLoggedIn() then durHours = out end
+    return out
+end
+local WAS_HOURS = { [12] = 1, [24] = 2, [48] = 3 }   -- how lengths were kept before, whatever the game's are
 
 local function On() return JQ.IsEnabled(KEY) and JaseQoLDB ~= nil end
 M.On = On
@@ -90,7 +122,7 @@ function M.Book()
     local k = BookKey()
     local b = root.books[k]
     if not b then
-        b = {}
+        b = { fix = 1 }     -- (a new book has nothing to repair: see M.Repair)
         root.books[k] = b
     end
     b.listings = b.listings or {}
@@ -108,8 +140,29 @@ function M.Settings()
     root.settings = root.settings or {}
     local s = root.settings
     s.style = s.style or "steady"     -- steady | balanced | bold
-    s.dur = s.dur or 48               -- the listing length you use
+    -- the listing length you use: one of the game's three, in hours
+    local hours = DurHours()
+    if not s.durV and durHours then
+        -- (it was kept as 12 / 24 / 48 on every game: the same choice, in real hours)
+        s.dur = hours[WAS_HOURS[s.dur] or 3]
+        s.durV = 2
+    end
+    if s.durV then
+        local ok = false
+        for _, h in ipairs(hours) do if s.dur == h then ok = true end end
+        if not ok then s.dur = hours[#hours] end
+    else
+        s.dur = s.dur or 48
+    end
     return s
+end
+
+M.DurHours = DurHours
+-- The number the game posts a listing of h hours with (1, 2 or 3; the longest when h isn't one of them).
+function M.DurIndex(h)
+    local hours = DurHours()
+    for i, v in ipairs(hours) do if v == h then return i end end
+    return #hours
 end
 
 local function Left(L) return math.max(0, (L.q or 0) - (L.sold or 0) - (L.exp or 0) - (L.can or 0)) end
@@ -167,6 +220,20 @@ local function MastercraftEntry(id)
     return best
 end
 
+-- How many Auctionator's last scan saw listed (it keeps a count a day), or nil.
+-- Read from its saved data, not its public API: nil if that ever changes.
+function M.AuctionatorListed(id)
+    local adb = Auctionator and Auctionator.Database and Auctionator.Database.db
+    local e = type(adb) == "table" and adb[tostring(id)]
+    if not (type(e) == "table" and type(e.a) == "table") then return nil end
+    local last, n
+    for day, count in pairs(e.a) do
+        local d = tonumber(day)
+        if d and (not last or d > last) and type(count) == "number" then last, n = d, count end
+    end
+    return n
+end
+
 function M.MarketNow(id)
     local e = MastercraftEntry(id)
     local api = Auctionator and Auctionator.API and Auctionator.API.v1
@@ -184,7 +251,7 @@ function M.MarketNow(id)
     if e and not e.gone and not (aPrice and aT and aT > (e.t or 0) + DAY) then
         return e.p, e.n, e.t
     end
-    if aPrice then return aPrice, nil, aT end
+    if aPrice then return aPrice, M.AuctionatorListed(id), aT end
     if e and e.gone then return nil, 0, e.t end
 end
 
@@ -228,7 +295,7 @@ local function OnPost(loc, duration, qty, unit, commodity)
     local id, link = ItemFromLoc(loc)
     id = id or lastSellID
     if not id or type(qty) ~= "number" or qty < 1 or type(unit) ~= "number" or unit <= 0 then return end
-    local hours = DUR_HOURS[duration] or 48
+    local hours = DurHours()[duration] or DurHours()[3]
     local AH = C_AuctionHouse
     local dep
     if commodity and AH.CalculateCommodityDeposit then
@@ -333,12 +400,13 @@ local function Sale(name, count, gross, cut, t)
     -- listings this could be: estimated sales first (the mail confirms them),
     -- then ones still out, then ones the clock said expired, oldest first.
     -- Same price first; then any price (a bid below the buyout).
-    local cands = {}
+    local cands, picked = {}, {}
     for pass = 1, 2 do
         local these = {}
         for _, L in pairs(b.listings) do
-            if L.name == name and priceOK(L, pass == 1) and ((L.est or 0) > 0 or Left(L) > 0 or (L.inf or 0) > 0) then
+            if not picked[L] and L.name == name and priceOK(L, pass == 1) and ((L.est or 0) > 0 or Left(L) > 0 or (L.inf or 0) > 0) then
                 these[#these + 1] = L
+                picked[L] = true
             end
         end
         table.sort(these, function(a, c)
@@ -351,6 +419,7 @@ local function Sale(name, count, gross, cut, t)
     local left = count
     for _, L in ipairs(cands) do
         if left <= 0 then break end
+        local before = left
         -- confirm estimated units
         local take = math.min(left, L.est or 0)
         if take > 0 then
@@ -381,9 +450,12 @@ local function Sale(name, count, gross, cut, t)
             L.tSold = L.tSold and math.min(L.tSold, when) or when
             left = left - fix
         end
-        if cut then L.cut = (L.cut or 0) + cut * (count - left) / count end
-        L.conf = true
-        Close(L, t)
+        if before > left then
+            -- (its own share of this mail's cut, not everything matched so far)
+            if cut then L.cut = (L.cut or 0) + cut * (before - left) / count end
+            L.conf = true
+            Close(L, t)
+        end
     end
     if left > 0 then
         -- posted before the ledger knew (or elsewhere): income only, no timing
@@ -451,6 +523,12 @@ local function ReadOwned()
             local id = a.itemKey and a.itemKey.itemID
             local qty = a.quantity or 1
             local L = byAid[a.auctionID]
+            if L and id and L.id and L.id ~= id then
+                -- (the auction's number went to the wrong post: forget it there, and look for the right one)
+                L.aid = nil
+                byAid[a.auctionID] = nil
+                L = nil
+            end
             if not L and id then
                 -- a post the ledger saw but whose id it never heard
                 local best
@@ -465,10 +543,11 @@ local function ReadOwned()
             if not L and id and a.status ~= SOLD then
                 -- posted before the ledger (or by another addon path): followed from here on
                 local unit = a.buyoutAmount
-                -- when it was posted isn't known: take it as a 48 h auction
+                -- when it was posted isn't known: take it as the longest listing
+                local long = DurHours()[3]
                 local posted = now
-                if type(a.timeLeftSeconds) == "number" then posted = now + a.timeLeftSeconds - 48 * HOUR end
-                L = NewListing({ id = id, name = Plain(a.itemLink) or Name(id), q = qty, u = unit, dur = 48,
+                if type(a.timeLeftSeconds) == "number" then posted = now + a.timeLeftSeconds - long * HOUR end
+                L = NewListing({ id = id, name = Plain(a.itemLink) or Name(id), q = qty, u = unit, dur = long,
                     t = posted, who = me, st = "live", conf = true, aid = a.auctionID, adopt = true,
                     sold = 0, est = 0, rev = 0, exp = 0, can = 0 })
                 byAid[a.auctionID] = L
@@ -537,17 +616,41 @@ local EXPIRED_MSG = ERR_AUCTION_EXPIRED_S and SubjectPattern(ERR_AUCTION_EXPIRED
 
 -- Has this mail been counted? Mails are told apart by what they say and when
 -- they were sent (worked out from the days left: steady to a few seconds).
-local function Seen(b, key, sent, ty)
+-- peek: only ask, don't note it as counted.
+local function Seen(b, key, sent, ty, peek)
     for _, e in ipairs(b.seenMail) do
         if e.k == key then
             local d = math.abs((e.s or 0) - sent)
             if d < 300 then return true end
+            -- (noted before the dates were put right: those could be a day early)
+            if not e.v and math.abs(d - DAY) < 300 then return true end
             -- the temporary invoice and the final one for the same sale
             if e.ty ~= ty and (e.ty == "seller_temp_invoice" or ty == "seller_temp_invoice") and d < 4 * HOUR then return true end
         end
     end
-    b.seenMail[#b.seenMail + 1] = { k = key, s = sent, ty = ty }
+    if not peek then b.seenMail[#b.seenMail + 1] = { k = key, s = sent, ty = ty, v = 2 } end
     return false
+end
+
+-- What a sale mail says the buyer paid in all. The game's own mail window
+-- shows "bid" as the sale price. "buyout" is not the price on a stackable
+-- (commodity) sale: on WoW Forever it comes back as the number of units, which
+-- booked every such sale at 1c each. The auction house's cut settles it: the
+-- cut is a few percent of the total.
+local function Gross(bid, buyout, cut, count)
+    bid = (type(bid) == "number" and bid > 0) and bid or nil
+    buyout = (type(buyout) == "number" and buyout > 0) and buyout or nil
+    if not (type(cut) == "number" and cut > 0) then return bid or buyout or 0 end
+    local best, bestD
+    local function try(v)
+        if not v then return end
+        local d = math.abs(cut / v - DEFAULT_CUT)
+        if not bestD or d < bestD - 1e-9 then best, bestD = v, d end
+    end
+    try(bid)
+    try(buyout)
+    if bid and (count or 1) > 1 then try(bid * count) end   -- (should a game give the price a unit)
+    return best or 0
 end
 
 local function ScanMail()
@@ -558,23 +661,27 @@ local function ScanMail()
     for i = 1, n do
         local _, _, sender, subject, money, _, daysLeft, itemCount = GetInboxHeaderInfo(i)
         if type(daysLeft) == "number" and type(subject) == "string" then
-            if daysLeft > (b.mailLife or 30) and daysLeft < 100 then b.mailLife = math.ceil(daysLeft) end
-            local sent = math.min(now, now - ((b.mailLife or 30) - daysLeft) * DAY)
+            -- (auction house mail lasts 30 days. The life used to be learned from
+            -- every mail in the inbox, and one longer-lived mail dated every sale a
+            -- day early: before it was posted)
+            local sent = math.min(now, now - (MAIL_DAYS - daysLeft) * DAY)
             local invType, itemName, buyer, bid, buyout, deposit, consignment, _, _, _, count
             if GetInboxInvoiceInfo then
                 invType, itemName, buyer, bid, buyout, deposit, consignment, _, _, _, count = GetInboxInvoiceInfo(i)
             end
+            -- (how a mail's money was read before Gross: a mail counted then is not counted again)
+            local was = (buyout and buyout > 0) and buyout or bid or 0
             if invType == "seller" or invType == "seller_temp_invoice" then
-                local gross = (buyout and buyout > 0) and buyout or bid or 0
-                local key = table.concat({ "s", tostring(itemName), tostring(count or 1), tostring(gross), tostring(buyer) }, "|")
-                if not Seen(b, key, sent, invType) then
+                local gross = Gross(bid, buyout, consignment, count or 1)
+                local function key(g) return table.concat({ "s", tostring(itemName), tostring(count or 1), tostring(g), tostring(buyer) }, "|") end
+                if not (was ~= gross and Seen(b, key(was), sent, invType, true)) and not Seen(b, key(gross), sent, invType) then
                     Sale(itemName, count or 1, gross, consignment, sent)
                     changed = true
                 end
             elseif invType == "buyer" then
-                local paid = (buyout and buyout > 0) and buyout or bid or 0
-                local key = table.concat({ "b", tostring(itemName), tostring(count or 1), tostring(paid) }, "|")
-                if not Seen(b, key, sent, invType) then
+                local paid = (type(bid) == "number" and bid > 0) and bid or was
+                local function key(g) return table.concat({ "b", tostring(itemName), tostring(count or 1), tostring(g) }, "|") end
+                if not (was ~= paid and Seen(b, key(was), sent, invType, true)) and not Seen(b, key(paid), sent, invType) then
                     b.buys[#b.buys + 1] = { id = IdOfName(itemName), name = itemName, n = count or 1, c = paid, t = sent }
                     changed = true
                 end
@@ -606,8 +713,10 @@ function M.Watched()
     return ids
 end
 
+local scanDirty = false   -- a scan point was added since the last snapshot (see Scan points, below)
 function M.Snapshot()
     if not On() then return end
+    M.HookScans()
     local b = M.Book()
     local changed = false
     for id in pairs(M.Watched()) do
@@ -632,7 +741,263 @@ function M.Snapshot()
             end
         end
     end
-    if changed then Changed() end
+    if changed or scanDirty then
+        -- (price history has moved on: MarketMats.lua keeps its trends until this changes)
+        scanDirty = false
+        M.priceVersion = (M.priceVersion or 0) + 1
+        Changed()
+    end
+end
+
+-------------------------------------------------------------------------------
+--  Scan points: the listed count at every scan, not one a day
+--
+--  Auctionator keeps one count per item per day (the day's highest), so two
+--  scans on the same day can't show anything leaving, and from one day to the
+--  next a fall is as likely listings running out (the longest listing is a
+--  day) as sales. So every time Auctionator writes a price from a scan or a
+--  search, the count it saw is kept here with the time:
+--      snaps[id].sc = { {time, lowest price, listed}, ... }   (oldest first)
+--  M.ScanDemand turns those into units sold a day: between two points a few
+--  hours apart, what left beyond the share that could have simply run out.
+-------------------------------------------------------------------------------
+local SCAN_POINTS = 30          -- points kept an item
+local SCAN_KEEP = 6 * DAY       -- and for how long
+local SAME_SCAN = 15 * 60       -- a newer count this soon replaces the last point
+local PAIR_MAX = 12 * HOUR      -- two points further apart than this say nothing about sales
+local PAIR_HOURS = 6            -- hours of such pairs needed before the figure counts
+local FULL_SCAN = 100           -- prices written since a scan started for it to count as a full one
+                                -- (a small auction house has only a few hundred things on it)
+local wanted, wantedAt
+local scanCalls = 0
+
+local function Wanted()
+    local now = time()
+    if not wanted or now - (wantedAt or 0) > 120 then
+        wanted = M.Watched()
+        for id in pairs((JaseQoLDB and JaseQoLDB.vendorPrices) or {}) do wanted[id] = true end
+        wantedAt = now
+    end
+    return wanted
+end
+
+local function ScanPoint(id, p, n, t)
+    local b = M.Book()
+    local s = b.snaps[id] or { d = {}, drop = {} }
+    b.snaps[id] = s
+    local sc = s.sc
+    if not sc then sc = {}; s.sc = sc end
+    local last = sc[#sc]
+    if last and t - last[1] < SAME_SCAN then
+        last[1], last[2], last[3] = t, p or last[2], n
+    else
+        sc[#sc + 1] = { t, p, n }
+        while #sc > SCAN_POINTS do table.remove(sc, 1) end
+    end
+    scanDirty = true
+end
+
+-- Auctionator has just written a price (after its Database:SetPrice).
+local function OnScanPrice(_, key, price, available)
+    scanCalls = scanCalls + 1
+    if type(available) ~= "number" or not On() then return end
+    local id = tonumber(key)
+    if not id or not Wanted()[id] then return end
+    ScanPoint(id, type(price) == "number" and price or nil, available, time())
+end
+
+local scanHooked = false
+function M.HookScans()
+    if scanHooked then return true end
+    local db = Auctionator and Auctionator.Database
+    if type(db) ~= "table" or type(db.SetPrice) ~= "function" or not hooksecurefunc then return false end
+    -- (called thousands of times in a full scan: a plain pcall, nothing built per call)
+    scanHooked = pcall(hooksecurefunc, db, "SetPrice", function(self, key, price, available)
+        local ok, err = pcall(OnScanPrice, self, key, price, available)
+        if not ok then JQ.Error("sales ledger: scan point", err) end
+    end) and true or false
+    return scanHooked
+end
+
+function M.ScanStarted() scanCalls = 0 end
+
+-- A full scan has finished (it started at `start`): anything followed that
+-- it didn't see has none listed now.
+function M.ScanFinished(start)
+    if not On() or not scanHooked or scanCalls < FULL_SCAN then return end
+    scanCalls = 0
+    local now = time()
+    -- (one more scan that fed the measured figures: M.ScansToday)
+    local b = M.Book()
+    b.scanLog = b.scanLog or {}
+    local log = b.scanLog
+    if not log[#log] or now - log[#log] >= SAME_SCAN then log[#log + 1] = now end
+    while #log > 60 do table.remove(log, 1) end
+    start = (type(start) == "number" and start or now) - 5
+    for id in pairs(Wanted()) do
+        local s = M.Book().snaps[id]
+        local last = s and s.sc and s.sc[#s.sc]
+        if last and last[1] < start and (last[3] or 0) > 0 then ScanPoint(id, nil, 0, now) end
+    end
+end
+
+-- How many full scans today (since local midnight) fed the scan points.
+function M.ScansToday()
+    local log = M.Book().scanLog
+    if type(log) ~= "table" then return 0 end
+    local d = date("*t")
+    local midnight = time() - ((d.hour or 0) * HOUR + (d.min or 0) * 60 + (d.sec or 0))
+    local n = 0
+    for _, t in ipairs(log) do if t >= midnight then n = n + 1 end end
+    return n
+end
+
+-- Deposits as the game works them out (MarketSell.lua asks it at the auction
+-- house for what is in the bags): a unit, for listing length idx (1-3).
+function M.SetGameDeposit(id, idx, perUnit)
+    if not (On() and id and idx and type(perUnit) == "number" and perUnit >= 0) then return end
+    local b = M.Book()
+    b.depGame = b.depGame or {}
+    local e = b.depGame[id]
+    if not e then e = {}; b.depGame[id] = e end
+    e[idx] = perUnit
+end
+-- The game's own deposit for one unit listed `hours` long, or nil when it was never asked.
+function M.GameDeposit(id, hours)
+    local e = M.Book().depGame
+    e = e and e[id]
+    if not e then return nil end
+    return e[M.DurIndex(hours)]
+end
+
+-- What ran out and came back: { [itemID] = { n = units, t = when the last one ran out } }
+-- from listings this character posted that expired in the last week, less
+-- what has been posted of the item since.
+function M.ExpiredBack()
+    local out = {}
+    if not On() then return out end
+    local now, me = time(), Me()
+    local b = M.Book()
+    for _, L in pairs(b.listings) do
+        if L.id and L.who == me and L.st == "done" and (L.exp or 0) > 0 and (L.tEnd or 0) > now - 7 * DAY then
+            local e = out[L.id]
+            if not e then e = { n = 0, t = 0, first = L.tEnd }; out[L.id] = e end
+            e.n = e.n + L.exp
+            if L.tEnd > e.t then e.t = L.tEnd end
+            if L.tEnd < e.first then e.first = L.tEnd end
+        end
+    end
+    for _, L in pairs(b.listings) do
+        local e = L.id and out[L.id]
+        if e and L.who == me and not L.adopt and (L.t or 0) > e.first then e.n = e.n - (L.q or 0) end
+    end
+    for id, e in pairs(out) do
+        if e.n <= 0 then out[id] = nil end
+    end
+    return out
+end
+
+-- Units a day seen SOLD, from the scan points of the last days:
+-- { day, low, hours (covered by pairs of scans), scans } or nil when there
+-- aren't two scans a few hours apart yet. Between two scans what left the
+-- auction house is the fall in the listed count. Some of that may be listings
+-- running out: at most the share of them that could have in the gap (gap /
+-- the longest listing). `low` takes all of that share off (sales for sure,
+-- unless the lowest price rose with the fall: then the cheap ones were
+-- bought and nothing is taken off); `day` is halfway between that and the
+-- whole fall, the best single guess. New listings in the gap hide sales, so
+-- both err low.
+function M.ScanDemand(id)
+    local s = M.Book().snaps[id]
+    local sc = s and s.sc
+    if not sc or #sc < 2 then return nil end
+    local longest = (DurHours()[3] or 24) * HOUR
+    local now = time()
+    local sold, low, secs, scans = 0, 0, 0, 0
+    for i = 2, #sc do
+        local a, c = sc[i - 1], sc[i]
+        local gap = c[1] - a[1]
+        if a[1] > now - SCAN_KEEP and gap >= SAME_SCAN and gap <= PAIR_MAX and a[3] and c[3] then
+            secs = secs + gap
+            scans = scans + 1
+            local fall = a[3] - c[3]
+            if fall > 0 then
+                local rose = a[2] and c[2] and c[2] > a[2] * 1.01
+                local sure = rose and fall or math.max(0, fall - a[3] * math.min(1, gap / longest))
+                low = low + sure
+                sold = sold + (fall + sure) / 2
+            end
+        end
+    end
+    if secs < PAIR_HOURS * HOUR then return nil end
+    return { day = sold / secs * DAY, low = low / secs * DAY, hours = secs / HOUR, scans = scans + 1 }
+end
+
+-------------------------------------------------------------------------------
+--  One-off repairs to what earlier versions recorded wrongly (b.fix = how far
+--  they have run), once per book, after login:
+--    * listing lengths were kept as 12 / 24 / 48 hours whatever the game's are;
+--    * so a listing that had run its real time counted as "left early: sold".
+--      Those no sale mail ever confirmed are put back to expired (a late sale
+--      mail still turns one into a sale);
+--    * sale mails were dated a day early for a while (see ScanMail), which put
+--      sales before their own posts;
+--    * stackable sales were booked at 1c each (see Gross), and what you bought
+--      the same way.
+-------------------------------------------------------------------------------
+function M.Repair()
+    if not On() then return end
+    local hours = DurHours()
+    if not durHours then return end          -- (not until the game's lengths are known for sure)
+    local b = M.Book()
+    if (b.fix or 0) >= 1 then return end
+    for _, L in pairs(b.listings) do
+        local sold = L.sold or 0
+        local old = L.dur
+        local idx = WAS_HOURS[old]
+        if idx and hours[idx] ~= old then
+            L.dur = hours[idx]
+            -- (one found already up was taken as posted 48 hours before it runs out)
+            if L.adopt and L.aid and L.t then L.t = L.t + (old - L.dur) * HOUR end
+            if not L.adopt and sold > 0 and (L.est or 0) >= sold and not L.cut and L.t and L.tSold
+                and L.tSold - L.t >= L.dur * HOUR - 120 then
+                L.sold, L.est = 0, 0
+                L.rev = math.max(0, (L.rev or 0) - (L.u or 0) * sold)
+                L.exp = (L.exp or 0) + sold
+                L.inf = (L.inf or 0) + sold
+                L.sT, L.tSold, L.hints = nil, nil, nil
+                L.tEnd = L.t + L.dur * HOUR
+                sold = 0
+            end
+        end
+        if not L.adopt and L.t and L.tEnd and L.tEnd < L.t - 60 and L.tEnd + DAY >= L.t - 60 then
+            L.tEnd = L.tEnd + DAY
+            if sold > 0 then
+                L.tSold = math.max(L.t, L.tEnd)
+                if (L.sT or 0) <= 0 then L.sT = sold * (L.tSold - L.t) / HOUR end
+            end
+        end
+        if sold > 0 and (L.est or 0) == 0 and L.cut and (L.rev or 0) <= sold then
+            if (L.u or 0) > 1 then
+                L.rev = L.u * sold
+            elseif L.cut > 0 then
+                local g = math.floor(L.cut / DEFAULT_CUT + 0.5)
+                if g > (L.rev or 0) then
+                    L.rev = g
+                    L.u = g / sold
+                end
+            end
+        end
+    end
+    local buys = {}
+    for _, e in ipairs(b.buys) do
+        if (e.c or 0) > (e.n or 1) then buys[#buys + 1] = e end
+    end
+    b.buys = buys
+    b.cut = nil          -- (it was averaged over the 1c sales too: learned again from the next sale mail)
+    b.mailLife = nil
+    b.fix = 1
+    Changed()
 end
 
 -------------------------------------------------------------------------------
@@ -671,7 +1036,10 @@ function M.Tidy()
     for _, s in pairs(b.snaps) do
         for day in pairs(s.d or {}) do if day < oldest then s.d[day] = nil end end
         for day in pairs(s.drop or {}) do if day < oldest then s.drop[day] = nil end end
+        -- (scan points: a few days' worth)
+        while s.sc and s.sc[1] and s.sc[1][1] < now - 6 * DAY do table.remove(s.sc, 1) end
     end
+    while b.scanLog and b.scanLog[1] and b.scanLog[1] < now - 6 * DAY do table.remove(b.scanLog, 1) end
     if changed then Changed() end
 end
 
@@ -728,13 +1096,19 @@ local EVENTS = {
 ev:SetScript("OnEvent", function(_, event, a1)
     if event == "PLAYER_LOGIN" then
         Hook()
-        C_Timer.After(8, function() JQ.Try("sales ledger: tidy", M.Tidy); JQ.Try("sales ledger: snapshot", M.Snapshot) end)
+        M.HookScans()
+        C_Timer.After(8, function()
+            JQ.Try("sales ledger: repair", M.Repair)
+            JQ.Try("sales ledger: tidy", M.Tidy)
+            JQ.Try("sales ledger: snapshot", M.Snapshot)
+        end)
         C_Timer.NewTicker(60, function() JQ.Try("sales ledger: tidy", M.Tidy) end)
         return
     end
     if not On() then return end
     if event == "AUCTION_HOUSE_SHOW" then
         Hook()
+        M.HookScans()
         ownedQueried = false
         C_Timer.After(3, function() JQ.Try("sales ledger: your auctions", QueryOwned) end)
     elseif event == "AUCTION_HOUSE_CLOSED" then
@@ -766,9 +1140,13 @@ ev:SetScript("OnEvent", function(_, event, a1)
 end)
 for _, e in ipairs(EVENTS) do pcall(ev.RegisterEvent, ev, e) end
 
-JQ.byKey[KEY].onEnable = function() Hook() end
+-- (switched on after login: the book is put right then, as it is at login)
+JQ.byKey[KEY].onEnable = function()
+    Hook()
+    if IsLoggedIn == nil or IsLoggedIn() then JQ.Try("sales ledger: repair", M.Repair) end
+end
 
 -- for tests
 JQ._MarketLedger = { OnPost = OnPost, Sale = Sale, SaleHint = SaleHint, Expired = Expired, OnCancel = OnCancel,
     ReadOwned = ReadOwned, ScanMail = ScanMail, ExpireByTime = ExpireByTime, SubjectPattern = SubjectPattern,
-    Seen = Seen, OnSystem = OnSystem }
+    Seen = Seen, OnSystem = OnSystem, Gross = Gross }

@@ -37,7 +37,9 @@
 --    sort = nil | "desc" | "asc" (by profit), tab = "plan" | "guide",
 --    guides = { [profession] = { name, steps = {...}, at } } (the Wowhead plans imported), lastLine = skill line last open,
 --    skip = { ["Character|Profession"] = { [step key] = true } } (guide steps you skipped here),
---    debug = bool, debugLog = { "time  text", ... } (/jprof debug: what opening professions does) }
+--    debug = bool, debugLog = { "time  text", ... } (/jprof debug: what opening professions does),
+--    hideGold = bool (the list's Gold button off), crafts = { [recipe id] = the count you last typed for it },
+--    toldOff = bool (the line about the game's window, said once when the module is switched off) }
 -------------------------------------------------------------------------------
 local _, JQ = ...
 local KEY = "profView"
@@ -45,11 +47,14 @@ local KEY = "profView"
 JQ.AddModule({
     key = KEY,
     label = "Professions: one window",
-    description = "Opening a profession shows one JaseTools window instead of the game's: your recipes with search and filters, the picked recipe's materials (yours and your alts') with Make and Plan mats, the item an enchant goes on picked right there, and your request plan and a leveling guide imported from Wowhead beside them. Classic view opens the game's own window. Off unless you switch it on: here, with /jq profView, or with the JaseTools view button on the game's profession window. Needs Request mats from alts.",
+    description = "One window for a profession: recipes, materials, gold, your plan and a leveling guide. Needs "
+        .. ((JQ.byKey and JQ.byKey.altRequest and JQ.byKey.altRequest.label) or "Request mats from alts") .. ".",
     default = false,
 })
 
 local UI = JQ.UI
+-- (the shared colours; set here too in case UI.lua is an older one)
+UI.GOOD, UI.BAD, UI.WARN = UI.GOOD or "59d959", UI.BAD or "ff7070", UI.WARN or "ffb040"
 local win, db
 local classic = false      -- the game's own window was asked for, until it closes
 local tucked               -- the game's window's own scale and alpha while it is out of sight
@@ -59,7 +64,7 @@ local byOut = {}           -- [item made] = recipe
 local byName = {}
 local selected             -- recipe id
 local pending = false
-local RefreshDetail, RefreshGuide   -- forward (below)
+local RefreshDetail, RefreshGuide, SetList   -- forward (below)
 local PlanGuideStep, PlanGuideTo, NextOrderEntry, SetTab   -- forward (the guide, below)
 
 -- Skill lines, to switch profession from this window (the game's own tabs are out of sight).
@@ -136,6 +141,18 @@ local ProfessionInfo -- forward (the open profession, below)
 
 local ItemCount = (C_Item and C_Item.GetItemCount) or GetItemCount
 local function T() return C_TradeSkillUI end
+
+-- Gold figures come from the auction prices another addon has read: Auctionator
+-- or Mastercraft. Without either, the gold column and lines are left out and
+-- the window says why (everything else works the same).
+local function HasPrices()
+    local a = _G.Auctionator
+    return (type(a) == "table" and type(a.API) == "table" and a.API.v1 ~= nil) or type(_G.MastercraftDB) == "table"
+end
+-- (the module this window is built on, by the name Settings shows for it)
+local PLANS_MODULE = (JQ.byKey and JQ.byKey.altRequest and JQ.byKey.altRequest.label) or "Request mats from alts"
+local NEEDS_REQUESTS = ("The Professions window needs \"%s\" switched on too: turn it on in Settings (/jq), then open a profession."):format(PLANS_MODULE)
+local NO_PRICE_HINT ="No auction price yet: scan the auction house with Auctionator or Mastercraft."
 
 local function Blizzard() return _G.ProfessionsFrame end
 
@@ -284,6 +301,30 @@ local function MissingText(miss)
     return miss and ("Needs " .. table.concat(miss, ", ") .. " nearby") or nil
 end
 
+-- The sales advisor's gold a day for what a recipe makes (Sales ledger), kept until the next refresh of prices.
+local dayCache = {}
+local function PerDay(r)
+    if not (r.out and JQ.Market and JQ.Market.On()) then return nil end
+    local v = dayCache[r.id]
+    if v == nil then
+        v = JQ.Market.Score(r.out) or false
+        dayCache[r.id] = v
+    end
+    return v or nil
+end
+
+-- The recipe list's gold columns: Per day (the sales advisor on) and Profit (a
+-- price addon here). Neither shows with the Gold button off (db.hideGold), or
+-- in a window too narrow for them (narrow: a small screen, see Fit).
+local narrow = false
+local function GoldCols()
+    if db.hideGold or narrow then return false, false end
+    return (JQ.Market ~= nil and JQ.Market.On()) and true or false, HasPrices() and true or false
+end
+
+-- The recipe list is in the game's order, under its headings, until a column
+-- heading is clicked: db.sortCol = "name" | "skill" | "profit" | "gpd" | "can",
+-- db.sortDesc = high (or Z) first. A third click on the heading clears it.
 local function ListItems()
     local needle = win and win.search:Needle() or ""
     local shown = {}
@@ -295,23 +336,32 @@ local function ListItems()
         if show then shown[#shown + 1] = { r = r, can = can } end
     end
     local items = {}
-    if db.sort == "gpd" and not (JQ.Market and JQ.Market.On()) then db.sort = "desc" end
-    if db.sort then
-        -- by the profit of one craft, or by the sales advisor's gold a day
-        -- (Sales ledger); what has no price goes last
+    local col = db.sortCol
+    local dayCol, profitCol = GoldCols()
+    if col == "gpd" and not dayCol then col = nil end
+    if col == "profit" and not profitCol then col = nil end
+    if col then
+        -- one list by that column; what has nothing in it (no price) goes last
         for _, e in ipairs(shown) do
-            if db.sort == "gpd" then
-                e.profit = e.r.out and JQ.Market.Score(e.r.out) or nil
+            if col == "name" then
+                e.key = e.r.name:lower()
+            elseif col == "skill" then
+                e.key = e.r.diff and (3 - e.r.diff) or nil      -- (orange, the best chance, is highest)
+            elseif col == "can" then
+                e.key = e.can
+            elseif col == "gpd" then
+                e.key = PerDay(e.r)
             else
-                e.profit = RecipeProfit(e.r)
+                e.key = RecipeProfit(e.r)
             end
         end
+        local desc = db.sortDesc
         table.sort(shown, function(a, b)
-            local pa, pb = a.profit, b.profit
-            if (pa == nil) ~= (pb == nil) then return pa ~= nil end
-            if pa == nil or pa == pb then return a.r.name < b.r.name end
-            if db.sort == "asc" then return pa < pb end
-            return pa > pb
+            local x, y = a.key, b.key
+            if (x == nil) ~= (y == nil) then return x ~= nil end
+            if x == nil or x == y then return a.r.name < b.r.name end
+            if desc then return x > y end
+            return x < y
         end)
         items = shown
     else
@@ -325,9 +375,136 @@ local function ListItems()
         end
     end
     if #items == 0 then
-        items[1] = { head = #recipes == 0 and "Reading your recipes..." or "No recipe matches" }
+        -- (said in the middle of the list, as every JaseTools page says what it needs)
+        items.empty = (#recipes == 0 and "Reading your recipes...")
+            or (needle ~= "" and "No recipe matches your search.")
+            or "No recipe passes the lit buttons above (Can make, Skill ups). Switch one off to see more."
     end
     return items
+end
+
+-- Draw the recipe list again (keep = stay where it is scrolled to) and its headings.
+function SetList(keep)
+    if not win then return end
+    local items = ListItems()
+    win.list:SetItems(items, keep)
+    if win.listEmpty then
+        win.listEmpty:SetText(items.empty or "")
+        win.listEmpty:SetShown(items.empty ~= nil)
+    end
+    if win.LayoutHeads then win.LayoutHeads() end
+end
+
+-- A click on a recipe-list heading, as on every JaseTools list: sort by it
+-- (first = its first direction, true for high first), again for the other way
+-- round, a third time for the game's own order under its group names.
+local function SortBy(col, first)
+    first = first and true or false
+    if db.sortCol ~= col then
+        db.sortCol, db.sortDesc = col, first
+    elseif (db.sortDesc and true or false) == first then
+        db.sortDesc = not first
+    else
+        db.sortCol, db.sortDesc = nil, nil
+    end
+    SetList()
+end
+
+-- A click on a materials heading: sort the materials by it, again for the
+-- other way round, a third time for the recipe's own order.
+local function MatSortBy(col, first)
+    first = first and true or false
+    local s = db.matSort
+    if s and s.col == col then
+        if s.desc == first then s.desc = not first else db.matSort = nil end
+    else
+        db.matSort = { col = col, desc = first }
+    end
+    RefreshDetail()
+end
+
+-- The materials in the order asked for. A material made from others keeps
+-- those (the indented rows) under it: only the recipe's own materials are sorted.
+local function SortMats(rows)
+    local s = db.matSort
+    if not s or #rows < 2 then return rows end
+    local groups = {}
+    for _, e in ipairs(rows) do
+        if (e.depth or 0) == 0 or #groups == 0 then
+            groups[#groups + 1] = { head = e, at = #groups + 1, e }
+        else
+            table.insert(groups[#groups], e)
+        end
+    end
+    local function key(e)
+        if s.col == "name" then return tostring((UI.ItemNameQuality(e.id)) or ""):lower() end
+        return e[s.col] or 0
+    end
+    table.sort(groups, function(a, b)
+        local x, y = key(a.head), key(b.head)
+        if x == y then return a.at < b.at end
+        if s.desc then return x > y end
+        return x < y
+    end)
+    local out = {}
+    for _, g in ipairs(groups) do
+        for _, e in ipairs(g) do out[#out + 1] = e end
+    end
+    return out
+end
+
+-- A heading button for a list column (text at the left or the right), with a tooltip.
+-- It looks and behaves as UI.SortHeading does (the label lit, "v" for its first
+-- direction and "^" for the other, before a right-aligned label and after a
+-- left-aligned one); it is its own button for the tooltip that says what the column is.
+local function HeadButton(parent, label, justify, tipTitle, tipText, onClick)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetHeight(18)
+    UI.Fill(b, 1, 1, 1, 0.08, "HIGHLIGHT")
+    b.text = UI.Text(b, 10, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], justify)
+    b.text:SetAllPoints()
+    b.label = label
+    b.text:SetText(label)
+    b:SetScript("OnClick", onClick)
+    b:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText(tipTitle, 1, 1, 1)
+        GameTooltip:AddLine(tipText, 0.8, 0.8, 0.8, true)
+        GameTooltip:AddLine("Click to sort by it, again to reverse, a third time for the usual order.", 0.62, 0.62, 0.66, true)
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", UI.HideTip)
+    -- on = this is the column sorted by; desc = high (or Z) first
+    local right = justify == "RIGHT"
+    function b:Mark(on, desc)
+        if on then
+            -- (numbers start high first, names A first: the other way is "reversed")
+            local arrow = ((desc and true or false) == right) and "v" or "^"
+            self.text:SetText(right and (arrow .. " " .. self.label) or (self.label .. " " .. arrow))
+            self.text:SetTextColor(UI.Accent())
+        else
+            self.text:SetText(self.label)
+            self.text:SetTextColor(UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
+        end
+    end
+    return b
+end
+
+-- A line that can be cut short (a long recipe name): the whole of it in a
+-- tooltip while the mouse is on it. Clicks pass through.
+local function CutTip(fs, parent)
+    local f = CreateFrame("Frame", nil, parent)
+    f:SetAllPoints(fs)
+    f:EnableMouse(true)
+    if f.SetMouseClickEnabled then f:SetMouseClickEnabled(false) end
+    f:SetScript("OnEnter", function(self)
+        if not (fs.IsTruncated and fs:IsTruncated()) then return end
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText(fs:GetText() or "", 1, 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    f:SetScript("OnLeave", UI.HideTip)
+    return f
 end
 
 -------------------------------------------------------------------------------
@@ -337,6 +514,36 @@ local function Crafts()
     local n = win and tonumber(win.count:GetText()) or 1
     if not n or n < 1 then n = 1 end
     return math.floor(n)
+end
+
+-- The Crafts box changed. A number you typed is remembered for that recipe
+-- (db.crafts[recipe id]) and is back in the box the next time you pick it.
+local function CountChanged(_, userInput)
+    if userInput and selected and db then
+        local n = Crafts()
+        db.crafts = db.crafts or {}
+        db.crafts[selected] = n > 1 and n or nil
+    end
+    if win and win.detail and win.detail.make then RefreshDetail() end
+end
+
+-- How many of an item you hold (bags, bank, mail) and how many your other
+-- characters do, as Alt tracking last saw them (nil for the alts: none known).
+local function OwnCounts(id)
+    local R, A = JQ.Requests, JQ.Alts
+    if not (id and R and R.Holdings and A and A.RealmTable) then return nil end
+    local me = A.MyName()
+    local mine = 0
+    local bags, bank, mail = R.Holdings(me)
+    mine = ((bags and bags[id]) or 0) + ((bank and bank[id]) or 0) + ((mail and mail[id]) or 0)
+    local alts, any = 0, false
+    for name, data in pairs(A.RealmTable() or {}) do
+        if name ~= me and type(data) == "table" then
+            any = true
+            alts = alts + (A.Count(data, id))
+        end
+    end
+    return mine, any and alts or nil
 end
 
 local function ReagentList(r)
@@ -383,9 +590,26 @@ local function BestCost(id, qty, depth, seen)
     return nil
 end
 
+-- Money as text ("12g 05s 00c"): JaseTools' one way of writing it (UI.Money).
 local function Gold(copper)
+    copper = math.floor(copper + 0.5)
+    if UI.Money then
+        local ok, s = pcall(UI.Money, copper)
+        if ok and type(s) == "string" then return s end
+    end
     local R = JQ.Requests
-    return R and R.Money and R.Money(math.floor(copper + 0.5)) or tostring(copper)
+    return R and R.Money and R.Money(copper) or tostring(copper)
+end
+
+-- The same for a narrow list column: no copper from a gold up, no silver from a hundred gold.
+local function GoldShort(copper)
+    copper = math.floor(copper + 0.5)
+    if copper >= 1000000 then
+        copper = math.floor(copper / 10000 + 0.5) * 10000
+    elseif copper >= 10000 then
+        copper = math.floor(copper / 100 + 0.5) * 100
+    end
+    return Gold(copper)
 end
 
 -- What one craft of a recipe costs in materials (each bought or made,
@@ -455,6 +679,11 @@ end
 -- The gold lines under a recipe: everything for N crafts, what's still to
 -- buy after your own stock and your alts, and what the result is worth.
 local function CostLines(r, n, rows)
+    if not HasPrices() then
+        -- (two short lines: one line here can't wrap)
+        return { "|cff9e9ea8Gold costs aren't shown: they need auction prices,|r",
+            "|cff9e9ea8read by the Auctionator or Mastercraft addon.|r" }
+    end
     local lines = {}
     local all, unpriced, vendor, made = 0, 0, false, 0
     for _, g in ipairs(r.reagents) do
@@ -474,7 +703,7 @@ local function CostLines(r, n, rows)
         lines[#lines + 1] = ("Materials for %d: |cffffffff%s|r%s%s"):format(n, Gold(all),
             n > 1 and ("  |cff9e9ea8" .. Gold(all / n) .. " each|r") or "", noteText)
     else
-        lines[#lines + 1] = "Materials: no auction price yet - scan the auction house." .. noteText
+        lines[#lines + 1] = "No price yet: scan with Auctionator or Mastercraft." .. noteText
     end
     -- what your stock and your alts don't cover
     local toBuy, missing = 0, 0
@@ -486,9 +715,10 @@ local function CostLines(r, n, rows)
         end
     end
     if missing > 0 then
-        lines[#lines + 1] = ("Still to buy (you and your alts don't have it): |cffffffff%s|r"):format(Gold(toBuy))
+        -- (the figure first: the end of a line is the part a narrow window cuts off)
+        lines[#lines + 1] = ("Still to buy: |cffffffff%s|r  |cff9e9ea8(what you and your alts don't have)|r"):format(Gold(toBuy))
     elseif #rows > 0 then
-        lines[#lines + 1] = "|cff59d959Nothing to buy: you and your alts have it all.|r"
+        lines[#lines + 1] = "|cff" .. UI.GOOD .. "Nothing to buy: you and your alts have it all.|r"
     end
     -- what it makes
     local worth = r.out and JQ.CostToBuy and JQ.CostToBuy(r.out, r.per * n)
@@ -505,7 +735,7 @@ local function CostLines(r, n, rows)
         end
         local diff = worth - spend
         lines[#lines + 1] = ("Sells for about |cffffffff%s|r: |cff%s%s %s|r%s"):format(Gold(worth),
-            diff >= 0 and "59d959" or "ff7070", diff >= 0 and "profit" or "loss", Gold(math.abs(diff)), note2)
+            diff >= 0 and UI.GOOD or UI.BAD, diff >= 0 and "profit" or "loss", Gold(math.abs(diff)), note2)
     end
     return lines
 end
@@ -518,7 +748,9 @@ local function RowEnter(self)
     local qty = self.need or 0
     if qty > 0 and JQ.Requests then
         local _, how, buy, make = BestCost(self.itemID, qty, 0, {})
-        if how == "vendor" then
+        if not HasPrices() and how ~= "vendor" then
+            GameTooltip:AddLine("Gold costs need the Auctionator or Mastercraft addon.", 0.62, 0.62, 0.66, true)
+        elseif how == "vendor" then
             GameTooltip:AddLine("Sold by vendors: no auction price counted.", 0.62, 0.62, 0.66, true)
         else
             if buy then GameTooltip:AddDoubleLine(("Buy %d"):format(qty), Gold(buy), 0.9, 0.9, 0.9, 1, 1, 1) end
@@ -535,7 +767,7 @@ local function RowEnter(self)
             if buy and make then
                 GameTooltip:AddLine(make < buy and "Cheaper to make." or "Cheaper to buy.", 0.35, 0.85, 0.35)
             elseif not buy and not make then
-                GameTooltip:AddLine("No auction price yet.", 0.62, 0.62, 0.66)
+                GameTooltip:AddLine(NO_PRICE_HINT, 0.62, 0.62, 0.66, true)
             end
         end
         if self.sub then
@@ -546,7 +778,7 @@ local function RowEnter(self)
         local R = JQ.Requests
         if R.MakeRecipe(self.itemID, JQ.Alts.MyName()) and R.BuyOnly then
             if not JQ.IsEnabled("planSubMats") then
-                GameTooltip:AddLine("Plans buy it: Plans make sub-materials is off.", 1, 0.82, 0.35, true)
+                GameTooltip:AddLine("Plans buy it: Plans make sub-materials is switched off.", 1, 0.82, 0.35, true)
             elseif R.BuyOnly(self.itemID) then
                 GameTooltip:AddLine("Plans always buy it. Right-click: let plans make it again.", 1, 0.82, 0.35, true)
             else
@@ -577,8 +809,8 @@ local ICON = {
     vendor = "|TInterface\\GossipFrame\\VendorGossipIcon:12:12|t",
 }
 local KIND_TEXT = {
-    ok = ICON.bags .. " |cff59d959in bags|r", alts = ICON.alts .. " |cffffd25afrom alts|r",
-    vendor = ICON.vendor .. " |cff9e9ea8vendor|r", missing = ICON.buy .. " |cffff7070buy|r",
+    ok = ICON.bags .. " |cff" .. UI.GOOD .. "in bags|r", alts = ICON.alts .. " |cff" .. UI.WARN .. "from alts|r",
+    vendor = ICON.vendor .. " |cff9e9ea8vendor|r", missing = ICON.buy .. " |cff" .. UI.BAD .. "buy|r",
 }
 
 -------------------------------------------------------------------------------
@@ -742,7 +974,7 @@ local function ShowTargetMenu(anchor)
         end
         b.entry = e
         b:SetOn(e.guid == enchantTarget)
-        b.text:SetText((e.worn and "|cffffd25aworn|r  " or "") .. (e.link or e.name))
+        b.text:SetText((e.worn and "|cff" .. UI.WARN .. "worn|r  " or "") .. (e.link or e.name))
         b:Show()
     end
     local extra = #targets - n
@@ -777,7 +1009,7 @@ local function RefreshTarget(r, shown)
     if e then
         row.icon:SetTexture(e.icon or 134400)
         row.name:SetText(e.link or e.name)
-        row.info:SetText(tag .. (e.worn and "|cffffd25aworn: the game asks before every cast|r" or "click to change"))
+        row.info:SetText(tag .. (e.worn and "|cff" .. UI.WARN .. "worn: the game asks before every cast|r" or "click to change"))
     elseif #targets > 0 then
         row.icon:SetTexture(134400)
         row.name:SetText("Pick the item to enchant")
@@ -805,6 +1037,7 @@ function RefreshDetail()
         d.target:Hide()
         if targetMenu then targetMenu:Hide() end
         d.make:SetEnabledLook(false); d.makeAll:SetEnabledLook(false); d.plan:SetEnabledLook(false)
+        d.missing, d.short = nil, nil
         return
     end
     local R = JQ.Requests
@@ -816,17 +1049,45 @@ function RefreshDetail()
     d.name:SetText(r.name)
     d.name:SetTextColor(1, 1, 1)
     local dc = DIFF[r.diff or -1]
-    d.sub:SetText(("Makes %d each  •  you can make |cff%s%d|r now%s"):format(r.per, can > 0 and "59d959" or "ff7070", can,
-        (dc and SKILL_WORD[r.diff]) and ("  •  skill-up chance |cff%02x%02x%02x%s|r"):format(dc[1] * 255, dc[2] * 255, dc[3] * 255, SKILL_WORD[r.diff]) or ""))
+    -- (one line that can't wrap: kept short so all of it shows)
+    d.sub:SetText(("Makes %d  •  can make |cff%s%d|r now%s"):format(r.per, can > 0 and UI.GOOD or UI.BAD, can,
+        (dc and SKILL_WORD[r.diff]) and ("  •  skill-up: |cff%02x%02x%02x%s|r"):format(dc[1] * 255, dc[2] * 255, dc[3] * 255, SKILL_WORD[r.diff]) or ""))
     local miss = Missing(r)
     win.missKey = table.concat(miss or {}, ",")   -- (the tick redraws when this changes)
-    d.req:SetText(miss and ("|cffff5a4a%s: you can't make it here.|r"):format(MissingText(miss)) or "")
+    -- the line under it: how many of it your plan still has to make, and what's missing here besides materials
+    local left = R and R.GoalLeft and r.out and R.GoalLeft(r.out)
+    local planNote = (left and left > 0) and ("|cff%sIn your plan: make %d|r"):format(UI.AccentHex(), left) or nil
+    local under
+    if miss and planNote then
+        under = planNote .. "  •  |cff" .. UI.BAD .. MissingText(miss) .. "|r"
+    elseif miss then
+        under = ("|cff" .. UI.BAD .. "%s: you can't make it here.|r"):format(MissingText(miss))
+    else
+        under = planNote or ""
+    end
+    -- how many of what it makes you already have, and your alts (Alt tracking)
+    if r.out then
+        local ok, mine, alts = pcall(OwnCounts, r.out)
+        if ok and mine and mine + (alts or 0) > 0 then
+            local own = ("|cff9e9ea8You have %d%s|r"):format(mine, alts and (", alts have %d"):format(alts) or "")
+            under = under ~= "" and (under .. "  •  " .. own) or own
+        end
+    end
+    d.req:SetText(under)
 
     local rows, request, tot = {}, {}, { request = 0, vendor = 0, still = 0 }
     if R and #r.reagents > 0 then rows, request, tot = R.Breakdown(ReagentList(r), n) end
+    rows = SortMats(rows)
+    if d.MarkHeads then d.MarkHeads() end
+    local priced = HasPrices()
+    -- only the rows there is room for (the gold lines and the summary sit under them)
+    local fit = #d.rows
+    local midH = d.mid and d.mid:GetHeight() or 0
+    if midH > 0 then fit = math.max(1, math.min(fit, math.floor((midH - 118 - 96) / 36))) end
+    if (r.enchant or not r.out) and fit > 1 then fit = fit - 1 end   -- (the Enchant on row goes under them)
     local bags = R and R.Holdings(JQ.Alts.MyName()) or {}
     for i, row in ipairs(d.rows) do
-        local e = rows[i]
+        local e = i <= fit and rows[i] or nil
         if e then
             local name, q = UI.ItemNameQuality(e.id)
             row.itemID = e.id
@@ -838,9 +1099,9 @@ function RefreshDetail()
             local inBags = bags[e.id] or 0
             local tag = KIND_TEXT[e.kind] or ""
             if e.kind == "make" then
-                tag = ICON.make .. (" |cffffd25amake %d|r"):format(e.makeQty or 0)
+                tag = ICON.make .. (" |cff" .. UI.WARN .. "make %d|r"):format(e.makeQty or 0)
             elseif e.kind == "ok" and inBags < e.need then
-                tag = ICON.bank .. " |cffffd25ayour bank / mail|r"
+                tag = ICON.bank .. " |cff" .. UI.WARN .. "your bank / mail|r"
             end
             row.need = e.need
             -- made in this window: a click makes what's short in your bags (or one craft)
@@ -851,17 +1112,20 @@ function RefreshDetail()
             if row.sub and e.kind ~= "make" then tag = tag .. (tag ~= "" and "  " or "") .. ICON.make end
             local cost, how = BestCost(e.id, e.need, 0, {})
             local price = (how == "vendor" and "|cff9e9ea8vendor|r")
-                or (cost and ((how == "make" and "|cffffd25acheaper made:|r " or "") .. Gold(cost)))
-                or "|cff9e9ea8no price|r"
+                or (cost and ((how == "make" and "|cff" .. UI.WARN .. "cheaper made:|r " or "") .. Gold(cost)))
+                or (priced and "|cff9e9ea8no price|r") or ""
             -- second line: where it comes from, and what the lot costs
             row.info:SetText((tag ~= "" and (tag .. "   ") or "") .. price)
-            row.nums:SetText(("%d   |cff%s%d|r   %d"):format(e.need, e.have >= e.need and "59d959" or "ff7070", e.have, e.alts))
+            -- need, have, alts: a cell each, under its heading
+            row.cells[1]:SetText(e.need)
+            row.cells[2]:SetText(("|cff%s%d|r"):format(e.have >= e.need and UI.GOOD or UI.BAD, e.have))
+            row.cells[3]:SetText(e.alts)
             row:Show()
         else
             row:Hide()
         end
     end
-    JQ.Try("professions window: enchant target", RefreshTarget, r, math.min(#rows, #d.rows))
+    JQ.Try("professions window: enchant target", RefreshTarget, r, math.min(#rows, fit))
     local parts = {}
     local toFetch = 0
     for _, e in ipairs(rows) do
@@ -869,12 +1133,13 @@ function RefreshDetail()
     end
     if toFetch > 0 then parts[#parts + 1] = ("%d material(s) are in your own bank or mail."):format(toFetch) end
     if tot.request - tot.still > 0 then parts[#parts + 1] = ("%d to ask your alts for."):format(tot.request - tot.still) end
-    if tot.still > 0 then parts[#parts + 1] = ("|cffff7070%d on no alt: to buy.|r"):format(tot.still) end
+    if tot.still > 0 then parts[#parts + 1] = ("|cff" .. UI.BAD .. "%d on no alt: to buy.|r"):format(tot.still) end
     if tot.vendor > 0 then parts[#parts + 1] = ("|cff9e9ea8%d from a vendor.|r"):format(tot.vendor) end
     if #parts == 0 and #rows > 0 then
-        parts[1] = can >= n and (miss and "Every material is in your bags." or "|cff59d959Everything is in your bags.|r") or ""
+        parts[1] = can >= n and (miss and "Every material is in your bags." or "|cff" .. UI.GOOD .. "Everything is in your bags.|r") or ""
     end
-    if #rows > #d.rows then parts[#parts + 1] = ("(%d more rows: make the window taller)"):format(#rows - #d.rows) end
+    -- (first: the summary is two lines at most, and this one must not be the part cut off)
+    if #rows > fit then table.insert(parts, 1, ("|cff" .. UI.WARN .. "%d more material rows: make the window taller.|r"):format(#rows - fit)) end
     d.summary:SetText(table.concat(parts, "  "))
     -- gold: one line each (a wrapped text misplaces the coin icons)
     local gold = (R and #r.reagents > 0) and CostLines(r, n, rows) or {}
@@ -882,19 +1147,16 @@ function RefreshDetail()
 
     d.make.text:SetText(((d.target.pick and "Enchant %d" or "Make %d")):format(math.min(n, math.max(can, 1))))
     d.make:SetEnabledLook(can > 0 and not miss)
-    d.makeAll.text:SetText(can > 0 and ("Make all (%d)"):format(can) or "Make all")
+    -- (d.tight: a narrow middle column, on a small screen: shorter words)
+    d.makeAll.text:SetText(can > 0 and ((d.tight and "All (%d)" or "Make all (%d)")):format(can) or "Make all")
     d.makeAll:SetEnabledLook(can > 0 and not miss)
     d.missing = miss
+    d.short = can < 1      -- (for the greyed Make buttons' tooltip)
     d.plan:SetEnabledLook(#r.reagents > 0 and R ~= nil)
     if d.subBtn then
         local on = JQ.IsEnabled("planSubMats")
-        d.subBtn.text:SetText(on and "Sub-mats: make" or "Sub-mats: buy")
+        d.subBtn.text:SetText((d.tight and "Sub-mats: " or "Sub-materials: ") .. (on and "make" or "buy"))
         d.subBtn:SetOn(not on)
-    end
-    -- in your plan: how many of it the plan still has to make
-    local left = R and R.GoalLeft and r.out and R.GoalLeft(r.out)
-    if left and left > 0 then
-        d.sub:SetText(d.sub:GetText() .. ("  •  |cff%sin your plan: make %d|r"):format(UI.AccentHex(), left))
     end
 end
 
@@ -952,7 +1214,7 @@ local function CraftNow(rid, n, name, quiet)
         C_Timer.After(1.5, function()
             if craftWatch and craftWatch.at == at then
                 craftWatch = nil
-                JQ.Print(("The game didn't start making %s. If Classic view's Create button works for it, this window has a bug: please say so."):format(name or "it"))
+                JQ.Print(("The game didn't start making %s: press Make again, or press Classic view and use the game's own Create button."):format(name or "it"))
             end
         end)
     end
@@ -968,6 +1230,8 @@ local function Select(id, crafts)
         local r = byID[id]
         local left = r and r.out and JQ.Requests and JQ.Requests.GoalLeft and JQ.Requests.GoalLeft(r.out)
         if left and left > 0 then crafts = math.ceil(left / math.max(1, r.per or 1)) end
+        -- (else the number you last typed for this recipe, or one)
+        if not crafts then crafts = (type(db.crafts) == "table" and tonumber(db.crafts[id])) or 1 end
     end
     if crafts and win then win.count:SetText(tostring(math.max(1, math.floor(crafts)))) end
     if win and win:IsShown() then
@@ -1151,7 +1415,7 @@ local function RefreshHeader()
                         local name = now and now.professionName
                         Dbg("  0.6s later the game shows: %s", tostring(name))
                         if name and name ~= want and not (want == "Mining" and name == "Smelting") then
-                            JQ.Print(("The game didn't open %s from here. Open it from your spellbook once; after that this button knows it."):format(want == "Mining" and "Smelting" or want))
+                            JQ.Print(("The game didn't open %s from here: open it from your spellbook once, and this button knows it after that."):format(want == "Mining" and "Smelting" or want))
                         end
                     end)
                 end)
@@ -1463,10 +1727,10 @@ local function ShowImport()
         f.help:SetPoint("TOPLEFT", 12, -32)
         f.help:SetPoint("RIGHT", -12, 0)
         f.help:SetWordWrap(true)
-        f.help:SetText(IMPORT_HELP .. " Paste with Ctrl+V.")
+        f.help:SetText("On wowhead.com/forever/profession-leveling-guides pick this profession and a guide. Select its Steps list with the mouse (or Ctrl+A for the whole page) and copy it with Ctrl+C. Click in the box below, paste with Ctrl+V, then press Import.")
         local box = UI.Panel(f)
         box:SetPoint("TOPLEFT", 10, -84)
-        box:SetPoint("BOTTOMRIGHT", -10, 40)
+        box:SetPoint("BOTTOMRIGHT", -10, 70)
         local scroll = CreateFrame("ScrollFrame", nil, box, "UIPanelScrollFrameTemplate")
         scroll:SetPoint("TOPLEFT", 6, -6)
         scroll:SetPoint("BOTTOMRIGHT", -28, 6)
@@ -1483,10 +1747,12 @@ local function ShowImport()
         box:SetScript("OnMouseDown", function() edit:SetFocus() end)
         f.edit = edit
         f.status = UI.Text(f, 11, 1, 0.44, 0.44)
-        f.status:SetPoint("BOTTOMLEFT", 12, 8)
-        f.status:SetPoint("RIGHT", -330, 0)
-        f.status:SetHeight(26)
+        -- (its own two lines across the box, above the buttons: the reason an import failed shows whole)
+        f.status:SetPoint("BOTTOMLEFT", 12, 38)
+        f.status:SetPoint("RIGHT", -12, 0)
+        f.status:SetHeight(28)
         f.status:SetWordWrap(true)
+        f.status:SetJustifyV("TOP")
         f.cancel = UI.Button(f, "Cancel", 80, 22)
         f.cancel:SetPoint("BOTTOMRIGHT", -10, 10)
         f.cancel:SetScript("OnClick", function() f:Hide() end)
@@ -1620,7 +1886,7 @@ function PlanGuideStep(main, crafts, label, upTo)
     local r = covered and R.RequestOf and R.RequestOf(me)
     local level = prof and (prof .. " leveling (guide)")
     if r and upTo and covered >= upTo and ((r.uses and r.uses[level]) or (r.plans and r.plans[level])) then
-        JQ.Print(("%s is already in your %s plan (to skill %d): its materials are planned. Plan again with To skill to refresh it."):format(main.name, prof, covered))
+        JQ.Print(("%s is already in your %s plan (to skill %d) with its materials planned: plan again with To skill to refresh it."):format(main.name, prof, covered))
         JQ.Try("professions window: tab", SetTab, "plan")
         return
     end
@@ -1653,7 +1919,7 @@ function PlanGuideTo(target)
     local R = JQ.Requests
     local g, prof = Guide()
     if not g then JQ.Print("Import a leveling guide first (Import from Wowhead).") return end
-    if not (R and R.PlanFor) then JQ.Print("Planning needs Request mats from alts switched on (/jq).") return end
+    if not (R and R.PlanFor) then JQ.Print(("Planning needs \"%s\" switched on in Settings (/jq)."):format(PLANS_MODULE)) return end
     local info = ProfessionInfo()
     local skill = info and info.skillLevel or 0
     local _, last = GuideTarget(g, skill)
@@ -1783,7 +2049,7 @@ function RefreshGuide()
     -- a trainer to see before this step's skill runs out
     local remind
     if step.remind and skill < (tonumber(step.remind:match("before (%d+)")) or 0) then
-        remind = "|cffffd25a" .. step.remind .. "|r"
+        remind = "|cff" .. UI.WARN .. step.remind .. "|r"
     end
     if step.tool then
         card.head:SetText(("|cff%sTOOL|r  |cff9e9ea8make one and keep it|r"):format(UI.AccentHex()))
@@ -1811,10 +2077,10 @@ function RefreshGuide()
         local from = step.source or "a trainer"
         if step.cost and step.cost > 0 then from = from .. " (" .. Gold(step.cost) .. ")" end
         card.title:SetText(tostring(step.title or "?"))
-        card.sub:SetText(("|cffff9a3cYou haven't learned this recipe yet.|r %s Learn from: %s."):format(
+        card.sub:SetText(("|cff" .. UI.WARN .. "You haven't learned this recipe yet.|r %s Learn from: %s."):format(
             step.tool and "One craft once you have." or ("%s%d crafts once you have."):format(step.safe and "" or "About ", crafts), from))
         card.hint:SetText(((step.mats or "") ~= "" and ("The step needs: " .. step.mats) or "")
-            .. (step.warn and ("\n|cffffd25a" .. step.warn .. "|r") or "") .. (remind and ("\n" .. remind) or ""))
+            .. (step.warn and ("\n|cff" .. UI.WARN .. step.warn .. "|r") or "") .. (remind and ("\n" .. remind) or ""))
         -- its materials can be planned all the same, from the list that comes with JaseTools
         local known = BundledRecipe(prof, step.title)
         if known and #known.reagents > 0 then
@@ -1829,12 +2095,25 @@ function RefreshGuide()
     local order = WorkOrder(main, crafts)
     local subs = #order - 1
     card.sub:SetText(subs > 0
-        and ("|cffffd25a%d sub-craft%s first|r, then the main craft. Work down the list:"):format(subs, subs == 1 and "" or "s")
+        and ("|cff" .. UI.WARN .. "%d sub-craft%s first|r, then the main craft. Work down the list:"):format(subs, subs == 1 and "" or "s")
         or "Nothing to make first: straight to the main craft.")
-    card.hint:SetText(remind or (step.warn and ("|cffffd25a" .. step.warn .. "|r")) or "")
+    card.hint:SetText(remind or (step.warn and ("|cff" .. UI.WARN .. step.warn .. "|r")) or "")
     card.order = order
-    for i, row in ipairs(card.rows) do
-        local e = order[i]
+    -- only the rows there is room for (the hint, the Next line and the buttons sit under them);
+    -- when the order is longer, its first steps and the main craft, numbered as in the whole order
+    local fit = #card.rows
+    local cardH = card:GetHeight() or 0
+    if cardH > 0 then fit = math.max(2, math.min(fit, math.floor((cardH - 86 - 100) / 42))) end
+    local shownAt = {}
+    if #order <= fit then
+        for i = 1, #order do shownAt[i] = i end
+    else
+        for i = 1, fit - 1 do shownAt[i] = i end
+        shownAt[fit] = #order
+    end
+    for slot, row in ipairs(card.rows) do
+        local i = shownAt[slot]
+        local e = i and order[i]
         if e then
             row.entry = e
             local r = e.recipe
@@ -1858,9 +2137,11 @@ function RefreshGuide()
                         end
                     end
                 end
-                row.info:SetText(miss and ("|cff%sMAIN CRAFT|r   |cffff5a4a%s|r"):format(UI.AccentHex(), MissingText(miss))
-                    or short and ("|cff%sMAIN CRAFT|r   |cffff7070%s|r"):format(UI.AccentHex(), short)
-                    or ("|cff%sMAIN CRAFT|r   you can make |cff%s%d|r now"):format(UI.AccentHex(), can > 0 and "59d959" or "ff7070", can))
+                -- (the reason comes first: the end of the line is the part that gets cut off)
+                local tail = ("   |cff%smain craft|r"):format(UI.AccentHex())
+                row.info:SetText((miss and ("|cff" .. UI.BAD .. "%s|r"):format(MissingText(miss))
+                    or short and ("|cff" .. UI.BAD .. "%s|r"):format(short)
+                    or ("can make |cff%s%d|r now"):format(can > 0 and UI.GOOD or UI.BAD, can)) .. tail)
                 row.btn.text:SetText(("Make %d"):format(math.max(1, math.min(e.need, math.max(can, 1)))))
                 row.btn:SetEnabledLook(can > 0 and not miss)
                 row.btn:Show()
@@ -1870,18 +2151,20 @@ function RefreshGuide()
                 row.icon:SetTexture(UI.ItemIcon(e.id))
                 row.name:SetText(("%d. |cffffffff%d %s|r"):format(i, e.need, (UI.ItemNameQuality(e.id))))
                 if e.make <= 0 then
-                    row.info:SetText(("|cffffd25aSUB-CRAFT|r   |cff59d959have %d: enough|r"):format(e.have))
+                    row.info:SetText(("|cff" .. UI.GOOD .. "have %d: enough|r"):format(e.have))
                     row.btn:Hide()
                     row.done:Show()
                 else
                     local can = r and CanMake(r) or nil
                     local miss = r and Missing(r) or nil
-                    row.info:SetText(("|cffffd25aSUB-CRAFT|r   have %d   |cffffffffmake %d|r%s"):format(e.have, e.make,
-                        (e.learn and ("   |cffff9a3c" .. JQ.Requests.LearnText(e.learn) .. "|r")) or e.other and "   |cff9e9ea8(another profession)|r"
-                        or (miss and ("   |cffff5a4a" .. MissingText(miss) .. "|r"))
-                        or (can and can < 1 and "   |cffff7070mats not in bags|r") or ""))
+                    -- (what stops it first, then the counts)
+                    local why = (e.learn and ("|cff" .. UI.WARN .. JQ.Requests.LearnText(e.learn) .. "|r   ")) or (e.other and "|cff9e9ea8another profession|r   ")
+                        or (miss and ("|cff" .. UI.BAD .. MissingText(miss) .. "|r   "))
+                        or (can and can < 1 and "|cff" .. UI.BAD .. "materials not in your bags|r   ") or ""
+                    row.info:SetText(("%s|cffffffffmake %d|r   have %d"):format(why, e.make, e.have))
+                    -- (Learn stays clickable: it says in chat where the recipe is learned)
                     row.btn.text:SetText(e.learn and "Learn" or ("Make %d"):format(e.make))
-                    row.btn:SetEnabledLook(not e.learn and (e.other or (can ~= nil and can > 0 and not miss)))
+                    row.btn:SetEnabledLook((e.learn or e.other or (can ~= nil and can > 0 and not miss)) and true or false)
                     row.btn:Show()
                     row.done:Hide()
                 end
@@ -1889,7 +2172,10 @@ function RefreshGuide()
             row:Show()
         end
     end
-    if #order > #card.rows then card.hint:SetText(("(%d more: make the window taller)"):format(#order - #card.rows)) end
+    if #order > fit then
+        local was = card.hint:GetText()
+        card.hint:SetText(((was and was ~= "") and (was .. "\n") or "") .. ("|cff" .. UI.WARN .. "%d more step%s hidden above the main craft: make the window taller.|r"):format(#order - fit, #order - fit == 1 and "" or "s"))
+    end
     card.planBtn.label = (crafts > 1 and (crafts .. "x ") or "") .. main.name .. " (guide)"
     card.planBtn.main, card.planBtn.crafts, card.planBtn.upTo = main, crafts, stepTo
     card.planBtn:Show()
@@ -1915,27 +2201,112 @@ end
 -------------------------------------------------------------------------------
 --  Window
 -------------------------------------------------------------------------------
-local LEFT_W, RIGHT_W = 330, 320
+local LEFT_W, RIGHT_W = 400, 320
+local MIN_W, MIN_H = 1120, 600   -- (smaller than this the three columns run into each other)
+-- A screen narrower than that (a 4:3 one, a big UI scale) gets a narrower
+-- window: the gold columns go first, then the recipe list narrows to LEFT_MIN,
+-- then the middle column (shorter button words) down to a window of FLOOR_W.
+local LEFT_MIN, MID_W, FLOOR_W = 296, 368, 960
+
+-- The least and the most the window can be on this screen: minW, minH, maxW, maxH.
+local function Bounds()
+    local sw = (UIParent and UIParent.GetWidth and UIParent:GetWidth()) or 0
+    local sh = (UIParent and UIParent.GetHeight and UIParent:GetHeight()) or 0
+    if type(sw) ~= "number" or sw < 200 then sw = 4000 end      -- (not known: no limit from it)
+    if type(sh) ~= "number" or sh < 200 then sh = 4000 end
+    local minW = math.max(FLOOR_W, math.min(MIN_W, math.floor(sw)))
+    local minH = math.max(440, math.min(MIN_H, math.floor(sh)))
+    return minW, minH, math.max(minW, math.min(1800, math.floor(sw))), math.max(minH, math.min(1200, math.floor(sh)))
+end
+
+local function ApplyBounds()
+    local minW, minH, maxW, maxH = Bounds()
+    if win.SetResizeBounds then
+        win:SetResizeBounds(minW, minH, maxW, maxH)
+    elseif win.SetMinResize then
+        win:SetMinResize(minW, minH)      -- (a client from before SetResizeBounds)
+    end
+    local w, h = win:GetWidth() or minW, win:GetHeight() or minH
+    local w2, h2 = math.max(minW, math.min(maxW, w)), math.max(minH, math.min(maxH, h))
+    if math.abs(w2 - w) > 0.5 or math.abs(h2 - h) > 0.5 then win:SetSize(w2, h2) end
+end
+
+-- The three columns for the window's width (see LEFT_MIN above).
+local function Fit()
+    if not (win and win.left and win.detail) then return end
+    local d = win.detail
+    local w = win:GetWidth() or MIN_W
+    if w < 200 then return end
+    local was = narrow
+    narrow = w < MIN_W - 0.5
+    local spare = w - 32 - RIGHT_W                 -- (what the recipe list and the middle share)
+    local leftW = narrow and math.max(LEFT_MIN, math.min(LEFT_W, spare - MID_W)) or LEFT_W
+    win.left:SetWidth(leftW)
+    local tight = spare - leftW < MID_W - 0.5
+    local changed = d.tight ~= tight
+    if changed and d.make then
+        d.tight = tight
+        win.count:SetWidth(tight and 36 or 44)
+        d.make:SetWidth(tight and 70 or 72)
+        d.makeAll:SetWidth(tight and 72 or 92)
+        d.plan:SetWidth(tight and 48 or 80)
+        d.plan.text:SetText(tight and "Plan" or "Plan mats")
+        d.subBtn:SetWidth(tight and 112 or 150)
+        d.heads.name:SetPoint("TOPLEFT", tight and 130 or 170, -98)
+    end
+    if was ~= narrow and win.list then SetList(true) end
+    if changed and d.summary and win:IsShown() then JQ.Try("professions window: resize", RefreshDetail) end
+end
+
+-- Reading every recipe from the game is the slow part, so it is done only when
+-- the game says recipes or skill changed (not for every bag change), and at
+-- most once a second while crafting. Prices are kept for a minute.
+local needRead, forceRead, lastRead, costAt, readFor, retry = true, false, 0, 0, nil, false
+local pricesSeen           -- JQ.Market.priceVersion when the costs were last worked out
+local Queue
 
 local function Refresh()
     pending = false
     if not (win and win:IsShown()) then return end
-    ReadRecipes()
-    costCache, ownStock = {}, nil
+    local now = GetTime()
+    if needRead then
+        local info = ProfessionInfo()
+        local prof = tostring(info and (info.professionID or info.professionName) or "")
+        if forceRead or #recipes == 0 or prof ~= readFor or now - lastRead >= 1 then
+            ReadRecipes()
+            needRead, forceRead, lastRead, readFor, costAt = false, false, now, prof, 0
+        elseif not retry then
+            retry = true
+            C_Timer.After(math.max(0.1, 1.05 - (now - lastRead)), function()
+                retry = false
+                if needRead then Queue() end
+            end)
+        end
+    end
+    -- (a minute at most; at once when the Sales ledger read new prices, or the auction house closed: costAt = 0)
+    local version = JQ.Market and JQ.Market.priceVersion or nil
+    if db.ownStock or now - costAt > 60 or version ~= pricesSeen then
+        costCache = {}
+        wipe(dayCache)
+        costAt = now
+        pricesSeen = version
+    end
+    ownStock = nil
     if not (selected and byID[selected]) then selected = recipes[1] and recipes[1].id or nil end
     RefreshHeader()
-    win.list:SetItems(ListItems(), true)
+    SetList(true)
     RefreshDetail()
     JQ.Try("professions window: guide step", RefreshGuide)
 end
 
-local function Queue()
+-- full = the recipes may have changed (read them again); now = don't wait to.
+function Queue(full, now)
+    if full then needRead = true end
+    if now then forceRead = true end
     if pending then return end
     pending = true
     C_Timer.After(0.15, function() JQ.Try("professions window", Refresh) end)
 end
-
-local SORT_LABEL = { desc = "Profit: high first", asc = "Profit: low first", gpd = "Gold a day: best" }
 
 local function Chip(parent, label, key, width, after)
     local b = UI.Button(parent, label, width or 80, 20)
@@ -1943,229 +2314,155 @@ local function Chip(parent, label, key, width, after)
         db[key] = not db[key] or nil
         self:SetOn(db[key])
         if after then after() end
-        win.list:SetItems(ListItems())
+        SetList()
     end)
     b:SetOn(db[key])
     return b
 end
 
-local function Build()
-    db.win = db.win or {}
-    win = UI.Window("JaseQoLProfessions", "Professions", 1080, 680, db.win)
-    win.profs = {}
+-- The recipe list's column headings: each sorts the list on a click. They sit
+-- over the row's columns (see the row in Build), and move with the scrollbar.
+local COL_CAN, COL_DAY, COL_PROFIT = 40, 52, 68
 
-    local classicBtn = UI.Button(win, "Classic view", 96, 20)
-    classicBtn:SetPoint("TOPRIGHT", -34, -6)
-    win.bookBtn = UI.Button(win, "All professions", 110, 20)
-    win.bookBtn:SetPoint("TOPRIGHT", -34, -30)
-    win.bookBtn:SetScript("OnClick", function() JQ.Try("professions window: professions book", OpenBook) end)
-    win.search = UI.SearchBox(win, "Search recipes", function() win.list:SetItems(ListItems()) end)
-    win.search:SetWidth(220)
-    win.search:SetPoint("RIGHT", classicBtn, "LEFT", -8, 0)
+-- Where a row's columns end, counted from its right edge: Per day (nil with the
+-- sales advisor off), Profit (nil with no price addon), and the skill arrows.
+local function Cols()
+    local x = -6 - COL_CAN - 4
+    local day, profit
+    local dayCol, profitCol = GoldCols()
+    if dayCol then day = x; x = x - COL_DAY - 4 end
+    if profitCol then profit = x; x = x - COL_PROFIT - 4 end
+    return day, profit, x
+end
 
-    -- left: recipes
-    local left = UI.Panel(win)
-    win.left = left
-    left:SetPoint("TOPLEFT", 10, -58)
-    left:SetPoint("BOTTOMLEFT", 10, 36)
-    left:SetWidth(LEFT_W)
-    win.chipCan = Chip(left, "Can make", "canMake", 66)
-    win.chipCan:SetPoint("TOPLEFT", 6, -6)
-    win.chipUps = Chip(left, "Skill ups", "skillUps", 62)
-    win.chipUps:SetPoint("LEFT", win.chipCan, "RIGHT", 4, 0)
-    -- profit with the materials you already have counted as free
-    win.chipOwn = Chip(left, "My stock", "ownStock", 62, function()
-        costCache, ownStock = {}, nil
-        RefreshDetail()
+local function BuildHeads(left)
+    local heads = CreateFrame("Frame", nil, left)
+    heads:SetPoint("TOPLEFT", 4, -30)
+    heads:SetPoint("TOPRIGHT", -4, -30)
+    heads:SetHeight(18)
+    local h = {}
+    h.name = HeadButton(heads, "Recipe", "LEFT", "Recipe", "The recipe's name.", function() SortBy("name", false) end)
+    h.skill = HeadButton(heads, "Skill", "RIGHT", "Skill-up chance", "Arrows: how likely one craft is to give a skill point. Three is certain or nearly, none is no chance.", function() SortBy("skill", true) end)
+    h.profit = HeadButton(heads, "Profit", "RIGHT", "Profit of one craft", "What one craft sells for at the auction house, less what its materials cost there. Green pays, red costs.", function() SortBy("profit", true) end)
+    h.gpd = HeadButton(heads, "Per day", "RIGHT", "Gold a day", "What the sales advisor reckons this item earns you a day, from your own sales ledger.", function() SortBy("gpd", true) end)
+    h.can = HeadButton(heads, "Make", "RIGHT", "Can make now", "How many you can make with what's in your bags. Orange: something else it needs (an anvil, a forge) isn't here.", function() SortBy("can", true) end)
+    win.heads = h
+    -- Gold: the Profit and Per day columns, or without them a wider Recipe column (saved)
+    win.goldBtn = UI.Button(left, "Gold", 44, 20)
+    win.goldBtn:SetPoint("LEFT", win.chipOwn, "RIGHT", 4, 0)
+    win.goldBtn:SetScript("OnClick", function()
+        db.hideGold = (not db.hideGold) or nil
+        SetList(true)
     end)
-    win.chipOwn:SetPoint("LEFT", win.chipUps, "RIGHT", 4, 0)
-    win.chipOwn:SetScript("OnEnter", function(self)
+    win.goldBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:AddLine("Profit using my stock", 1, 1, 1)
-        GameTooltip:AddLine("On: materials you and your alts already have (bags, bank and mail) count as free, so profit is what a craft sells for less only what you'd still have to buy.", 0.9, 0.9, 0.9, true)
-        GameTooltip:AddLine("Off: every material is priced at the auction house, as if bought.", 0.9, 0.9, 0.9, true)
+        GameTooltip:SetText("Gold columns", 1, 1, 1)
+        GameTooltip:AddLine(db.hideGold and "Off: the list has no Profit or Per day column, so recipe names have more room. Click to show them again."
+            or "Lit: the list shows Profit and Per day. Click to hide them, so recipe names have more room. The gold is still in each recipe's tooltip and under its materials.",
+            0.8, 0.8, 0.8, true)
         GameTooltip:Show()
     end)
-    win.chipOwn:SetScript("OnLeave", UI.HideTip)
-    -- sorting: the game's order with its headings, or one list by the profit of a craft
-    win.sortBtn = UI.Button(left, SORT_LABEL[db.sort] or "Sort: game order", 116, 20)
-    win.sortBtn:SetPoint("LEFT", win.chipOwn, "RIGHT", 4, 0)
-    win.sortBtn:SetOn(db.sort ~= nil)
-    win.sortBtn:SetScript("OnClick", function(self)
-        local advisor = JQ.Market and JQ.Market.On()
-        db.sort = (db.sort == nil and "desc") or (db.sort == "desc" and "asc")
-            or (db.sort == "asc" and advisor and "gpd") or nil
-        self.text:SetText(SORT_LABEL[db.sort] or "Sort: game order")
-        self:SetOn(db.sort ~= nil)
-        win.list:SetItems(ListItems())
-    end)
-    win.list = UI.List(left, 24, function(L)
-        local row = CreateFrame("Button", nil, L)
-        row.sel = UI.Fill(row, 1, 1, 1, 0.10)
-        UI.Fill(row, 1, 1, 1, 0.06, "HIGHLIGHT")
-        row.icon = row:CreateTexture(nil, "ARTWORK")
-        row.icon:SetSize(18, 18)
-        row.icon:SetPoint("LEFT", 6, 0)
-        row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-        row.can = UI.Text(row, 11, 0.62, 0.62, 0.66, "RIGHT")
-        row.can:SetPoint("RIGHT", -6, 0)
-        row.can:SetWidth(34)
-        row.cost = UI.Text(row, 10, 0.8, 0.8, 0.82, "RIGHT")   -- the profit of one craft
-        row.cost:SetPoint("RIGHT", row.can, "LEFT", -4, 0)
-        row.cost:SetWidth(84)
-        row.skill = row:CreateTexture(nil, "ARTWORK")          -- the game's skill-up chevrons
-        row.skill:SetSize(14, 14)
-        row.skill:SetPoint("RIGHT", row.cost, "LEFT", -4, 0)
-        row.skillText = UI.Text(row, 10, 1, 1, 1, "RIGHT")
-        row.skillText:SetPoint("RIGHT", row.cost, "LEFT", -4, 0)
-        row.skillText:SetWidth(26)
-        row.name = UI.Text(row, 12)
-        row.name:SetPoint("LEFT", 30, 0)
-        row.name:SetPoint("RIGHT", row.cost, "LEFT", -34, 0)
-        row:SetScript("OnClick", function(self) if self.rid then Select(self.rid) end end)
-        row:SetScript("OnEnter", function(self)
-            local r = self.rid and byID[self.rid]
-            if not (r and r.out) then return end
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetItemByID(r.out)
-            local miss = Missing(r)
-            if miss then GameTooltip:AddLine("Can't make it here: " .. MissingText(miss):lower() .. ".", 1, 0.35, 0.3, true) end
-            -- gold: what one craft costs in materials, and what it sells for
-            local cost, unpriced = RecipeCost(r)
-            if cost then
-                GameTooltip:AddDoubleLine(db.ownStock and "Still to buy for one craft" or "Materials for one craft", Gold(cost), 0.9, 0.9, 0.9, 1, 1, 1)
-                local worth = JQ.CostToBuy and JQ.CostToBuy(r.out, r.per)
-                if worth then
-                    GameTooltip:AddDoubleLine(r.per > 1 and ("Sells for (%d made)"):format(r.per) or "Sells for", Gold(worth), 0.9, 0.9, 0.9, 1, 1, 1)
-                    local diff = worth - cost
-                    GameTooltip:AddDoubleLine(diff >= 0 and "Profit" or "Loss", Gold(math.abs(diff)),
-                        0.9, 0.9, 0.9, diff >= 0 and 0.35 or 1, diff >= 0 and 0.85 or 0.44, diff >= 0 and 0.35 or 0.44)
-                end
-            end
-            if (unpriced or 0) > 0 then
-                GameTooltip:AddLine(("%d material(s) have no auction price yet."):format(unpriced), 0.62, 0.62, 0.66, true)
-            end
-            GameTooltip:Show()
-        end)
-        row:SetScript("OnLeave", UI.HideTip)
-        return row
-    end, function(row, data)
-        if data.head then
-            row.rid = nil
-            row.icon:Hide()
-            row.sel:Hide()
-            row.can:SetText("")
-            row.cost:SetText("")
-            row.skill:Hide()
-            row.skillText:SetText("")
-            row.name:ClearAllPoints()
-            row.name:SetPoint("LEFT", 6, 0)
-            row.name:SetPoint("RIGHT", -6, 0)
-            row.name:SetText(("|cff%s%s|r"):format(UI.AccentHex(), data.head:upper()))
-            row:EnableMouse(false)
-        else
-            local r = data.r
-            row.rid = r.id
-            row:EnableMouse(true)
-            row.icon:SetTexture(r.icon or (r.out and UI.ItemIcon(r.out)) or 134400)
-            row.icon:Show()
-            row.sel:SetShown(r.id == selected)
-            row.name:ClearAllPoints()
-            row.name:SetPoint("LEFT", 30, 0)
-            row.name:SetPoint("RIGHT", row.cost, "LEFT", -34, 0)
-            row.name:SetText(r.name)
-            row.name:SetTextColor(0.9, 0.9, 0.92)
-            -- profit of one craft: green when it pays, red when it costs
-            local profit = RecipeProfit(r)
-            if profit then
-                row.cost:SetText((profit >= 0 and "|cff59d959+" or "|cffff7070-") .. Gold(math.abs(profit)) .. "|r")
-            else
-                row.cost:SetText("")
-            end
-            -- skill-up chance: the game's chevrons (and how many points, when more than one)
-            local atlas = SKILL_ATLAS[r.diff or -1]
-            local c = DIFF[r.diff or -1]
-            local many = (type(r.ups) == "number" and r.ups > 1) and tostring(r.ups) or ""
-            if atlas and HasAtlas(atlas) then
-                row.skill:SetAtlas(atlas)
-                row.skill:Show()
-                row.skillText:ClearAllPoints()
-                row.skillText:SetPoint("RIGHT", row.skill, "LEFT", -1, 0)
-                row.skillText:SetText(many)
-            else
-                row.skill:Hide()
-                row.skillText:ClearAllPoints()
-                row.skillText:SetPoint("RIGHT", row.cost, "LEFT", -4, 0)
-                row.skillText:SetText((SKILL_TEXT[r.diff or -1] or "") .. many)
-            end
-            if c then row.skillText:SetTextColor(c[1], c[2], c[3]) end
-            local can = CanMake(r)
-            -- the count is orange while something else it needs isn't here (an anvil, a forge)
-            row.can:SetText(can > 0 and ((Missing(r) and "|cffff9a3c" or "|cff59d959") .. can .. "|r") or "")
+    win.goldBtn:SetScript("OnLeave", UI.HideTip)
+    -- shown when the list has nothing in it: what is needed
+    win.listEmpty = UI.Text(left, 12, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "CENTER")
+    win.listEmpty:SetPoint("LEFT", 30, 0)
+    win.listEmpty:SetPoint("RIGHT", -30, 0)
+    win.listEmpty:SetWordWrap(true)
+    win.listEmpty:Hide()
+    function win.LayoutHeads()
+        local pad = (win.list and win.list.bar:IsShown()) and 10 or 0
+        local advisor, priced = GoldCols()
+        -- (the button is there while there is a gold column to show or hide, and room for one)
+        win.goldBtn:SetShown(not narrow and (HasPrices() or (JQ.Market ~= nil and JQ.Market.On())) and true or false)
+        win.goldBtn:SetOn(not db.hideGold)
+        local x = -(pad + 4)
+        h.can:ClearAllPoints()
+        h.can:SetPoint("TOPRIGHT", x, 0)
+        h.can:SetWidth(COL_CAN + 2)
+        x = x - (COL_CAN + 2) - 4
+        h.gpd:SetShown(advisor)
+        if advisor then
+            h.gpd:ClearAllPoints()
+            h.gpd:SetPoint("TOPRIGHT", x, 0)
+            h.gpd:SetWidth(COL_DAY)
+            x = x - COL_DAY - 4
         end
-    end)
-    win.list:SetPoint("TOPLEFT", 4, -32)
-    win.list:SetPoint("BOTTOMRIGHT", -4, 4)
-
-    -- right: Plan | Guide
-    local right = CreateFrame("Frame", nil, win)
-    win.right = right
-    right:SetPoint("TOPRIGHT", -10, -58)
-    right:SetPoint("BOTTOMRIGHT", -10, 36)
-    -- the bottom strip: the crafting progress bar, across the whole window
-    win.barHost = CreateFrame("Frame", nil, win)
-    win.barHost:SetPoint("BOTTOMLEFT", 10, 10)
-    win.barHost:SetPoint("BOTTOMRIGHT", -20, 10)
-    win.barHost:SetHeight(20)
-    right:SetWidth(RIGHT_W)
-    win.tabPlan = UI.Button(right, "Plan", 90, 20)
-    win.tabPlan:SetPoint("TOPLEFT", 0, 0)
-    win.tabPlan:SetScript("OnClick", function() JQ.Try("professions window: tab", SetTab, "plan") end)
-    win.tabGuide = UI.Button(right, "Wowhead guide", 110, 20)
-    win.tabGuide:SetPoint("LEFT", win.tabPlan, "RIGHT", 4, 0)
-    win.tabGuide:SetScript("OnClick", function() JQ.Try("professions window: tab", SetTab, "guide") end)
-    win.planHost = CreateFrame("Frame", nil, right)
-    win.planHost:SetPoint("TOPLEFT", 0, -26)
-    win.planHost:SetSize(RIGHT_W, 10)
-    win.planEmpty = UI.Text(right, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
-    win.planEmpty:SetPoint("TOPLEFT", 2, -32)
-    win.planEmpty:SetPoint("RIGHT", -2, 0)
-    win.planEmpty:SetWordWrap(true)
-    win.planEmpty:SetText("Nothing planned. Pick a recipe and press Plan mats: what's in your bank, what your alts send, what to make and what to buy all show here.")
-    -- this character's plan can be dropped from here
-    win.clearBtn = UI.Button(right, "Clear plan", 90, 20)
-    win.clearBtn:SetPoint("TOPRIGHT", 0, 0)
-    win.clearBtn:SetScript("OnClick", function()
-        local R = JQ.Requests
-        if R and R.CanUndoCancel and R.CanUndoCancel() then
-            R.UndoCancel()
-        elseif R and R.Cancel then
-            R.Cancel()
+        h.profit:SetShown(priced)
+        if priced then
+            h.profit:ClearAllPoints()
+            h.profit:SetPoint("TOPRIGHT", x, 0)
+            h.profit:SetWidth(COL_PROFIT)
+            x = x - COL_PROFIT - 4
         end
-        RefreshDetail()
-    end)
-    win.clearBtn:SetScript("OnEnter", function(self)
+        h.skill:ClearAllPoints()
+        h.skill:SetPoint("TOPRIGHT", x, 0)
+        h.skill:SetWidth(38)
+        h.name:ClearAllPoints()
+        h.name:SetPoint("TOPLEFT", 28, 0)
+        h.name:SetPoint("RIGHT", h.skill, "LEFT", -2, 0)
+        local col = db.sortCol
+        if (col == "gpd" and not advisor) or (col == "profit" and not priced) then col = nil end
+        for key, b in pairs(h) do b:Mark(col == key, db.sortDesc) end
+        if win.chipOwn then win.chipOwn:SetShown(HasPrices() and true or false) end
+    end
+end
+
+-- Why Make / Make all are greyed out (their tooltip shows while they are).
+local function MakeTip(self)
+    local d = win and win.detail
+    if not d then return end
+    if d.missing then
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Clear plan", 1, 1, 1)
-        GameTooltip:AddLine("Drops this character's whole plan: what it asked alts for, its bank run and what it was going to make. Nothing already sent is taken back. For a few seconds after, the button brings it back.", 0.8, 0.8, 0.8, true)
+        GameTooltip:SetText("Can't make it here", 1, 0.35, 0.3)
+        GameTooltip:AddLine(MissingText(d.missing) .. ".", 0.9, 0.9, 0.9, true)
         GameTooltip:Show()
-    end)
-    win.clearBtn:SetScript("OnLeave", UI.HideTip)
-    win.clearBtn:Hide()
-    win.guideHost = CreateFrame("Frame", nil, right)
-    win.guideHost:SetPoint("TOPLEFT", 0, -26)
-    win.guideHost:SetPoint("BOTTOMRIGHT", 0, 0)
-    -- the Guide tab: the step you're on as an order of work, from the plan imported from Wowhead
-    win.importBtn = UI.Button(win.guideHost, "Import from Wowhead", 150, 18)
-    win.importBtn:SetPoint("TOPRIGHT", 0, 0)
-    win.importBtn:SetScript("OnClick", function() JQ.Try("professions window: import a guide", ShowImport) end)
-    win.importBtn:SetScript("OnEnter", function(self)
+    elseif d.short then
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Import a Wowhead leveling plan", 1, 1, 1)
-        GameTooltip:AddLine(IMPORT_HELP, 0.8, 0.8, 0.8, true)
+        GameTooltip:SetText("Materials aren't in your bags", 1, 0.35, 0.3)
+        GameTooltip:AddLine("The red numbers under \"have\" are what you're short of. Press Plan mats to get them from your bank, your alts or the buy list.", 0.9, 0.9, 0.9, true)
         GameTooltip:Show()
-    end)
-    win.importBtn:SetScript("OnLeave", UI.HideTip)
+    end
+end
+
+-- The tooltip of a recipe in the list: the item (or the enchant's name), then its gold.
+local function RecipeRowEnter(self)
+    local r = self.rid and byID[self.rid]
+    if not r then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    if r.out then GameTooltip:SetItemByID(r.out) else GameTooltip:SetText(r.name, 1, 1, 1) end
+    -- (a name the column cut short: all of it)
+    if r.out and self.name and self.name.IsTruncated and self.name:IsTruncated() then
+        GameTooltip:AddLine(r.name, 1, 1, 1, true)
+    end
+    local miss = Missing(r)
+    if miss then GameTooltip:AddLine("Can't make it here: " .. MissingText(miss):lower() .. ".", 1, 0.35, 0.3, true) end
+    if not HasPrices() then
+        GameTooltip:AddLine("Gold costs need the Auctionator or Mastercraft addon.", 0.62, 0.62, 0.66, true)
+        GameTooltip:Show()
+        return
+    end
+    -- gold: what one craft costs in materials, and what it sells for
+    local cost, unpriced = RecipeCost(r)
+    if cost then
+        GameTooltip:AddDoubleLine(db.ownStock and "Still to buy for one craft" or "Materials for one craft", Gold(cost), 0.9, 0.9, 0.9, 1, 1, 1)
+        local worth = r.out and JQ.CostToBuy and JQ.CostToBuy(r.out, r.per)
+        if worth then
+            GameTooltip:AddDoubleLine(r.per > 1 and ("Sells for (%d made)"):format(r.per) or "Sells for", Gold(worth), 0.9, 0.9, 0.9, 1, 1, 1)
+            local diff = worth - cost
+            GameTooltip:AddDoubleLine(diff >= 0 and "Profit" or "Loss", Gold(math.abs(diff)),
+                0.9, 0.9, 0.9, diff >= 0 and 0.35 or 1, diff >= 0 and 0.85 or 0.44, diff >= 0 and 0.35 or 0.44)
+        end
+    end
+    local day = PerDay(r)
+    if day then GameTooltip:AddDoubleLine("Gold a day (sales advisor)", Gold(day), 0.9, 0.9, 0.9, 1, 1, 1) end
+    if (unpriced or 0) > 0 then
+        GameTooltip:AddLine(("%d material%s with no price. %s"):format(unpriced, unpriced == 1 and "" or "s", NO_PRICE_HINT), 0.62, 0.62, 0.66, true)
+    end
+    GameTooltip:Show()
+end
+
+-- The Wowhead guide tab's card: the step you're on as an order of work (part of Build).
+local function BuildGuideCard()
     local card = UI.Panel(win.guideHost)
     win.guideCard = card
     card:SetPoint("TOPLEFT", 0, -24)
@@ -2234,9 +2531,10 @@ local function Build()
         card.rows[i] = row
     end
     card.hint = UI.Text(card, 10, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
-    card.hint:SetPoint("BOTTOMLEFT", 10, 52)
+    card.hint:SetPoint("BOTTOMLEFT", 10, 68)   -- (above the Next line)
     card.hint:SetPoint("RIGHT", -10, 0)
     card.hint:SetWordWrap(true)
+    if card.hint.SetMaxLines then card.hint:SetMaxLines(3) end
     -- one row for planning materials: this step, or every step up to a skill
     card.planLabel = UI.Text(card, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
     card.planLabel:SetPoint("BOTTOMLEFT", 10, 31)
@@ -2350,16 +2648,305 @@ local function Build()
         JQ.Try("professions window: guide step", RefreshGuide)
     end)
     card.next = UI.Text(card, 11)
-    card.next:SetPoint("BOTTOMLEFT", 10, 8)
-    card.next:SetPoint("RIGHT", card.unskipBtn, "LEFT", -6, 0)
+    -- (a line of its own across the card: beside the skip buttons it had room for a few letters)
+    card.next:SetPoint("BOTTOMLEFT", 10, 52)
+    card.next:SetPoint("RIGHT", -10, 0)
     card.next:SetWordWrap(false)
     card.next:SetJustifyH("LEFT")
+end
+
+-- What the window does when it opens, closes and while it is open (part of
+-- Build: a function of its own, as one function can only use 60 of the
+-- file's locals and Build is close to that).
+local function BuildScripts()
+    win:SetScript("OnSizeChanged", function() JQ.Try("professions window: resize", Fit) end)
+    win:SetScript("OnShow", function()
+        -- (the screen or the UI scale may have changed since it was last open)
+        JQ.Try("professions window: size", ApplyBounds)
+        JQ.Try("professions window: resize", Fit)
+        if JQ.Requests and JQ.Requests.Dock then JQ.Requests.Dock(win.planHost) end
+        if JQ.Requests and JQ.Requests.DockBar then
+            local docked = JQ.Requests.DockBar(win.barHost)
+            -- (with the bar switched off, the panels use the strip)
+            win.left:SetPoint("BOTTOMLEFT", 10, docked and 36 or 10)
+            win.right:SetPoint("BOTTOMRIGHT", -10, docked and 36 or 10)
+        end
+        JQ.Try("professions window: tab", SetTab, db.tab or "plan")
+        Queue(true, true)
+    end)
+    win:SetScript("OnHide", function()
+        if JQ.Requests and JQ.Requests.Undock then JQ.Requests.Undock() end
+        if JQ.Requests and JQ.Requests.DockBar then JQ.Requests.DockBar(nil) end
+        if targetMenu then targetMenu:Hide() end
+        if importWin then importWin:Hide() end
+        enchantRun = nil
+        if classic then return end   -- the game's window takes over, the profession stays open
+        Tuck(false)
+        -- closing this window closes the profession, as closing the game's would
+        local t, f = T(), Blizzard()
+        if f and f:IsShown() and not InCombatLockdown() then
+            if HideUIPanel then pcall(HideUIPanel, f) elseif t and t.CloseTradeSkill then pcall(t.CloseTradeSkill) end
+        end
+    end)
+    local since = 0
+    win:HookScript("OnUpdate", function(_, elapsed)
+        since = since + elapsed
+        if since < 0.1 then return end
+        since = 0
+        -- moving: 20%, so the window doesn't hide where you're going; whole when still or under the mouse
+        -- (on a flight path you're not steering: it stays whole)
+        local onTaxi = UnitOnTaxi and UnitOnTaxi("player")
+        local moving = not onTaxi and ((GetUnitSpeed and (GetUnitSpeed("player") or 0) > 0) or (IsFalling and IsFalling())) or false
+        local want = (moving and not win:IsMouseOver()) and 0.2 or 1
+        if math.abs((win:GetAlpha() or 1) - want) > 0.01 then win:SetAlpha(want) end
+        -- walking up to (or away from) an anvil or forge changes what can be made here
+        local r = selected and byID[selected]
+        local key = r and table.concat(Missing(r) or {}, ",") or ""
+        if key ~= (win.missKey or "") then
+            win.missKey = key
+            JQ.Try("professions window: needs", function()
+                RefreshDetail()
+                win.list:Render()
+                if db.tab == "guide" then RefreshGuide() end
+            end)
+        end
+        if JQ.Requests and JQ.Requests.PlanShown then
+            win.planEmpty:SetShown(db.tab ~= "guide" and not JQ.Requests.PlanShown())
+        end
+        -- the Sales ledger read new prices: the list's gold is worked out again
+        if (JQ.Market and JQ.Market.priceVersion or nil) ~= pricesSeen then Queue() end
+        local R = JQ.Requests
+        local canUndo = R ~= nil and R.CanUndoCancel ~= nil and R.CanUndoCancel()
+        win.clearBtn.text:SetText(canUndo and "Undo cancel" or "Cancel plan")
+        win.clearBtn:SetShown(db.tab ~= "guide" and R ~= nil and ((R.HasPlan ~= nil and R.HasPlan()) or canUndo))
+    end)
+end
+
+local function Build()
+    db.win = db.win or {}
+    -- (a size saved by an older, smaller window is brought up to the least that
+    -- fits; and no size is more than the screen has)
+    local minW, minH, maxW, maxH = Bounds()
+    if db.win.w then db.win.w = math.max(minW, math.min(maxW, db.win.w)) end
+    if db.win.h then db.win.h = math.max(minH, math.min(maxH, db.win.h)) end
+    win = UI.Window("JaseQoLProfessions", "Professions", math.max(minW, math.min(maxW, 1160)), math.max(minH, math.min(maxH, 700)), db.win)
+    ApplyBounds()
+    win.profs = {}
+
+    local classicBtn = UI.Button(win, "Classic view", 96, 20)
+    classicBtn:SetPoint("TOPRIGHT", -34, -6)
+    win.bookBtn = UI.Button(win, "All professions", 110, 20)
+    win.bookBtn:SetPoint("TOPRIGHT", -34, -30)
+    win.bookBtn:SetScript("OnClick", function() JQ.Try("professions window: professions book", OpenBook) end)
+    win.search = UI.SearchBox(win, "Search recipes", function() SetList() end)
+    win.search:SetWidth(220)
+    win.search:SetPoint("RIGHT", classicBtn, "LEFT", -8, 0)
+
+    -- left: recipes
+    local left = UI.Panel(win)
+    win.left = left
+    left:SetPoint("TOPLEFT", 10, -58)
+    left:SetPoint("BOTTOMLEFT", 10, 36)
+    left:SetWidth(LEFT_W)
+    win.chipCan = Chip(left, "Can make", "canMake", 70)
+    win.chipCan:SetPoint("TOPLEFT", 6, -6)
+    win.chipUps = Chip(left, "Skill ups", "skillUps", 66)
+    win.chipUps:SetPoint("LEFT", win.chipCan, "RIGHT", 4, 0)
+    -- profit with the materials you already have counted as free
+    win.chipOwn = Chip(left, "My stock", "ownStock", 66, function()
+        costCache, ownStock = {}, nil
+        RefreshDetail()
+    end)
+    win.chipOwn:SetPoint("LEFT", win.chipUps, "RIGHT", 4, 0)
+    win.chipOwn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Profit using my stock", 1, 1, 1)
+        GameTooltip:AddLine("On: materials you and your alts already have (bags, bank and mail) count as free, so profit is what a craft sells for less only what you'd still have to buy.", 0.9, 0.9, 0.9, true)
+        GameTooltip:AddLine("Off: every material is priced at the auction house, as if bought.", 0.9, 0.9, 0.9, true)
+        GameTooltip:Show()
+    end)
+    win.chipOwn:SetScript("OnLeave", UI.HideTip)
+    -- (sorting: a click on a column heading; a third click is the game's order again, under its group names)
+    BuildHeads(left)
+    win.list = UI.List(left, 24, function(L)
+        local row = CreateFrame("Button", nil, L)
+        row.sel = UI.Fill(row, 1, 1, 1, 0.10)
+        UI.Fill(row, 1, 1, 1, 0.06, "HIGHLIGHT")
+        row.icon = row:CreateTexture(nil, "ARTWORK")
+        row.icon:SetSize(18, 18)
+        row.icon:SetPoint("LEFT", 6, 0)
+        row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        row.can = UI.Text(row, 11, 0.62, 0.62, 0.66, "RIGHT")
+        row.can:SetPoint("RIGHT", -6, 0)
+        row.can:SetWidth(COL_CAN)
+        -- (the columns between the name and Make are placed when the row is drawn: see Cols)
+        row.day = UI.Text(row, 10, 0.8, 0.8, 0.82, "RIGHT")    -- the sales advisor's gold a day
+        row.day:SetWidth(COL_DAY)
+        row.cost = UI.Text(row, 10, 0.8, 0.8, 0.82, "RIGHT")   -- the profit of one craft
+        row.cost:SetWidth(COL_PROFIT)
+        row.skill = row:CreateTexture(nil, "ARTWORK")          -- the game's skill-up chevrons
+        row.skill:SetSize(14, 14)
+        row.skillText = UI.Text(row, 10, 1, 1, 1, "RIGHT")
+        row.skillText:SetWidth(26)
+        row.name = UI.Text(row, 12)
+        row.name:SetPoint("LEFT", 30, 0)
+        row.name:SetPoint("RIGHT", -6, 0)
+        row:SetScript("OnClick", function(self) if self.rid then Select(self.rid) end end)
+        row:SetScript("OnEnter", RecipeRowEnter)
+        row:SetScript("OnLeave", UI.HideTip)
+        return row
+    end, function(row, data)
+        if data.head then
+            row.rid = nil
+            row.icon:Hide()
+            row.sel:Hide()
+            row.can:SetText("")
+            row.cost:SetText("")
+            row.day:SetText("")
+            row.skill:Hide()
+            row.skillText:SetText("")
+            row.name:ClearAllPoints()
+            row.name:SetPoint("LEFT", 6, 0)
+            row.name:SetPoint("RIGHT", -6, 0)
+            row.name:SetText(("|cff%s%s|r"):format(UI.AccentHex(), data.head:upper()))
+            row:EnableMouse(false)
+        else
+            local r = data.r
+            row.rid = r.id
+            row:EnableMouse(true)
+            row.icon:SetTexture(r.icon or (r.out and UI.ItemIcon(r.out)) or 134400)
+            row.icon:Show()
+            row.sel:SetShown(r.id == selected)
+            -- the columns, from the right: Make, Per day (sales advisor on), Profit (a price addon here), Skill
+            local dayX, profitX, skillX = Cols()
+            row.name:ClearAllPoints()
+            row.name:SetPoint("LEFT", 30, 0)
+            row.name:SetPoint("RIGHT", skillX - 30, 0)
+            -- (every enchant starts with "Enchant ": without it the part that tells them apart fits the column)
+            row.name:SetText(r.enchant and (r.name:gsub("^Enchant ", "")) or r.name)
+            row.name:SetTextColor(0.9, 0.9, 0.92)
+            -- profit of one craft: green when it pays, red when it costs
+            local profit = profitX and RecipeProfit(r)
+            row.cost:ClearAllPoints()
+            if profit then
+                row.cost:SetPoint("RIGHT", profitX, 0)
+                row.cost:SetText((profit >= 0 and "|cff" .. UI.GOOD .. "+" or "|cff" .. UI.BAD .. "-") .. GoldShort(math.abs(profit)) .. "|r")
+            else
+                row.cost:SetText("")
+            end
+            -- gold a day, as the sales advisor reckons it
+            local day = dayX and PerDay(r)
+            row.day:ClearAllPoints()
+            if day then
+                row.day:SetPoint("RIGHT", dayX, 0)
+                row.day:SetText(GoldShort(day))
+            else
+                row.day:SetText("")
+            end
+            -- skill-up chance: the game's chevrons (and how many points, when more than one)
+            local atlas = SKILL_ATLAS[r.diff or -1]
+            local c = DIFF[r.diff or -1]
+            local many = (type(r.ups) == "number" and r.ups > 1) and tostring(r.ups) or ""
+            row.skill:ClearAllPoints()
+            row.skill:SetPoint("RIGHT", skillX, 0)
+            row.skillText:ClearAllPoints()
+            if atlas and HasAtlas(atlas) then
+                row.skill:SetAtlas(atlas)
+                row.skill:Show()
+                row.skillText:SetPoint("RIGHT", row.skill, "LEFT", -1, 0)
+                row.skillText:SetText(many)
+            else
+                row.skill:Hide()
+                row.skillText:SetPoint("RIGHT", skillX, 0)
+                row.skillText:SetText((SKILL_TEXT[r.diff or -1] or "") .. many)
+            end
+            if c then row.skillText:SetTextColor(c[1], c[2], c[3]) end
+            local can = data.can or CanMake(r)
+            -- the count is orange while something else it needs isn't here (an anvil, a forge)
+            row.can:SetText(can > 0 and ((Missing(r) and "|cff" .. UI.WARN or "|cff" .. UI.GOOD) .. can .. "|r") or "")
+        end
+    end)
+    win.list:SetPoint("TOPLEFT", 4, -50)
+    win.list:SetPoint("BOTTOMRIGHT", -4, 4)
+    win.list:HookScript("OnSizeChanged", function() if win.LayoutHeads then win.LayoutHeads() end end)
+
+    -- right: Plan | Guide
+    local right = CreateFrame("Frame", nil, win)
+    win.right = right
+    right:SetPoint("TOPRIGHT", -10, -58)
+    right:SetPoint("BOTTOMRIGHT", -10, 36)
+    -- the bottom strip: the crafting progress bar, across the whole window
+    win.barHost = CreateFrame("Frame", nil, win)
+    win.barHost:SetPoint("BOTTOMLEFT", 10, 10)
+    win.barHost:SetPoint("BOTTOMRIGHT", -20, 10)
+    win.barHost:SetHeight(20)
+    right:SetWidth(RIGHT_W)
+    win.tabPlan = UI.Button(right, "Plan", 90, 20)
+    win.tabPlan:SetPoint("TOPLEFT", 0, 0)
+    win.tabPlan:SetScript("OnClick", function() JQ.Try("professions window: tab", SetTab, "plan") end)
+    win.tabGuide = UI.Button(right, "Wowhead guide", 110, 20)
+    win.tabGuide:SetPoint("LEFT", win.tabPlan, "RIGHT", 4, 0)
+    win.tabGuide:SetScript("OnClick", function() JQ.Try("professions window: tab", SetTab, "guide") end)
+    win.planHost = CreateFrame("Frame", nil, right)
+    win.planHost:SetPoint("TOPLEFT", 0, -26)
+    win.planHost:SetSize(RIGHT_W, 10)
+    win.planEmpty = UI.Text(right, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
+    win.planEmpty:SetPoint("TOPLEFT", 2, -32)
+    win.planEmpty:SetPoint("RIGHT", -2, 0)
+    win.planEmpty:SetWordWrap(true)
+    win.planEmpty:SetText("Nothing planned. Pick a recipe and press Plan mats: what's in your bank, what your alts send, what to make and what to buy all show here.")
+    -- this character's plan can be dropped from here
+    win.clearBtn = UI.Button(right, "Cancel plan", 90, 20)
+    win.clearBtn:SetPoint("TOPRIGHT", 0, 0)
+    win.clearBtn:SetScript("OnClick", function()
+        local R = JQ.Requests
+        if R and R.CanUndoCancel and R.CanUndoCancel() then
+            R.UndoCancel()
+        elseif R and R.Cancel then
+            R.Cancel()
+        end
+        RefreshDetail()
+    end)
+    win.clearBtn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText("Cancel plan", 1, 1, 1)
+        GameTooltip:AddLine("Drops this character's whole plan: what it asked alts for, its bank run and what it was going to make. Nothing already sent is taken back. For a few seconds after, the button brings it back.", 0.8, 0.8, 0.8, true)
+        GameTooltip:Show()
+    end)
+    win.clearBtn:SetScript("OnLeave", UI.HideTip)
+    win.clearBtn:Hide()
+    win.guideHost = CreateFrame("Frame", nil, right)
+    win.guideHost:SetPoint("TOPLEFT", 0, -26)
+    win.guideHost:SetPoint("BOTTOMRIGHT", 0, 0)
+    -- the Guide tab: the step you're on as an order of work, from the plan imported from Wowhead
+    win.importBtn = UI.Button(win.guideHost, "Import from Wowhead", 150, 18)
+    win.importBtn:SetPoint("TOPRIGHT", 0, 0)
+    win.importBtn:SetScript("OnClick", function() JQ.Try("professions window: import a guide", ShowImport) end)
+    win.importBtn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText("Import a Wowhead leveling plan", 1, 1, 1)
+        GameTooltip:AddLine(IMPORT_HELP, 0.8, 0.8, 0.8, true)
+        GameTooltip:Show()
+    end)
+    win.importBtn:SetScript("OnLeave", UI.HideTip)
+    BuildGuideCard()
 
     -- middle: the picked recipe
     local mid = UI.Panel(win)
     mid:SetPoint("TOPLEFT", left, "TOPRIGHT", 6, 0)
     mid:SetPoint("BOTTOMRIGHT", right, "BOTTOMLEFT", -6, 0)
-    local d = { rows = {} }
+    local d = { rows = {}, mid = mid }
+    -- (a taller or shorter window shows more or fewer material rows)
+    mid:SetScript("OnSizeChanged", function()
+        if d.sizing or not d.summary then return end
+        d.sizing = true
+        C_Timer.After(0.1, function()
+            d.sizing = nil
+            if not win:IsShown() then return end
+            JQ.Try("professions window: resize", RefreshDetail)
+            JQ.Try("professions window: guide step", RefreshGuide)
+        end)
+    end)
     win.detail = d
     d.icon = CreateFrame("Button", nil, mid)
     d.icon:SetSize(40, 40)
@@ -2373,6 +2960,8 @@ local function Build()
     d.name = UI.Text(mid, 16)
     d.name:SetPoint("TOPLEFT", d.icon, "TOPRIGHT", 10, -2)
     d.name:SetPoint("RIGHT", -12, 0)
+    d.name:SetWordWrap(false)
+    CutTip(d.name, mid)
     d.sub = UI.Text(mid, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
     d.sub:SetPoint("TOPLEFT", d.name, "BOTTOMLEFT", 0, -6)
     d.sub:SetPoint("RIGHT", -12, 0)
@@ -2380,6 +2969,8 @@ local function Build()
     d.req = UI.Text(mid, 11, 1, 0.35, 0.3)
     d.req:SetPoint("TOPLEFT", d.sub, "BOTTOMLEFT", 0, -3)
     d.req:SetPoint("RIGHT", -12, 0)
+    d.req:SetWordWrap(false)
+    CutTip(d.req, mid)
 
     local countLabel = UI.Text(mid, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
     countLabel:SetPoint("TOPLEFT", 12, -70)
@@ -2395,30 +2986,18 @@ local function Build()
     UI.Fill(win.count, 0, 0, 0, 0.5)
     UI.Border(win.count)
     win.count:SetText("1")
-    win.count:SetScript("OnTextChanged", function() if win.detail.make then RefreshDetail() end end)
+    win.count:SetScript("OnTextChanged", CountChanged)
     win.count:SetScript("OnEnterPressed", win.count.ClearFocus)
     win.count:SetScript("OnEscapePressed", win.count.ClearFocus)
     d.make = UI.Button(mid, "Make", 72, 22)
     d.make:SetPoint("LEFT", win.count, "RIGHT", 8, 0)
     d.make:SetScript("OnClick", function() JQ.Try("professions window: make", Make, false) end)
-    d.make:SetScript("OnEnter", function(self)
-        if not d.missing then return end
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Can't make it here", 1, 0.35, 0.3)
-        GameTooltip:AddLine(MissingText(d.missing) .. ".", 0.9, 0.9, 0.9, true)
-        GameTooltip:Show()
-    end)
+    d.make:SetScript("OnEnter", MakeTip)
     d.make:SetScript("OnLeave", UI.HideTip)
     d.makeAll = UI.Button(mid, "Make all", 92, 22)
     d.makeAll:SetPoint("LEFT", d.make, "RIGHT", 4, 0)
     d.makeAll:SetScript("OnClick", function() JQ.Try("professions window: make", Make, true) end)
-    d.makeAll:SetScript("OnEnter", function(self)
-        if not d.missing then return end
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Can't make it here", 1, 0.35, 0.3)
-        GameTooltip:AddLine(MissingText(d.missing) .. ".", 0.9, 0.9, 0.9, true)
-        GameTooltip:Show()
-    end)
+    d.makeAll:SetScript("OnEnter", MakeTip)
     d.makeAll:SetScript("OnLeave", UI.HideTip)
     d.plan = UI.Button(mid, "Plan mats", 80, 22)
     d.plan:SetPoint("LEFT", d.makeAll, "RIGHT", 4, 0)
@@ -2440,7 +3019,7 @@ local function Build()
     d.plan:SetScript("OnLeave", UI.HideTip)
 
     -- Plans make sub-materials: one click to buy them all instead (the switch in Settings too)
-    d.subBtn = UI.Button(mid, "Sub-mats: make", 120, 18)
+    d.subBtn = UI.Button(mid, "Sub-materials: make", 150, 18)
     d.subBtn:SetPoint("TOPLEFT", 12, -98)
     d.subBtn:SetScript("OnClick", function()
         JQ.SetEnabled("planSubMats", not JQ.IsEnabled("planSubMats"))
@@ -2457,9 +3036,25 @@ local function Build()
         GameTooltip:Show()
     end)
     d.subBtn:SetScript("OnLeave", UI.HideTip)
-    local head = UI.Text(mid, 10, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "RIGHT")
-    head:SetPoint("TOPRIGHT", -12, -104)
-    head:SetText("need   have   alts")
+    -- the materials' headings: a click sorts the materials by that column
+    d.heads = {
+        name = HeadButton(mid, "Material", "LEFT", "Material", "The material's name.", function() MatSortBy("name", false) end),
+        need = HeadButton(mid, "need", "RIGHT", "Need", "How many the crafts in the box need.", function() MatSortBy("need", true) end),
+        have = HeadButton(mid, "have", "RIGHT", "Have", "How many this character has. Green: enough.", function() MatSortBy("have", true) end),
+        alts = HeadButton(mid, "alts", "RIGHT", "Alts", "How many your other characters have.", function() MatSortBy("alts", true) end),
+    }
+    d.heads.alts:SetPoint("TOPRIGHT", -12, -98)
+    d.heads.alts:SetWidth(36)
+    d.heads.have:SetPoint("RIGHT", d.heads.alts, "LEFT", 0, 0)
+    d.heads.have:SetWidth(36)
+    d.heads.need:SetPoint("RIGHT", d.heads.have, "LEFT", 0, 0)
+    d.heads.need:SetWidth(36)
+    d.heads.name:SetPoint("TOPLEFT", 170, -98)
+    d.heads.name:SetPoint("RIGHT", d.heads.need, "LEFT", -4, 0)
+    function d.MarkHeads()
+        local s = db.matSort
+        for key, b in pairs(d.heads) do b:Mark(s ~= nil and s.col == key, s and s.desc) end
+    end
     -- two lines a material: its name, then where it comes from and what the lot costs
     for i = 1, 11 do
         local row = CreateFrame("Button", nil, mid)
@@ -2470,15 +3065,20 @@ local function Build()
         row.icon = row:CreateTexture(nil, "ARTWORK")
         row.icon:SetSize(24, 24)
         row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-        row.nums = UI.Text(row, 11, 1, 1, 1, "RIGHT")
-        row.nums:SetPoint("RIGHT")
-        row.nums:SetWidth(104)
+        -- need, have, alts: a cell each, under its heading
+        row.cells = {}
+        for c = 1, 3 do
+            local cell = UI.Text(row, 11, 1, 1, 1, "RIGHT")
+            cell:SetPoint("RIGHT", -(3 - c) * 36, 0)
+            cell:SetWidth(34)
+            row.cells[c] = cell
+        end
         row.name = UI.Text(row, 12)
         row.name:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 6, 1)
-        row.name:SetPoint("RIGHT", row.nums, "LEFT", -6, 0)
+        row.name:SetPoint("RIGHT", -114, 0)
         row.info = UI.Text(row, 10, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
         row.info:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -2)
-        row.info:SetPoint("RIGHT", row.nums, "LEFT", -6, 0)
+        row.info:SetPoint("RIGHT", -114, 0)
         row:SetScript("OnEnter", function(self) JQ.Try("professions window: material tooltip", RowEnter, self) end)
         row:SetScript("OnLeave", UI.HideTip)
         row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -2562,61 +3162,8 @@ local function Build()
         JQ.Try("professions window: switch button", ShowSwitch)   -- the way back
     end)
 
-    win:SetScript("OnShow", function()
-        if JQ.Requests and JQ.Requests.Dock then JQ.Requests.Dock(win.planHost) end
-        if JQ.Requests and JQ.Requests.DockBar then
-            local docked = JQ.Requests.DockBar(win.barHost)
-            -- (with the bar switched off, the panels use the strip)
-            win.left:SetPoint("BOTTOMLEFT", 10, docked and 36 or 10)
-            win.right:SetPoint("BOTTOMRIGHT", -10, docked and 36 or 10)
-        end
-        JQ.Try("professions window: tab", SetTab, db.tab or "plan")
-        Queue()
-    end)
-    win:SetScript("OnHide", function()
-        if JQ.Requests and JQ.Requests.Undock then JQ.Requests.Undock() end
-        if JQ.Requests and JQ.Requests.DockBar then JQ.Requests.DockBar(nil) end
-        if targetMenu then targetMenu:Hide() end
-        if importWin then importWin:Hide() end
-        enchantRun = nil
-        if classic then return end   -- the game's window takes over, the profession stays open
-        Tuck(false)
-        -- closing this window closes the profession, as closing the game's would
-        local t, f = T(), Blizzard()
-        if f and f:IsShown() and not InCombatLockdown() then
-            if HideUIPanel then pcall(HideUIPanel, f) elseif t and t.CloseTradeSkill then pcall(t.CloseTradeSkill) end
-        end
-    end)
-    local since = 0
-    win:HookScript("OnUpdate", function(_, elapsed)
-        since = since + elapsed
-        if since < 0.1 then return end
-        since = 0
-        -- moving: 20%, so the window doesn't hide where you're going; whole when still or under the mouse
-        -- (on a flight path you're not steering: it stays whole)
-        local onTaxi = UnitOnTaxi and UnitOnTaxi("player")
-        local moving = not onTaxi and ((GetUnitSpeed and (GetUnitSpeed("player") or 0) > 0) or (IsFalling and IsFalling())) or false
-        local want = (moving and not win:IsMouseOver()) and 0.2 or 1
-        if math.abs((win:GetAlpha() or 1) - want) > 0.01 then win:SetAlpha(want) end
-        -- walking up to (or away from) an anvil or forge changes what can be made here
-        local r = selected and byID[selected]
-        local key = r and table.concat(Missing(r) or {}, ",") or ""
-        if key ~= (win.missKey or "") then
-            win.missKey = key
-            JQ.Try("professions window: needs", function()
-                RefreshDetail()
-                win.list:Render()
-                if db.tab == "guide" then RefreshGuide() end
-            end)
-        end
-        if JQ.Requests and JQ.Requests.PlanShown then
-            win.planEmpty:SetShown(db.tab ~= "guide" and not JQ.Requests.PlanShown())
-        end
-        local R = JQ.Requests
-        local canUndo = R ~= nil and R.CanUndoCancel ~= nil and R.CanUndoCancel()
-        win.clearBtn.text:SetText(canUndo and "Undo clear" or "Clear plan")
-        win.clearBtn:SetShown(db.tab ~= "guide" and R ~= nil and ((R.HasPlan ~= nil and R.HasPlan()) or canUndo))
-    end)
+    BuildScripts()
+    Fit()
 end
 
 -- Should a profession that opens now get this window?
@@ -2637,42 +3184,38 @@ local function Open()
     Tuck(true)
     if JQ.Requests and JQ.Requests.HideSide then JQ.Requests.HideSide() end
     win:Show()
-    Queue()
+    Queue(true, true)
 end
 
--- On the game's own profession window: a button to this one. It shows while
--- the JaseTools window is switched off, and in Classic view; one click
--- switches the window on (if it was off) and opens it.
+-- On the game's own profession window: a button back to this one, while you
+-- are in Classic view. With the module switched off there is nothing of
+-- JaseTools on the game's window (the way back is /jq, Professions).
 local switchBtn
 function ShowSwitch()
     local f = Blizzard()
-    if not (f and f:IsShown()) or not JQ.IsEnabled("altRequest") then
+    if not (f and f:IsShown()) or not JQ.IsEnabled("altRequest") or not JQ.IsEnabled(KEY) then
         if switchBtn then switchBtn:Hide() end
         return
     end
     if not switchBtn then
         switchBtn = UI.Button(f, "JaseTools view", 124, 22)
         switchBtn:SetPoint("BOTTOMRIGHT", f, "TOPRIGHT", -8, 2)
-        switchBtn:SetScript("OnClick", function()
+        switchBtn:SetScript("OnClick", function(self)
+            if not JQ.IsEnabled(KEY) then self:Hide() return end
             classic = false
-            if not JQ.IsEnabled(KEY) then
-                JQ.SetEnabled(KEY, true)   -- (switching it on opens it)
-            else
-                Open()
-            end
+            Open()
             if switchBtn then switchBtn:SetShown(not (win and win:IsShown())) end
         end)
         switchBtn:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
             GameTooltip:SetText("JaseTools professions window", 1, 1, 1)
-            GameTooltip:AddLine("One window for recipes, materials, gold, your plan and a Wowhead leveling guide. Click to use it"
-                .. (JQ.IsEnabled(KEY) and "." or " from now on (it is switched off). Switch it off again in /jq > Professions, or use Classic view."),
+            GameTooltip:AddLine("One window for recipes, materials, gold, your plan and a Wowhead leveling guide. Click to go back to it from Classic view.",
                 0.8, 0.8, 0.8, true)
             GameTooltip:Show()
         end)
         switchBtn:SetScript("OnLeave", UI.HideTip)
     end
-    switchBtn:SetShown(IsOwnProfession() and (not JQ.IsEnabled(KEY) or classic) and not (win and win:IsShown()))
+    switchBtn:SetShown(IsOwnProfession() and classic and not (win and win:IsShown()))
 end
 
 -------------------------------------------------------------------------------
@@ -2835,6 +3378,40 @@ function Close()
     Tuck(false)
 end
 
+-- "Professions" in the JaseTools window's menu (under Gold). The window is
+-- the open profession's, so the entry is a button, not a page: it brings the
+-- window up when a profession is open, opens the profession you had open last
+-- where the game lets it, and otherwise says what to do.
+local function FromMenu()
+    if not JQ.IsEnabled(KEY) then
+        if JQ.OffMessage then JQ.OffMessage(KEY) else JQ.Print("Professions: one window is switched off. Turn it on in Settings (/jq).") end
+        return
+    end
+    if not JQ.IsEnabled("altRequest") then JQ.Print(NEEDS_REQUESTS) return end
+    if win and win:IsShown() then
+        if win.Raise then win:Raise() end
+        return
+    end
+    classic = false
+    Open()
+    if win and win:IsShown() then return end
+    -- no profession open: the last one, where the game opens it from here
+    local t, line = T(), FirstLine()
+    if line and t and t.OpenTradeSkill and not InCombatLockdown() then pcall(t.OpenTradeSkill, line) end
+    C_Timer.After(0.6, function()
+        if not (win and win:IsShown()) then JQ.Print("Open a profession (your spellbook) and it appears here.") end
+    end)
+end
+if JQ.Hub and JQ.Hub.Register then
+    JQ.Hub.Register({
+        key = "professions", label = "Professions", group = "Gold", order = 30,
+        enabled = function() return JQ.IsEnabled(KEY) end,
+        click = function() JQ.Try("professions window: from the menu", FromMenu) end,
+        on = function() return win ~= nil and win:IsShown() end,
+        tip = "Your open profession in one window: recipes, materials, gold, your plan and a leveling guide. Open a profession first (your spellbook).",
+    })
+end
+
 local ev = CreateFrame("Frame")
 ev:SetScript("OnEvent", function(_, event, ...)
     if event == "ADDON_LOADED" then
@@ -2883,6 +3460,12 @@ ev:SetScript("OnEvent", function(_, event, ...)
         end
         return
     end
+    if event == "AUCTION_HOUSE_CLOSED" then
+        -- (you may have scanned: the gold is worked out again, not a minute later)
+        costAt = 0
+        if win and win:IsShown() then Queue() end
+        return
+    end
     if event == "TRADE_SKILL_SHOW" then
         -- out of sight straight away (no flash of the game's window); a moment
         -- later the game can say whose profession it is, and this window opens
@@ -2891,22 +3474,44 @@ ev:SetScript("OnEvent", function(_, event, ...)
     elseif event == "TRADE_SKILL_CLOSE" then
         JQ.Try("professions window: closing", Close)
     elseif win and win:IsShown() then
-        Queue()
+        Queue(event ~= "BAG_UPDATE_DELAYED", event == "NEW_RECIPE_LEARNED")
     end
 end)
 
 JQ.byKey[KEY].onLoad = function()
     JaseQoLDB.profView = JaseQoLDB.profView or {}
     db = JaseQoLDB.profView
+    -- (the old Sort button's setting becomes a sorted column)
+    if db.sort then
+        db.sortCol = (db.sort == "gpd") and "gpd" or "profit"
+        db.sortDesc = db.sort ~= "asc"
+        db.sort = nil
+    end
+    -- (a saved sort this version doesn't know would sort by nothing a heading shows)
+    local cols = { name = true, skill = true, profit = true, gpd = true, can = true }
+    if db.sortCol ~= nil and not cols[db.sortCol] then db.sortCol, db.sortDesc = nil, nil end
+    if db.matSort ~= nil and (type(db.matSort) ~= "table" or type(db.matSort.col) ~= "string") then db.matSort = nil end
     for _, e in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_CLOSE", "TRADE_SKILL_LIST_UPDATE", "TRADE_SKILL_UPDATE",
         "BAG_UPDATE_DELAYED", "NEW_RECIPE_LEARNED", "SKILL_LINES_CHANGED", "UI_ERROR_MESSAGE", "ADDON_LOADED", "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_SUCCEEDED",
-        "REPLACE_ENCHANT", "REPLACE_TRADESKILL_ENCHANT" }) do
+        "REPLACE_ENCHANT", "REPLACE_TRADESKILL_ENCHANT", "AUCTION_HOUSE_CLOSED" }) do
         pcall(ev.RegisterEvent, ev, e)
     end
     if db.debug then JQ.Try("professions window: debug", HookPanels) end
     JQ.Try("professions window: professions book", HookToggle)
     JQ.Try("professions window: professions book", HookBook)   -- (already loaded)
     SLASH_JASEQOLPROF1 = "/jprof"
+    JQ.Slash = JQ.Slash or {}
+    JQ.Slash["/jprof"] = "Professions"
+    -- "Reset positions" in Settings: the window back in the middle of the screen
+    if UI.OnResetPositions then
+        UI.OnResetPositions(function()
+            if db.win then db.win.pos = nil end
+            if win then
+                win:ClearAllPoints()
+                win:SetPoint("CENTER")
+            end
+        end)
+    end
     SlashCmdList.JASEQOLPROF = function(msg)
         msg = (msg or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
         if msg == "debug" then
@@ -2921,6 +3526,10 @@ JQ.byKey[KEY].onLoad = function()
         end
         if win and win:IsShown() then
             win:Hide()
+        elseif not JQ.IsEnabled(KEY) then
+            if JQ.OffMessage then JQ.OffMessage(KEY) else JQ.Print("Professions: one window is switched off. Turn it on in Settings (/jq).") end
+        elseif not JQ.IsEnabled("altRequest") then
+            JQ.Print(NEEDS_REQUESTS)
         else
             classic = false
             Open()
@@ -2929,6 +3538,8 @@ JQ.byKey[KEY].onLoad = function()
     end
 end
 JQ.byKey[KEY].onEnable = function()
+    -- (it does nothing without the module it is built on: say so, rather than leave the game's window with no reason)
+    if not JQ.IsEnabled("altRequest") then JQ.Print(NEEDS_REQUESTS) end
     -- a profession that's open right now gets the window straight away
     classic = false
     local f = Blizzard()
@@ -2938,6 +3549,11 @@ JQ.byKey[KEY].onEnable = function()
 end
 JQ.byKey[KEY].onDisable = function()
     C_Timer.After(0, function() JQ.Try("professions window: switch button", ShowSwitch) end)
+    -- (said once: with it off nothing on the game's window leads back here)
+    if db and not db.toldOff then
+        db.toldOff = true
+        JQ.Print("The game's own profession window is back with nothing of JaseTools on it: to get the one window again, switch \"Professions: one window\" on in Settings (/jq).")
+    end
     if win and win:IsShown() then
         classic = true
         win:Hide()
@@ -2979,7 +3595,7 @@ JQ.ProfView = { Active = function() return win ~= nil and win:IsShown() end, Wan
         if not (win and win:IsShown()) then return false end
         ReadRecipes()
         local r = byOut[itemID]
-        if r then Select(r.id); win.list:SetItems(ListItems(), true) end
+        if r then Select(r.id); SetList(true) end
         return r ~= nil
     end,
     -- pick the recipe that makes an item with the Crafts box set for n of it;
@@ -2993,7 +3609,7 @@ JQ.ProfView = { Active = function() return win ~= nil and win:IsShown() end, Wan
         local crafts = math.max(1, math.ceil((n or 1) / math.max(1, r.per or 1)))
         if db and db.tab == "guide" then JQ.Try("professions window: tab", SetTab, "plan") end
         Select(r.id, crafts)
-        win.list:SetItems(ListItems(), true)
+        SetList(true)
         local can = CanMake(r)
         if plan and can < crafts then Plan() end
         return r.name, crafts, can
@@ -3003,5 +3619,5 @@ JQ.ProfView = { Active = function() return win ~= nil and win:IsShown() end, Wan
 -- for tests
 JQ._ProfView = { HookToggleAgain = function() toggleHooked = false; HookToggle() end, LineFor = LineFor, GameLines = GameLines, CraftNow = CraftNow, GameFormRecipe = GameFormRecipe, FirstLine = FirstLine, HookBook = HookBook, Missing = Missing, Switch = function() return switchBtn end, GuideStep = GuideStep, WorkOrder = WorkOrder, ParseWowhead = ParseWowhead, EnchantTargets = EnchantTargets, RefreshGuide = RefreshGuide, SetTab = SetTab,
     RecipeProfit = function(r) return RecipeProfit(r) end, RecipeCost = RecipeCost, BestCost = BestCost, CostLines = CostLines, ReadRecipes = function() ReadRecipes(); return recipes end, ListItems = ListItems, CanMake = CanMake,
-    Open = Open, Close = Close, Select = Select, Make = Make, Plan = Plan, Refresh = Refresh,
+    Open = Open, Close = Close, Select = Select, Make = Make, Plan = Plan, Refresh = function() needRead, forceRead = true, true; return Refresh() end,
     Tucked = function() return tucked end, Window = function() return win end }

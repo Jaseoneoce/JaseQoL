@@ -14,7 +14,8 @@ local KEY = "ahCopperWarn"
 JQ.AddModule({
     key = KEY,
     label = "Warn about copper in auction prices",
-    description = "WoW Forever's auction house won't post single items (gear, recipes, scrolls) when the price has copper in it: the sell window just hangs. Stackable goods are fine. This warns you when you post a single item with copper in its price, so you can relist at whole silver (e.g. 1s, not 46c). It doesn't change or block anything.",
+    description = "Warns when you post a single item with copper in its price: those hang on WoW Forever.",
+    longDescription = "WoW Forever's auction house won't post single items (gear, recipes, scrolls) when the price has copper in it: the sell window just hangs. Stackable goods are fine. This warns you when you post a single item with copper in its price, so you can relist at whole silver (e.g. 1s, not 46c). It doesn't change or block anything.",
     default = true,
 })
 
@@ -22,14 +23,13 @@ local function HasCopper(v)
     return type(v) == "number" and v > 0 and v % 100 ~= 0
 end
 
+-- Text money like the rest of JaseTools, but with the copper always shown:
+-- the copper is what this warning is about.
 local function Money(v)
-    if GetMoneyString then
-        local ok, s = pcall(GetMoneyString, v)
-        if ok and s then return s end
-    end
     local g, s, c = math.floor(v / 10000), math.floor(v / 100) % 100, v % 100
-    local out = (g > 0 and (g .. "g ") or "") .. (s > 0 and (s .. "s ") or "") .. (c > 0 and (c .. "c") or "")
-    return (out:gsub("%s+$", ""))
+    if g > 0 then return ("%dg %02ds %02dc"):format(g, s, c) end
+    if s > 0 then return ("%ds %02dc"):format(s, c) end
+    return c .. "c"
 end
 
 local function ItemName(loc)
@@ -47,7 +47,7 @@ local function Warn(loc, bid, buyout)
     local item = ItemName(loc)
     local down, up = math.floor(price / 100) * 100, math.ceil(price / 100) * 100
     local suggest = down > 0 and (Money(down) .. " or " .. Money(up)) or Money(up)
-    JQ.Print(("|cffff6050%s was posted at %s, which has copper in it. WoW Forever's auction house doesn't post single items with copper: if the sell window hangs, relog and list it at whole silver (%s).|r")
+    JQ.Print(("|cff" .. JQ.UI.BAD .. "%s was posted at %s, which has copper in it. WoW Forever's auction house doesn't post single items with copper: if the sell window hangs, relog and post it at whole silver (%s).|r")
         :format(item, Money(price), suggest))
     if RaidNotice_AddMessage and RaidWarningFrame then
         RaidNotice_AddMessage(RaidWarningFrame, "Copper in the price: single items may not post. Use whole silver.",

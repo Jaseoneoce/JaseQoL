@@ -8,10 +8,10 @@
 --  2. Plan: who sends what. Fewest logins first (alts that cover the most of
 --     what's still needed), then alts parked in a town with a bank, then items
 --     already in bags (no bank trip). Alts of the other faction can't mail you.
---  3. Requests tab (JaseTools window): your requests, the plan as an action list
+--  3. Plans page (JaseTools window): your requests, the plan as an action list
 --     ("Log in on Herbie S. - Ironforge / Bank: take ... / Mailbox: send to
 --     ..."), and on a supplying alt its job with two buttons:
---       Pull from bank  - moves exactly what's needed from the bank to bags
+--       Take from bank  - moves exactly what's needed from the bank to bags
 --       Send            - mails exactly that to the requester (12 per mail)
 --     It opens by itself when that alt opens a bank or mailbox.
 --  Keep amounts: right-click a requested item to leave at least N on each alt.
@@ -29,35 +29,40 @@ local KEY = "altRequest"
 JQ.AddModule({
     key = KEY,
     label = "Request mats from alts",
-    description = "In your profession window, request a recipe's missing reagents from your alts. JaseTools plans who sends what (fewest logins, alts parked in bank towns, bags before bank) and gives each alt a job with Pull from bank and Send buttons. Requests tab in the JaseTools window. Needs Alt tracking.",
+    description = "Plans a recipe's missing materials from your alts, with one-click bank and mail steps. Needs Alt tracking.",
+    longDescription = "In your profession window, plan a recipe's missing materials from your alts. JaseTools plans who sends what (fewest logins, alts parked in bank towns, bags before bank) and gives each alt a job with Take from bank and Send buttons. Plans page in the JaseTools window. Needs Alt tracking.",
     default = true,
 })
 local SUB_KEY = "planSubMats"
 JQ.AddModule({
     key = SUB_KEY,
     label = "Plans make sub-materials",
-    description = "When nobody has enough of a material you can make yourself (bars from ore, heavy leather from light), the plan adds a make step for it from its own materials. Switch off to put those materials on the buy list instead. Right-click a material in the Professions window to always buy just that one. Needs Request mats from alts.",
+    description = "Plans make missing materials you can craft (bars from ore) instead of buying them. Needs Request mats from alts.",
+    longDescription = "When nobody has enough of a material you can make yourself (bars from ore, heavy leather from light), the plan adds a make step for it from its own materials. Switch off to put those materials on the shopping list instead. Right-click a material in the Professions window to always buy just that one. Needs Request mats from alts.",
     default = true,
 })
 local CHEAP_KEY = "planMakeCheaper"
 JQ.AddModule({
     key = CHEAP_KEY,
     label = "Make sub-materials only when cheaper",
-    description = "A plan makes a sub-material (heavy leather from light, bars from ore) only when buying its materials costs less than buying it made, by the last auction scan. Without prices it still makes it. Off: it's always made, however far down (medium leather from light leather from scraps). Needs Plans make sub-materials.",
+    description = "Only make a sub-material when that is cheaper than buying it. Needs Plans make sub-materials.",
+    longDescription = "A plan makes a sub-material (heavy leather from light, bars from ore) only when buying its materials costs less than buying it made, by the last auction scan. Without prices it still makes it. Off: it's always made, however far down (medium leather from light leather from scraps). Needs Plans make sub-materials.",
     default = true,
 })
 local CONFIRM_KEY = "planConfirm"
 JQ.AddModule({
     key = CONFIRM_KEY,
     label = "Confirm plans first",
-    description = "Before a plan is made, a box sums it up - the bank run, what alts send, what's made and what's bought, with its gold - and asks to go ahead. Needs Request mats from alts.",
+    description = "Shows a summary and asks before a plan is made. Needs Request mats from alts.",
+    longDescription = "Before a plan is made, a box sums it up - the bank run, what alts send, what's made and what's bought, with its gold - and asks to go ahead. Needs Request mats from alts.",
     default = true,
 })
 local QUEST_KEY = "questPlan"
 JQ.AddModule({
     key = QUEST_KEY,
     label = "Plan quest items",
-    description = "The Requests tab lists the items your quests still need (20 Thorium Bar, 10 Rugged Leather...) with a Plan button: the bank run, your alts, what to make and the buy list, as for a recipe. Quest-only and bind on pickup items are left out. Needs Request mats from alts.",
+    description = "The Plans page lists items your quests need, each with a Plan button. Needs Request mats from alts.",
+    longDescription = "The Plans page lists the items your quests still need (20 Thorium Bar, 10 Rugged Leather...) with a Plan button: the bank run, your alts, what to make and the shopping list, as for a recipe. Quest-only and bind on pickup items are left out. Needs Request mats from alts.",
     default = true,
 })
 
@@ -108,7 +113,7 @@ local function RecordQuests()
 end
 
 -- May a plan make this item from its own materials? (Off for all with the
--- switch; off for one item when it's on the always-buy list, db.buyOnly.)
+-- switch; off for one item when it's on the always-shopping list, db.buyOnly.)
 local function MakeAllowed(id)
     if not JQ.IsEnabled(SUB_KEY) then return false end
     return not (db and db.buyOnly and db.buyOnly[id])
@@ -150,6 +155,8 @@ end
 -------------------------------------------------------------------------------
 local function RealmRequests()
     local realm = Alts.Realm()
+    -- (the realm isn't known in the first seconds of a first login: nothing is kept under "?")
+    if realm == "?" then return db.requests[realm] or {} end
     db.requests[realm] = db.requests[realm] or {}
     return db.requests[realm]
 end
@@ -166,7 +173,7 @@ local QueueMini  -- forward (plan popout below): redraw it shortly
 local Plan       -- forward (the planner below)
 local FinishRequest  -- forward (plan popout below): this character's plan is over
 local PlanFor        -- forward (bottom): plan the materials of N crafts
-local ItemText       -- forward (Requests tab): "15 Thorium Tube", in its colour
+local ItemText       -- forward (Plans page): "15 Thorium Tube", in its colour
 local goalListeners = {}   -- fn(label, itemID, n): a plan's craft has been made
 local PlanConfirm, CancelPlan, CanUndoCancel, UndoCancel   -- forward (bottom)
 local NextMake, StartChain   -- forward (craft order, with the plan popout)
@@ -510,6 +517,21 @@ end
 -------------------------------------------------------------------------------
 -- steps = { {alt, items = {[id] = {bags = n, bank = n, mail = n}}, bankTown}, ... }, short = {[id] = n}
 function Plan(recipient)
+    -- while the Requests list is being drawn, each character's plan is worked out once
+    local memo = Learn and Learn.memo
+    if memo then
+        local m = memo["plan:" .. recipient]
+        if not m then
+            memo["plan:" .. recipient] = {}   -- (so the sums below don't land here again)
+            Learn.memo = nil
+            local ok, steps, short = pcall(Plan, recipient)
+            Learn.memo = memo
+            if not ok then error(steps, 0) end
+            m = { steps, short }
+            memo["plan:" .. recipient] = m
+        end
+        return m[1], m[2]
+    end
     local rem = Remaining(recipient)
     if not next(rem) then return nil end
     local realm = Alts.RealmTable()
@@ -577,7 +599,7 @@ end
 -------------------------------------------------------------------------------
 --  Bank pull: exactly what the jobs need from the bank, into free bag slots
 -------------------------------------------------------------------------------
-local Status   -- forward (Requests tab status line + chat)
+local Status   -- forward (Plans page status line + chat)
 
 local function FreeBagSlots()
     local out = {}
@@ -707,7 +729,10 @@ function SendNext()
         if missing > 0 then
             return FinishSend(("Sent %d mail(s). %d item(s) weren't in your bags - pull them from the bank or take them out of your mail first."):format(done, missing))
         end
-        return FinishSend(("Done: %d mail(s) sent to %s"):format(done, Alts.Display(job.to)))
+        local to = job.to
+        job = nil   -- (so the plan is read as it now stands)
+        local nx = Learn.NextLogin()
+        return FinishSend(("Done here: %d mail(s) sent to %s.%s"):format(done, Alts.Display(to), nx and (" Next: " .. nx .. ".") or ""))
     end
     if (GetSendMailPrice and GetSendMailPrice() or 0) > GetMoney() then
         ClearSendMail()
@@ -888,7 +913,7 @@ end
 local ev = CreateFrame("Frame")
 
 -------------------------------------------------------------------------------
---  Requests tab
+--  Plans page
 -------------------------------------------------------------------------------
 local win
 local ROW_H = 26
@@ -1009,7 +1034,8 @@ local SMELT = {
     [3859]  = { n = 1, r = { [3575] = 1, [3857] = 1 }, skill = 165, vendor = { [3857] = true } }, -- Steel Bar <- Iron Bar + Coal
     [3860]  = { n = 1, r = { [3858] = 1 }, skill = 175 },                -- Mithril Bar <- Mithril Ore
     [6037]  = { n = 1, r = { [7911] = 1 }, skill = 230 },                -- Truesilver Bar <- Truesilver Ore
-    [11371] = { n = 1, r = { [11370] = 8 }, skill = 230 },               -- Dark Iron Bar <- 8 Dark Iron Ore
+    -- (not Dark Iron Bar: a quest in Blackrock Depths teaches it, not Mining skill. It is
+    -- only a make step for a character whose Smelting window has shown it.)
     [12359] = { n = 1, r = { [10620] = 1 }, skill = 250 },               -- Thorium Bar <- Thorium Ore
 }
 
@@ -1361,23 +1387,16 @@ end
 
 local function ItemName(id) return (UI.ItemNameQuality(id)) end
 
--- One line about the pick, shared by the Requests tab and the crate tooltip.
+-- One line about the pick, shared by the Plans page and the crate tooltip.
 -- Returns text, and the request it needs ({[id] = n}, or nil when you can fill it yourself).
-local function Money(c)
-    if GetMoneyString then
-        local ok, s = pcall(GetMoneyString, c, true)
-        if ok and s then return s end
-    end
-    local g, s, cc = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
-    return (g > 0 and (g .. "g ") or "") .. ((g > 0 or s > 0) and (s .. "s ") or "") .. cc .. "c"
-end
+local function Money(c) return UI.Money(c) end
 
 local function FromScan(source, age)
     return source .. (age and (age == 0 and ", today" or (", " .. age .. "d old")) or "")
 end
 
 local function Describe(best)
-    if not best then return "|cffff7070can't fill yet|r" end
+    if not best then return "|cff" .. UI.BAD .. "can't fill yet|r" end
     if best.short > 0 and best.buy then
         local b = best.buy
         local what
@@ -1392,9 +1411,9 @@ local function Describe(best)
                 if (b.vendor and b.vendor[rid]) or IsVendor(rid) then vend[#vend + 1] = (b.crafts * q) .. " " .. ItemName(rid) end
             end
             if #vend > 0 then what = what .. " (+ " .. table.concat(vend, ", ") .. " from a vendor)" end
-            what = what .. " |cff9e9ea8(" .. FromScan(b.parts[1].source, b.parts[1].age) .. ")|r"
+            what = what .. " |cff" .. UI.MUTED_HEX .. "(" .. FromScan(b.parts[1].source, b.parts[1].age) .. ")|r"
         else
-            what = ("buy %d %s for |cffffffff%s|r%s |cff9e9ea8(%s)|r"):format(b.qty, best.name, Money(b.cost),
+            what = ("buy %d %s for |cffffffff%s|r%s |cff" .. UI.MUTED_HEX .. "(%s)|r"):format(b.qty, best.name, Money(b.cost),
                 b.enough == false and " - fewer are listed" or "", FromScan(b.source, b.age))
         end
         local have = best.n - best.short
@@ -1415,7 +1434,7 @@ local function Describe(best)
         return text, wants
     end
     if best.short > 0 then
-        local text = ("|cffff7070can't fill yet|r - closest: %d %s (have %d, short %d)"):format(
+        local text = ("|cff" .. UI.BAD .. "can't fill yet|r - closest: %d %s (have %d, short %d)"):format(
             best.n, best.name, best.n - best.short, best.short)
         local others = {}
         for _, m in ipairs(best.makers or {}) do
@@ -1448,7 +1467,7 @@ local function Describe(best)
         for rid, n in pairs(mk.ask) do wants[rid] = (wants[rid] or 0) + n end
     end
     local needAlts = next(wants) ~= nil
-    local text = ("%s with |cffffffff%d %s|r: %s"):format(needAlts and "|cffffd25acan fill|r" or "|cff59d959fill it now|r",
+    local text = ("%s with |cffffffff%d %s|r: %s"):format(needAlts and "|cffffd25acan fill|r" or "|cff" .. UI.GOOD .. "fill it now|r",
         best.n, best.name, table.concat(parts, ", "))
     if mk and next(mk.ask) then
         local a = {}
@@ -1461,6 +1480,9 @@ end
 
 -- Every crate in my bags with its pick, in bag order (each claims its items).
 local function CrateResults(me)
+    -- (worked out once while the Requests list is being drawn)
+    local memo = Learn and Learn.memo
+    if memo and memo.crates then return memo.crates end
     local crates = MyCrates()
     if #crates == 0 then return {} end
     local idx = NameIndex()
@@ -1478,6 +1500,7 @@ local function CrateResults(me)
         end
         out[#out + 1] = e
     end
+    if memo then memo.crates = out end
     return out
 end
 
@@ -1492,11 +1515,11 @@ local function RequestCrate(me, e)
         reagents = best.make and best.make.mine or nil }
     local list = {}
     for id, n in pairs(wants) do list[#list + 1] = n .. " " .. ItemName(id) end
-    Status(("Requested %s from alts for %s. The plan is below."):format(table.concat(list, ", "), e.label))
+    Status(("Planned %s from your alts for %s. The plan is above."):format(table.concat(list, ", "), e.label))
 end
 
 -------------------------------------------------------------------------------
---  Buy list: what the plan says to buy (crates' cheapest shortfall, request
+--  Shopping list: what the plan says to buy (crates' cheapest shortfall, request
 --  items no alt has), and an Auctionator shopping list made from it.
 -------------------------------------------------------------------------------
 local SHOP_LIST = "JaseTools"
@@ -1559,13 +1582,13 @@ local function CrateRows(add, me)
     for _, e in ipairs(results) do
         local crate = e.crate
         if e.requested then
-            add({ icon = crate.id, itemID = crate.id,
-                  text = "|cffffd25a" .. e.label .. "|r  |cff8fb8ffrequested - see the plan below|r" })
+            add({ icon = crate.id, itemID = crate.id, noKeep = true,
+                  text = "|cffffd25a" .. e.label .. "|r  |cff8fb8ffplanned - see the plan above|r" })
         else
             local text, wants = Describe(e.best)
             local button, enabled, action
             if wants then
-                button, enabled, action = "Request", true, function() RequestCrate(me, e) end
+                button, enabled, action = "Plan", true, function() RequestCrate(me, e) end
             elseif e.best and e.best.buy then
                 -- Auctionator can search the auction house for what to buy
                 local api = Auctionator and Auctionator.API and Auctionator.API.v1
@@ -1577,7 +1600,7 @@ local function CrateRows(add, me)
                         names[1] = e.best.name
                     end
                     local ahOpen = (AuctionHouseFrame and AuctionHouseFrame:IsShown()) or (AuctionFrame and AuctionFrame:IsShown())
-                    button, enabled = "Search AH", ahOpen and true or false
+                    button, enabled = "Search", ahOpen and true or false
                     action = function()
                         if not ((AuctionHouseFrame and AuctionHouseFrame:IsShown()) or (AuctionFrame and AuctionFrame:IsShown())) then
                             Status("Open the auction house first.")
@@ -1587,14 +1610,14 @@ local function CrateRows(add, me)
                     end
                 end
             end
-            add({ icon = crate.id, itemID = crate.id, text = "|cffffd25a" .. e.label .. "|r  " .. text,
+            add({ icon = crate.id, itemID = crate.id, noKeep = true, text = "|cffffd25a" .. e.label .. "|r  " .. text,
                   button = button, enabled = enabled, action = action })
             for _, c in ipairs(e.all or {}) do
                 local total = c.mine + (c.make and c.make.bars or 0)
                 for _, a in ipairs(c.alts) do total = total + a.n end
-                local mark = c.short == 0 and "|cff59d959ok|r" or ("|cff9e9ea8" .. (c.id and ("have " .. total) or "none seen") .. "|r")
+                local mark = c.short == 0 and "|cff" .. UI.GOOD .. "ok|r" or ("|cff" .. UI.MUTED_HEX .. "" .. (c.id and ("have " .. total) or "none seen") .. "|r")
                 if c.short > 0 and c.buy then
-                    mark = mark .. ("|cff9e9ea8 - buying the rest: %s%s|r"):format(Money(c.buy.cost), c.buy.make and " (as reagents)" or "")
+                    mark = mark .. ("|cff" .. UI.MUTED_HEX .. " - buying the rest: %s%s|r"):format(Money(c.buy.cost), c.buy.make and " (as reagents)" or "")
                 end
                 add({ text = ("%d %s  %s"):format(c.n, c.name, mark), indent = true, muted = c.short > 0 })
             end
@@ -1625,7 +1648,7 @@ local function CrateTooltip(tt, data)
     end
     tt:AddLine(" ")
     if pick.requested then
-        tt:AddLine("|cff0cd29fJaseTools:|r requested from your alts - see the Requests tab", 1, 1, 1, true)
+        tt:AddLine("|cff0cd29fJaseTools:|r planned from your alts - see the Plans page", 1, 1, 1, true)
     else
         tt:AddLine("|cff0cd29fJaseTools:|r " .. (Describe(pick.best)), 1, 1, 1, true)
     end
@@ -1709,6 +1732,29 @@ local function PlanQuest(q)
     end)
 end
 
+-- Where to go next once this character has done its part of the plans: the
+-- next alt with something to send (and where it is parked), or the character
+-- whose mail is waiting. nil when no plan is open or nothing is left elsewhere.
+function Learn.NextLogin()
+    local me = Alts and Alts.MyName()
+    if not (me and db and JQ.IsEnabled(KEY)) then return nil end
+    local collect
+    for recipient, r in pairs(RealmRequests()) do
+        if next(r.items) then
+            local ok, steps = pcall(Plan, recipient)
+            for _, s in ipairs(ok and steps or {}) do
+                if s.alt ~= me then
+                    local where = Alts.WhereText(s.alt)
+                    return ("log in on %s%s"):format(NameOf(s.alt), where and (" (" .. where .. ")") or "")
+                end
+            end
+        elseif recipient ~= me and r.done and next(r.done) then
+            collect = collect or ("log in on %s and collect the mail"):format(NameOf(recipient))
+        end
+    end
+    return collect
+end
+
 local function Rows()
     local rows = {}
     local function add(r) rows[#rows + 1] = r end
@@ -1716,6 +1762,9 @@ local function Rows()
 
     -- A recipe being priced (the search box): what it was looked up for, so first.
     JQ.Try("requests: recipe prices", Learn.PriceRows, add)
+
+    -- A sell plan (Market > Mats > Plan sales): what's left to post, and Post next.
+    if JQ.Market and JQ.Market.SellRows then JQ.Try("requests: sell plan", JQ.Market.SellRows, add) end
 
     -- Jobs for this character first: that's what to do right now.
     local jobs = MyJobs()
@@ -1734,53 +1783,78 @@ local function Rows()
                 local where = {}
                 if it.bank > 0 then where[#where + 1] = it.bank .. " from bank" end
                 if it.mail > 0 then where[#where + 1] = it.mail .. " from your mail" end
-                add({ icon = it.id, text = ItemText(it.id, it.n) .. (#where > 0 and ("  |cff9e9ea8(" .. table.concat(where, ", ") .. ")|r") or ""), indent = true })
+                add({ icon = it.id, text = ItemText(it.id, it.n) .. (#where > 0 and ("  |cff" .. UI.MUTED_HEX .. "(" .. table.concat(where, ", ") .. ")|r") or ""), indent = true })
             end
             if fromBank > 0 then
-                add({ step = "1. At a bank: take what's needed out", button = "Pull from bank",
-                      enabled = Alts.IsBankOpen(), action = PullFromBank })
+                add({ step = "1. At a bank: take what's needed out", button = "Take from bank",
+                      enabled = Alts.IsBankOpen(), why = "Open your bank first.", action = PullFromBank })
             end
             add({ step = (fromBank > 0 and "2" or "1") .. ". At a mailbox: " .. (fromMail > 0 and "take the items out of your mail, then " or "") .. "send to " .. NameOf(j.to), button = "Send",
-                  enabled = mailOpen and not job, action = function() StartSend(j.to) end })
+                  enabled = mailOpen and not job, why = "Open a mailbox first.", action = function() StartSend(j.to) end })
         end
     end
 
-    -- This character's plan as a whole: what it's for, and a way to drop all of it.
+    -- This character's plan as a whole: what it's for, what to do next, and a
+    -- way to drop all of it. Its parts follow in the order they are done: your
+    -- own bank and mail, what alts send, what to buy, what to make.
     local plan = RequestOf(me)
+    local planRow, nextRow, nextUp   -- (the "Next:" line is filled in once the parts below are known)
     if plan then
-        add({ head = "Plan for " .. NameOf(me) })
-        local what = (plan.recipes and #plan.recipes > 0) and table.concat(plan.recipes, ", ") or "Requested items"
-        add({ text = what, indent = true, button = "Cancel plan", enabled = true,
-              action = function() CancelPlan("Plan cancelled.") end })
+        add({ head = "Your plan" })
+        local what = (plan.recipes and #plan.recipes > 0) and table.concat(plan.recipes, ", ") or "Planned items"
+        planRow = { text = what, indent = true, button = "Cancel plan", enabled = true,
+              action = function() CancelPlan("Plan cancelled.") end }
+        add(planRow)
+        nextRow = { text = "", indent = true }   -- (its own line: a long plan name never cuts it off)
+        add(nextRow)
+        -- the popout was closed with its x: a way to get it back
+        if Learn.MiniHidden and Learn.MiniHidden() then
+            add({ text = "The plan popout is hidden.", muted = true, indent = true, button = "Show popout", enabled = true,
+                  action = function() QueueMini(true) end })
+        end
     elseif CanUndoCancel() then
-        add({ head = "Plan for " .. NameOf(me) })
-        add({ text = "Plan cleared.", indent = true, button = "Undo clear", enabled = true, action = UndoCancel })
+        add({ head = "Your plan" })
+        add({ text = "Plan cancelled.", indent = true, button = "Undo cancel", enabled = true, action = UndoCancel })
     end
 
     -- This character's own bank run: what its requests need from its own bank or mail.
     local ownRun = OwnFetch(me)
     if #ownRun > 0 then
-        add({ head = "Bank run for this character" })
+        nextUp = nextUp or "take what you have out of your bank and mail"
+        add({ head = "From your own bank and mail" })
         local anyBank = false
         for _, e in ipairs(ownRun) do
             local where = {}
             if e.bank > 0 then where[#where + 1] = e.bank .. " in your bank"; anyBank = true end
             if e.mail > 0 then where[#where + 1] = e.mail .. " in your mail" end
             add({ icon = e.id, indent = true,
-                  text = ItemText(e.id, e.bank + e.mail) .. "  |cff9e9ea8(" .. table.concat(where, ", ") .. ")|r" })
+                  text = ItemText(e.id, e.bank + e.mail) .. "  |cff" .. UI.MUTED_HEX .. "(" .. table.concat(where, ", ") .. ")|r" })
         end
         if anyBank then
             add({ step = "At a bank: take them out", button = "Take from bank",
-                  enabled = Alts.IsBankOpen(), action = PullFromBank })
+                  enabled = Alts.IsBankOpen(), why = "Open your bank first.", action = PullFromBank })
         end
     end
 
+    -- What's to make, and the suggestions (quests, crates), come after the
+    -- rest of the plan: see the end of this function.
+    local function LaterRows()
     local toMake = MakeLeft(me)
     if #toMake > 0 then
+        if not nextUp then
+            nextUp = "make what the plan needs"
+            if nextRow then nextRow.making = true end
+        end
         add({ head = "To make on this character" })
+        -- one Make button, on the step the craft order is at (parts first)
+        local nx = NextMake(me)
         for _, m in ipairs(toMake) do
-            add({ icon = m.id, indent = true, text = ItemText(m.id, m.n) .. (m.goal and "  |cff9e9ea8(what the plan is for)|r"
-                or "  |cff9e9ea8(once the materials are in your bags)|r") })
+            local first = nx and nx.id == m.id
+            add({ icon = m.id, indent = true, text = ItemText(m.id, m.n) .. (m.goal and "  |cff" .. UI.MUTED_HEX .. "(what the plan is for)|r"
+                or "  |cff" .. UI.MUTED_HEX .. "(once the materials are in your bags)|r"),
+                button = first and "Make" or nil, enabled = first and not InCombatLockdown(), why = "You can't craft in combat.",
+                prep = first and function() JQ.Requests.MakePrepare(m.id) end or nil,
+                action = first and function() StartChain(m) end or nil })
         end
     end
 
@@ -1791,89 +1865,97 @@ local function Rows()
         local planned = {}
         for _, label in ipairs((plan and plan.recipes) or {}) do planned[label] = true end
         for _, q in ipairs(quests) do
-            local parts = {}
             local cost, priced = 0, 0
             for _, it in ipairs(q.items) do
-                parts[#parts + 1] = ("%d/%d %s"):format(it.have, it.total, ItemName(it.id))
                 local c = CostToBuy(it.id, it.total - it.have)
                 if c then cost, priced = cost + c, priced + 1 end
             end
-            if priced > 0 then
-                parts[#parts + 1] = ("about %s to buy%s"):format(Money(cost), priced < #q.items and (" (%d without a price)"):format(#q.items - priced) or "")
-            end
-            add({ text = ("|cffffd25a%s|r  |cff9e9ea8%s|r"):format(q.quest, table.concat(parts, ", ")), indent = true,
+            local about = priced > 0 and ("about %s to buy%s"):format(Money(cost),
+                priced < #q.items and (" (%d without a price)"):format(#q.items - priced) or "") or ""
+            add({ text = ("|cffffd25a%s|r  |cff" .. UI.MUTED_HEX .. "%s|r"):format(q.quest, about), indent = true,
                   button = #q.items > 0 and (planned["Quest: " .. q.quest] and "Plan again" or "Plan") or nil,
                   enabled = #q.items > 0, action = function() PlanQuest(q) end })
+            -- an item a line: how many you have of how many
+            for _, it in ipairs(q.items) do
+                add({ icon = it.id, indent = 2, muted = true, text = ("%d/%d %s"):format(it.have, it.total, ItemName(it.id)) })
+            end
             if #q.unknown > 0 then
-                add({ text = "Not seen yet (open your bags or search it on the auction house once): " .. table.concat(q.unknown, ", "),
-                      muted = true, indent = true })
+                add({ text = "Not seen yet (open your bags or search the auction house for it once): " .. table.concat(q.unknown, ", "),
+                      muted = true, indent = 2 })
             end
         end
     end
 
     -- Waylaid crates in my bags: can they be filled, and from whom.
     CrateRows(add, me)
+    end   -- LaterRows
 
     -- My requests, and the plan for them.
     local mine = RequestOf(me)
+    -- Remove on an item's row: it comes off the plan (whoever was to send it).
+    local function RemoveItem(id)
+        return function()
+            if not mine then return end
+            mine.items[id] = nil
+            for i = #(mine.crates or {}), 1, -1 do
+                if mine.crates[i].id == id then table.remove(mine.crates, i) end
+            end
+            Tidy(me)
+            if win then win:Refresh() end
+            QueueMini()
+        end
+    end
     if mine and next(mine.items) then
-        add({ head = "Requested for " .. NameOf(me) })
-        local ids = {}
-        for id in pairs(mine.items) do ids[#ids + 1] = id end
-        table.sort(ids, function(a, b) return UI.ItemNameQuality(a) < UI.ItemNameQuality(b) end)
-        for _, id in ipairs(ids) do
-            local e = mine.items[id]
-            local keep = Keep(id)
-            add({ icon = id, itemID = id,
-                  text = ItemText(id, e.need) .. ("  |cff9e9ea8sent %d%s|r"):format(e.sent or 0, keep > 0 and (" - keep " .. keep .. " on alts") or ""),
-                  button = "Cancel", enabled = true, action = function()
-                      mine.items[id] = nil
-                      for i = #(mine.crates or {}), 1, -1 do
-                          if mine.crates[i].id == id then table.remove(mine.crates, i) end
-                      end
-                      Tidy(me)
-                      if win then win:Refresh() end
-                      QueueMini()
-                  end })
-        end
-        local steps, short = Plan(me)
-        add({ head = "Plan" })
+        local steps = Plan(me)
+        -- one list: under each alt, what it sends (with Remove, and how many
+        -- each alt keeps: right-click a row to change that)
+        add({ head = "From your alts" })
         if not steps or #steps == 0 then
-            add({ text = "None of your alts on this faction has these (as far as JaseTools has seen).", muted = true })
+            add({ text = "None of your alts on this faction has these (as far as JaseTools has seen): they are on the shopping list below.", muted = true, indent = true })
         end
+        -- an item a line, under the alt that has it
+        local function byName(a, b) return UI.ItemNameQuality(a.id) < UI.ItemNameQuality(b.id) end
         for n, s in ipairs(steps or {}) do
+            if n == 1 then nextUp = nextUp or ("log in on " .. NameOf(s.alt) .. " to send its part") end
             local where = Alts.WhereText(s.alt)
             add({ step = ("%d. Log in on %s%s"):format(n, NameOf(s.alt),
-                where and ("  |cff9e9ea8" .. where .. (s.town and " (bank town)" or " - not in a bank town") .. "|r") or "  |cff9e9ea8location not known yet|r") })
-            local bankList, bagList, mailList = {}, {}, {}
-            for id, e in pairs(s.items) do
-                if (e.bank or 0) > 0 then bankList[#bankList + 1] = ItemText(id, e.bank) end
-                if (e.bags or 0) > 0 then bagList[#bagList + 1] = ItemText(id, e.bags) end
-                if (e.mail or 0) > 0 then mailList[#mailList + 1] = ItemText(id, e.mail) end
-            end
-            if #bankList > 0 then add({ text = "Bank: take " .. table.concat(bankList, ", "), indent = true }) end
-            if #bagList > 0 then add({ text = "In bags: " .. table.concat(bagList, ", "), indent = true }) end
-            if #mailList > 0 then add({ text = "In their mail: " .. table.concat(mailList, ", "), indent = true }) end
-            add({ text = "Mailbox: send to " .. NameOf(me), indent = true })
-        end
-        if short and next(short) then
+                where and ("  |cff" .. UI.MUTED_HEX .. "" .. where .. (s.town and " (bank town)" or " - not in a bank town") .. "|r") or "  |cff" .. UI.MUTED_HEX .. "location not known yet|r") })
             local list = {}
-            for id, n in pairs(short) do list[#list + 1] = ItemText(id, n) end
-            add({ head = "Not on your alts" })
-            add({ text = table.concat(list, ", ") .. "  |cff9e9ea8(buy or farm these)|r", indent = true })
+            for id, e in pairs(s.items) do
+                local parts = {}
+                if (e.bank or 0) > 0 then parts[#parts + 1] = e.bank .. " in the bank" end
+                if (e.bags or 0) > 0 then parts[#parts + 1] = e.bags .. " in bags" end
+                if (e.mail or 0) > 0 then parts[#parts + 1] = e.mail .. " in their mail" end
+                local total = (e.bank or 0) + (e.bags or 0) + (e.mail or 0)
+                if total > 0 then list[#list + 1] = { id = id, n = total, where = table.concat(parts, ", ") } end
+            end
+            table.sort(list, byName)
+            for _, it in ipairs(list) do
+                local e = mine.items[it.id]
+                local sent = e and (e.sent or 0) or 0
+                add({ icon = it.id, itemID = it.id, indent = true,
+                      text = ItemText(it.id, it.n) .. "  |cff" .. UI.MUTED_HEX .. "(" .. it.where .. ")"
+                          .. (sent > 0 and ("  %d of %d sent already"):format(sent, e.need or sent) or "")
+                          .. ("  keep %d on alts|r"):format(Keep(it.id)),
+                      button = "Remove", enabled = true, action = RemoveItem(it.id) })
+            end
+            add({ text = "Then at a mailbox: send to " .. NameOf(me), indent = true, muted = true })
         end
+        -- (what no alt has is listed once, just below: the shopping list)
     end
 
     if mine and not next(mine.items) and mine.done and next(mine.done) then
-        add({ head = "Requested for " .. NameOf(me) })
+        nextUp = nextUp or "collect what was sent from a mailbox"
+        add({ head = "Sent by your alts" })
         add({ text = "Everything has been sent. Collect it from a mailbox.", indent = true })
     end
 
     -- Everything the plan says to buy, as one Auctionator shopping list.
     local toBuy, order = BuyList(me)
     if #order > 0 then
-        add({ head = "Buy on the auction house" })
-        -- by item type (Leather, Metal & Stone...), each with its price
+        nextUp = nextUp or "buy the rest on the auction house"
+        add({ head = "Not on your alts: buy on the auction house, or farm" })
+        -- by item type (Leather, Metal & Stone...), an item a line with its price
         local groups, gorder = {}, {}
         local total, unpriced, from = 0, 0, nil
         for _, id in ipairs(order) do
@@ -1883,16 +1965,21 @@ local function Rows()
             local c, _, src, age = CostToBuy(id, toBuy[id])
             if c then total = total + c else unpriced = unpriced + 1 end
             if src then from = FromScan(src, age) end
-            groups[kind][#groups[kind] + 1] = ItemText(id, toBuy[id]) .. (c and ("  |cff9e9ea8" .. Money(c) .. "|r") or "")
+            -- (Remove: only on what the plan asked your alts for; the shopping for a crate has none)
+            local asked = mine and mine.items[id] ~= nil
+            groups[kind][#groups[kind] + 1] = { icon = id, indent = 2,
+                text = ItemText(id, toBuy[id]) .. (c and ("  |cff" .. UI.MUTED_HEX .. "" .. Money(c) .. "|r") or "  |cff" .. UI.MUTED_HEX .. "no price yet|r"),
+                button = asked and "Remove" or nil, enabled = asked, action = asked and RemoveItem(id) or nil }
         end
         table.sort(gorder)
         for _, kind in ipairs(gorder) do
-            add({ text = ("|cffffd25a%s:|r %s"):format(kind, table.concat(groups[kind], ", ")), indent = true })
+            add({ text = ("|cffffd25a%s|r"):format(kind), indent = true })
+            for _, r in ipairs(groups[kind]) do add(r) end
         end
         local can = ShoppingListAPI() ~= nil
         add({ text = (total > 0 and ("About %s in all"):format(Money(total)) or "No prices yet")
                 .. (unpriced > 0 and total > 0 and (", %d without a price"):format(unpriced) or "")
-                .. (from and ("  |cff9e9ea8(prices: %s)|r"):format(from) or ""), indent = true,
+                .. (from and ("  |cff" .. UI.MUTED_HEX .. "(prices: %s)|r"):format(from) or ""), indent = true,
               button = can and "Shopping list" or nil, enabled = can,
               action = can and function() MakeShoppingList(order, toBuy) end or nil })
         if not can then
@@ -1903,10 +1990,31 @@ local function Rows()
     -- What the plan needs from a vendor (never requested, never on the auction list).
     local vend = VendorLeft(me)
     if #vend > 0 then
-        local list = {}
-        for _, v in ipairs(vend) do list[#list + 1] = ItemText(v.id, v.n) end
+        nextUp = nextUp or "buy what a vendor sells"
         add({ head = "Buy from a vendor" })
-        add({ text = table.concat(list, ", "), indent = true })
+        for _, v in ipairs(vend) do add({ icon = v.id, indent = true, text = ItemText(v.id, v.n) }) end
+    end
+
+    -- Last in the plan: what to make. Then the suggestions (quests, crates).
+    LaterRows()
+    -- The "Next:" line, with the same button the plan popout shows when the
+    -- step can be done on this character. When something has to happen
+    -- elsewhere first (an alt to log in on, mail to collect), it says that instead.
+    if nextRow then
+        local ok, pick = pcall(Learn.NextStep)
+        if not ok then pick = nil end
+        if pick and (pick.make or pick.done) and nextUp and not nextRow.making then pick = nil end
+        if pick then
+            nextRow.text = "|cffffd25aNext:|r " .. (pick.say or pick[1]) .. "."
+            nextRow.button, nextRow.enabled, nextRow.why = pick.short or pick[1], pick[3] and true or false, pick[5]
+            nextRow.action, nextRow.prep = pick[2], pick[4]
+        elseif nextUp then
+            nextRow.text = "|cffffd25aNext:|r " .. nextUp .. "."
+        else
+            for i, r in ipairs(rows) do
+                if r == nextRow then table.remove(rows, i); break end
+            end
+        end
     end
 
     -- Requests other characters have made (as information).
@@ -1917,13 +2025,14 @@ local function Rows()
             if not placed then
                 local n = 0
                 for _ in pairs(r.items) do n = n + 1 end
-                add({ text = NameOf(recipient) .. ("  |cff9e9ea8has %d item(s) requested; this character has nothing for it.|r"):format(n), muted = true })
+                add({ text = NameOf(recipient) .. ("  |cff" .. UI.MUTED_HEX .. "has a plan for %d %s; this character has none of them.|r"):format(n, n == 1 and "item" or "items"), muted = true })
             end
         end
     end
     if #rows == 0 then
-        add({ text = "Type a recipe in the box above to price its materials.", muted = true })
-        add({ text = "No requests. Open a profession window, pick a recipe and press Request, or carry a waylaid crate.", muted = true })
+        add({ text = "No plan yet.", muted = true })
+        add({ text = "To make one: open a profession window, pick a recipe and press Plan.", muted = true })
+        add({ text = "To price a recipe first: type its name in the box above.", muted = true })
     end
     return rows
 end
@@ -1967,7 +2076,9 @@ end
 local function SyncFill()
     if InCombatLockdown() then return end   -- again when the fight ends
     local me = Alts and Alts.MyName()
-    local crates = (me and win and win:IsShown() and JQ.IsEnabled(KEY)) and FillableCrates(me) or {}
+    -- (IsVisible, not IsShown: the page still counts as shown when the JaseTools window
+    -- around it is closed, and the button floats on the screen, not in the window)
+    local crates = (me and win and win:IsVisible() and JQ.IsEnabled(KEY)) and FillableCrates(me) or {}
     if #crates == 0 then
         if fillBtn then fillBtn:Hide() end
         return
@@ -2002,15 +2113,19 @@ end
 
 local function Build()
     db.win = db.win or {}
-    win = JQ.Hub.Page("requests", "JaseQoLRequests", "Requests")
+    win = JQ.Hub.Page("requests", "JaseQoLRequests", "Plans")
     win.fillSpot = CreateFrame("Frame", nil, win)   -- where the Fill crate button sits
     win.fillSpot:SetSize(150, 20)
     win.fillSpot:SetPoint("TOPRIGHT", -12, -30)
+    -- (two lines: a long message wraps instead of being cut off)
     win.status = UI.Text(win, 11, 1, 0.82, 0.2)
-    win.status:SetPoint("TOPLEFT", 12, -34)
+    win.status:SetPoint("TOPLEFT", 12, -23)
     win.status:SetPoint("RIGHT", win.fillSpot, "LEFT", -8, 0)
+    win.status:SetWordWrap(true)
+    win.status:SetJustifyV("TOP")
+    if win.status.SetMaxLines then win.status:SetMaxLines(2) end
     -- price a recipe: its name (part of it) and how many crafts
-    win.find = UI.SearchBox(win, "Price a recipe: its name (Revelation, Thorium Bar...)", function()
+    win.find = UI.SearchBox(win, "Price a recipe: type its name (Thorium Bar...)", function()
         Learn.priceFind.pick = nil
         win:Refresh()
     end)
@@ -2054,13 +2169,52 @@ local function Build()
             if win:IsShown() then win:Refresh() end
         end)
         row.btn.row = row
+        -- a step that must be readied on the press itself (Make: the right recipe open)
+        row.btn:HookScript("OnMouseDown", function(self, button)
+            -- (no redraw between the press and the release: the click must land on the row it was aimed at)
+            if button == "LeftButton" then win.pressing = true end
+            local d = self.row.data
+            if d and d.prep and d.enabled and button == "LeftButton" then JQ.Try("requests: ready a step", d.prep) end
+        end)
+        -- a greyed button says what it is waiting for
+        row.btn:HookScript("OnEnter", function(self)
+            local d = self.row.data
+            if d and d.why and not d.enabled then
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                GameTooltip:SetText(d.why, 1, 0.82, 0.2, 1, true)
+                GameTooltip:Show()
+            end
+        end)
+        row.btn:HookScript("OnLeave", UI.HideTip)
         row.text = UI.Text(row, 12)
         row.text:SetPoint("RIGHT", row.btn, "LEFT", -8, 0)
-        row:SetScript("OnEnter", function(self) if self.itemID then UI.ItemEnter(self) end end)
+        -- the item's tooltip; a line too long for the window shows in full
+        row:SetScript("OnEnter", function(self)
+            local d = self.data
+            if self.itemID then
+                UI.ItemEnter(self)
+                -- (cut short by the window: the whole line under the item's own tooltip)
+                if d and d.text and self.text.IsTruncated and self.text:IsTruncated() and GameTooltip:IsOwned(self) then
+                    GameTooltip:AddLine(" ")
+                    GameTooltip:AddLine(d.text, 0.9, 0.9, 0.92, true)
+                    GameTooltip:Show()
+                end
+                -- a material: how many each alt keeps back, and how to change it
+                if d and d.itemID and not d.noKeep and GameTooltip:IsOwned(self) then
+                    GameTooltip:AddLine(" ")
+                    GameTooltip:AddLine(("Each alt keeps %d of these. Right-click to change that."):format(Keep(d.itemID)), 1, 0.82, 0.2, true)
+                    GameTooltip:Show()
+                end
+            elseif d and self.text.IsTruncated and self.text:IsTruncated() then
+                GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
+                GameTooltip:SetText(d.head or d.step or d.text or "", 1, 1, 1, 1, true)
+                GameTooltip:Show()
+            end
+        end)
         row:SetScript("OnLeave", UI.HideTip)
         row:SetScript("OnClick", function(self, mouse)
             local d = self.data
-            if mouse == "RightButton" and d and d.itemID then
+            if mouse == "RightButton" and d and d.itemID and not d.noKeep then
                 AskKeep(d.itemID)
             else
                 UI.ItemClick(self)
@@ -2070,7 +2224,7 @@ local function Build()
     end, function(row, d)
         row.data = d
         row.itemID = d.icon
-        local x = d.indent and 30 or 8
+        local x = (d.indent == 2 and 52) or (d.indent and 30) or 8
         row.icon:ClearAllPoints()
         if d.icon then
             row.icon:SetPoint("LEFT", x, 0)
@@ -2080,9 +2234,14 @@ local function Build()
         else
             row.icon:Hide()
         end
+        -- a line with no button gets the whole width
         row.text:ClearAllPoints()
         row.text:SetPoint("LEFT", x, 0)
-        row.text:SetPoint("RIGHT", row.btn, "LEFT", -8, 0)
+        if d.button then
+            row.text:SetPoint("RIGHT", row.btn, "LEFT", -8, 0)
+        else
+            row.text:SetPoint("RIGHT", row, "RIGHT", -8, 0)
+        end
         if d.head then
             UI.SetFont(row.text, 12)
             row.text:SetText(("|cff%s%s|r"):format(UI.AccentHex(), d.head:upper()))
@@ -2105,10 +2264,41 @@ local function Build()
     end)
     win.list:SetPoint("TOPLEFT", 4, -4)
     win.list:SetPoint("BOTTOMRIGHT", -4, 4)
+    -- Redraw. Bags, mail and the bank all ask for one, often several at once:
+    -- the first is drawn at once, the rest within a quarter second become one.
     function win:Refresh()
         if not self:IsShown() then return end
-        self.list:SetItems(Rows(), true)
-        JQ.Try("requests: fill crate button", SyncFill)
+        local now = GetTime()
+        -- a row's button is held down: wait for the release
+        local held = false
+        if self.pressing then
+            held = IsMouseButtonDown ~= nil and IsMouseButtonDown("LeftButton") and true or false
+            if not held then self.pressing = nil end
+        end
+        if held or (self.drawnAt and now - self.drawnAt < 0.25) then
+            if not self.redraw then
+                self.redraw = true
+                C_Timer.After(0.25, function()
+                    self.redraw = nil
+                    self.drawnAt = nil
+                    self:Refresh()
+                end)
+            end
+            return
+        end
+        self.drawnAt = now
+        -- the same sums (who sends what, crates) are asked for more than once a redraw
+        -- (and forgotten again before anything else can go wrong: a sum kept
+        -- past the redraw would be read as today's by the planner)
+        Learn.memo = {}
+        local ok, rows = pcall(Rows)
+        if ok then JQ.Try("requests: fill crate button", SyncFill) end
+        Learn.memo = nil
+        if ok then
+            self.list:SetItems(rows, true)
+        else
+            JQ.Error("requests: list", rows)
+        end
     end
     win:SetScript("OnShow", function(self) self:Refresh() end)
     win:HookScript("OnHide", function() JQ.Try("requests: fill crate button", SyncFill) end)
@@ -2124,14 +2314,22 @@ local function Build()
 end
 
 function Status(text, quiet)
-    if win and win.status then win.status:SetText(text or "") end
+    if win and win.status then
+        win.status:SetText(text or "")
+        -- old news goes away by itself (unless something newer took its place)
+        if text and text ~= "" then
+            C_Timer.After(12, function()
+                if win.status:GetText() == text then win.status:SetText("") end
+            end)
+        end
+    end
     if text and text ~= "" and not quiet then JQ.Print(text) end
     if win and win:IsShown() then win:Refresh() end
     QueueMini()
 end
 
 JQ.Hub.Register({
-    key = "requests", label = "Requests", group = "Alts",
+    key = "requests", label = "Plans", group = "Alts",
     enabled = function() return JQ.IsEnabled(KEY) end,
     frame = function() return win end,
     open = function()
@@ -2149,8 +2347,9 @@ JQ.Hub.Register({
 local MINI_KEY = "requestMini"
 JQ.AddModule({
     key = MINI_KEY,
-    label = "Request plan popout",
-    description = "While a request is open, a small list of the plan's steps shows on every character: your own bank run, who has sent, who is next, and this character's own step with its Take from bank / Take from mail / Send button. Tick auto on a step and its button presses itself when you open the bank or mailbox. Drag it to move it. Needs Request mats from alts.",
+    label = "Plan popout",
+    description = "A small box with the plan's steps and the button for the step you're on. Needs Request mats from alts.",
+    longDescription = "While a plan is open, a small list of the plan's steps shows on every character: your own bank run, who has sent, who is next, and this character's own step with its Take from bank / Take from mail / Send button. Tick auto on a step and its button presses itself when you open the bank or mailbox. Drag it to move it. Needs Request mats from alts.",
     default = true,
 })
 
@@ -2163,6 +2362,7 @@ local MINI_EVENTS = {
     AUCTION_HOUSE_SHOW = true, AUCTION_HOUSE_CLOSED = true,
 }
 local mini, miniHidden, miniQueued
+function Learn.MiniHidden() return miniHidden and JQ.IsEnabled(MINI_KEY) and true or false end
 local dockHost   -- a frame of another JaseTools window the plan sits in while that window is open
 
 local function Sum(t)
@@ -2187,7 +2387,8 @@ local BAR_KEY = "craftProgress"
 JQ.AddModule({
     key = BAR_KEY,
     label = "Crafting progress bar",
-    description = "While you craft a batch in a profession window, a bar shows the whole batch: a tick for every craft, how many are done and the time left. Works for every craft, however it was started. In the Professions window it is the bottom strip; otherwise drag it where you like. Needs Request mats from alts.",
+    description = "A bar for the batch you are crafting: crafts done and time left. Needs Request mats from alts.",
+    longDescription = "While you craft a batch in a profession window, a bar shows the whole batch: a tick for every craft, how many are done and the time left. Works for every craft, however it was started. In the Professions window it is the bottom strip; otherwise drag it where you like. Needs Request mats from alts.",
     default = true,
 })
 
@@ -2240,7 +2441,8 @@ local function ApplyCraftBar()
     if pos and pos.point then
         bar:SetPoint(pos.point, UIParent, pos.relPoint or pos.point, pos.x or 0, pos.y or 0)
     else
-        bar:SetPoint("CENTER", UIParent, "CENTER", 0, -170)
+        -- (top middle: clear of the cast bar and the action bars)
+        bar:SetPoint("TOP", UIParent, "TOP", 0, -150)
     end
 end
 
@@ -2299,7 +2501,9 @@ local function BuildCraftBar()
         self:SetAlpha(idle and 0 or 1)
         self:EnableMouse(not idle)
     end
-    bar:SetScript("OnUpdate", function(self)
+    -- Runs every frame only while something is being made or the bar is
+    -- docked (bar:Wake starts it; it stops itself once idle and floating).
+    bar.Tick = function(self)
         -- docked: put back in the Professions window's strip if anything moved it
         if barDock and self:GetParent() ~= barDock then ApplyCraftBar() end
         local m = making
@@ -2308,11 +2512,12 @@ local function BuildCraftBar()
             self:SetIdle(false)
             self:Layout(1)
             self.fill:SetWidth(0.001)
-            self.text:SetText("|cff9e9ea8Crafting progress: nothing being made|r")
+            self.text:SetText("|cff" .. UI.MUTED_HEX .. "Crafting progress: nothing being made|r")
             return
         end
         if not m then
             self:SetIdle(true)
+            self:SetScript("OnUpdate", nil)
             return
         end
         self:SetIdle(false)
@@ -2333,7 +2538,8 @@ local function BuildCraftBar()
         local count = ("%d / %d"):format(m.done, m.total)
         if left then count = count .. ("   %d:%02d left"):format(math.floor(left / 60), left % 60) end
         self.text:SetText(m.name and (m.name .. "   " .. count) or count)
-    end)
+    end
+    function bar:Wake() self:SetScript("OnUpdate", self.Tick) end
     ApplyCraftBar()
     bar:SetIdle(true)
 end
@@ -2363,6 +2569,7 @@ local function StartMaking(rid, count, exact)
     craftBar.total = nil
     craftBar:Show()
     craftBar:SetIdle(false)
+    craftBar:Wake()
 end
 
 -- Every way a batch gets started ends in one of these calls (an enchant is
@@ -2679,7 +2886,7 @@ end
 -- it: muted for this character, "log in on ..." when it's another one.
 local function StepHead(n, what, mine, recipient)
     what = what:sub(1, 1):upper() .. what:sub(2)
-    if mine then return ("%d. |cffffd25a%s|r  |cff9e9ea8this character|r"):format(n, what) end
+    if mine then return ("%d. |cffffd25a%s|r  |cff" .. UI.MUTED_HEX .. "this character|r"):format(n, what) end
     return ("%d. |cffffd25a%s|r  log in on %s"):format(n, what, NameOf(recipient))
 end
 
@@ -2728,11 +2935,11 @@ local function MiniLines()
         local total = #sent + #steps + (#own > 0 and 1 or 0) + (collect and 1 or 0) + (#buy > 0 and 1 or 0)
             + (#vend > 0 and 1 or 0) + (#makes > 0 and 1 or 0)
         do
-            lines[#lines + 1] = { head = true, text = total > 0 and ("For %s  |cff9e9ea8step %d of %d|r"):format(
+            lines[#lines + 1] = { head = true, text = total > 0 and ("For %s  |cff" .. UI.MUTED_HEX .. "step %d of %d|r"):format(
                 NameOf(recipient), math.min(#sent + 1, total), total) or ("For " .. NameOf(recipient)),
                 prog = total > 1 and { done = #sent, total = total } or nil }
             for _, alt in ipairs(sent) do
-                lines[#lines + 1] = { text = ("%s %s  |cff9e9ea8sent %d|r"):format(TICK, NameOf(alt), Sum(r.done[alt])) }
+                lines[#lines + 1] = { text = ("%s %s  |cff" .. UI.MUTED_HEX .. "sent %d|r"):format(TICK, NameOf(alt), Sum(r.done[alt])) }
             end
             local n = #sent
             -- the requester's own bank run comes first: it needs no one else
@@ -2779,7 +2986,7 @@ local function MiniLines()
                     what = mineStep and "send from this character" or ("log in on " .. NameOf(s.alt)),
                     text = ("%d. %s%s"):format(n,
                     mineStep and "|cffffd25aThis character|r" or ("Log in on " .. NameOf(s.alt)),
-                    where and ("  |cff9e9ea8" .. where .. (s.town and "" or " - no bank here") .. "|r") or "") }
+                    where and ("  |cff" .. UI.MUTED_HEX .. "" .. where .. (s.town and "" or " - no bank here") .. "|r") or "") }
                 PlaceRows(lines, s.items, "bank", "in the bank", now)
                 PlaceRows(lines, s.items, "mail", "in the mail", now)
                 PlaceRows(lines, s.items, "bags", "in bags", now)
@@ -2819,14 +3026,14 @@ local function MiniLines()
                     if src then priceFrom = FromScan(src, age) end
                     if price then cost, priced = cost + price, priced + 1 end
                     lines[#lines + 1] = { sub = true, now = true, item = b.id, text = ItemText(b.id, b.n),
-                        tag = got > 0 and ("|cff59d959bought %d|r"):format(math.min(got, b.n))
+                        tag = got > 0 and ("|cff" .. UI.GOOD .. "bought %d|r"):format(math.min(got, b.n))
                             or (price and Money(price)) or "no price yet" }
                 end
                 local api = ShoppingListAPI() ~= nil
                 lines[#lines + 1] = { sub = true, now = true, text = ("|cffffffffAuction house:|r buy %s%s"):format(
                     #buy == 1 and "it" or "them",
-                    (priced > 0 and ("  |cff9e9ea8about %s%s|r"):format(Money(cost), priceFrom and (" (" .. priceFrom .. ")") or "") or "")
-                    .. (api and (mineStep and "  |cff9e9ea8(press Shopping list there)|r" or "") or "  |cff9e9ea8(or farm it)|r")) }
+                    (priced > 0 and ("  |cff" .. UI.MUTED_HEX .. "about %s%s|r"):format(Money(cost), priceFrom and (" (" .. priceFrom .. ")") or "") or "")
+                    .. (api and (mineStep and "  |cff" .. UI.MUTED_HEX .. "(press Shopping list there)|r" or "") or "  |cff" .. UI.MUTED_HEX .. "(or farm it)|r")) }
             end
             -- what a vendor sells: nobody is asked for it and it isn't on the auction list
             if #vend > 0 then
@@ -2838,7 +3045,7 @@ local function MiniLines()
                     count = count + v.n
                     if i <= 6 then
                         lines[#lines + 1] = { sub = true, now = true, item = v.id, text = ItemText(v.id, v.n),
-                            tag = ("|cff9e9ea8need %d, have %d|r"):format(v.need, v.have) }
+                            tag = ("|cff" .. UI.MUTED_HEX .. "need %d, have %d|r"):format(v.need, v.have) }
                     elseif i == 7 then
                         lines[#lines + 1] = { sub = true, text = ("and %d more - see Details"):format(#vend - 6) }
                     end
@@ -2855,9 +3062,9 @@ local function MiniLines()
                 for mi, m in ipairs(makes) do
                     local rec = Learn.Recipe(m.id, recipient)
                     local learn = Learn.To(m.id, recipient)
-                    local word = (learn and ("|cffff9a3c" .. Learn.Text(learn) .. "|r"))
+                    local word = (learn and ("|cff" .. UI.WARN .. "" .. Learn.Text(learn) .. "|r"))
                         or (nextUp and nextUp.id == m.id and ("|cff%snext: click|r"):format(UI.AccentHex()))
-                        or (m.after and ("|cff9e9ea8after %s|r"):format(ItemName(m.after)))
+                        or (m.after and ("|cff" .. UI.MUTED_HEX .. "after %s|r"):format(ItemName(m.after)))
                         or (recipient == me and "click to make" or "make")
                     lines[#lines + 1] = { sub = true, now = ready, item = m.id, text = ("%d. %s"):format(mi, ItemText(m.id, m.n)),
                         tag = (m.goal and "|cffffd25athe goal|r  " or "") .. word,
@@ -2874,7 +3081,7 @@ local function MiniLines()
                         local away = (bank[rid] or 0) + (mail[rid] or 0)
                         local col = inBags >= need and "59d959" or (inBags + away >= need and "ffd25a" or "ff7070")
                         lines[#lines + 1] = { deep = true, now = ready, item = rid, text = ItemText(rid, need),
-                            tag = ("|cff%shave %d|r%s"):format(col, inBags, away > 0 and ("  |cff9e9ea8+%d bank/mail|r"):format(away) or ""),
+                            tag = ("|cff%shave %d|r%s"):format(col, inBags, away > 0 and ("  |cff" .. UI.MUTED_HEX .. "+%d bank/mail|r"):format(away) or ""),
                             soh = { need = need, bags = inBags, bank = bank[rid] or 0, mail = mail[rid] or 0, who = recipient } }
                     end
                 end
@@ -2924,7 +3131,7 @@ local function CheckCollected()
         QueueMini()
         return
     end
-    FinishRequest("Request finished: everything has been collected.")
+    FinishRequest("Plan finished: everything has been collected.")
 end
 
 -- The "auto" tick at the right of an action line. One setting per kind of
@@ -3014,7 +3221,7 @@ local function BuildMini()
 
     mini.title = UI.Text(mini, 12)
     mini.title:SetPoint("TOPLEFT", 10, -8)
-    mini.title:SetText(("|cff%sRequest plan|r"):format(UI.AccentHex()))
+    mini.title:SetText(("|cff%sPlan|r"):format(UI.AccentHex()))
     local close = UI.Button(mini, "x", 18, 18)
     mini.close = close
     close:SetPoint("TOPRIGHT", -5, -5)
@@ -3026,13 +3233,15 @@ local function BuildMini()
     mini.compactBtn.text:ClearAllPoints()
     mini.compactBtn.text:SetPoint("CENTER")
     mini.compactBtn:SetScript("OnClick", function(self)
-        db.mini.compact = not db.mini.compact or nil
+        -- (a long plan starts short by itself: the choice made here is kept)
+        db.mini.compact = not mini.compactNow
+        mini.compactNow = db.mini.compact
         self.text:SetText(db.mini.compact and "+" or "-")
         QueueMini()
     end)
     mini.compactBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText(db.mini.compact and "Show every step" or "Just the step to do now", 1, 1, 1)
+        GameTooltip:SetText(mini.compactNow and "Show every step" or "Just the step to do now", 1, 1, 1)
         GameTooltip:Show()
     end)
     mini.compactBtn:SetScript("OnLeave", UI.HideTip)
@@ -3040,7 +3249,8 @@ local function BuildMini()
     close:SetScript("OnClick", function()
         miniHidden = true
         mini:Hide()
-        JQ.Print("Request plan hidden until you log in again or make a new request. The Requests tab still has it.")
+        JQ.Print("The plan popout is hidden until you log in again or make a new plan (Show popout on the Plans page brings it back sooner).")
+        if win and win:IsShown() then win:Refresh() end
     end)
 
     mini.lines = {}
@@ -3053,12 +3263,73 @@ local function BuildMini()
     mini.action:SetScript("OnMouseDown", function(self, button)
         if self.prep and button == "LeftButton" and self:IsEnabled() then JQ.Try("request plan popout: button", self.prep) end
     end)
+    -- greyed: what it is waiting for
+    mini.action:HookScript("OnEnter", function(self)
+        if self.why then
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText(self.why, 1, 0.82, 0.2, 1, true)
+            GameTooltip:Show()
+        end
+    end)
+    mini.action:HookScript("OnLeave", UI.HideTip)
     mini.details = UI.Button(mini, "Details", 144, 22)
     mini.details:SetPoint("BOTTOMRIGHT", -10, 8)
-    -- shows the Requests tab, or closes it when it's the one already open
+    -- shows the Plans page, or closes it when it's the one already open
     mini.details:SetScript("OnClick", function()
         if win and win:IsShown() then win:Hide() else JQ.Hub.Show("requests") end
     end)
+end
+
+-- This character's next step, as one button: for the plan popout and for the
+-- "Next:" line of the Plans page. { label, run, can it be pressed now, what to
+-- ready on the press, why it is greyed, say = the step in words, short = a
+-- label for a narrow button, make / done = which kind } or nil.
+function Learn.NextStep()
+    local me = Alts.MyName()
+    local mine = MyJobs()[1]
+    local req = RequestOf(me)
+    local cands = {}
+    if next((BankPulls())) then
+        -- for an alt's job or this character's own bank run: one press moves it all
+        cands[#cands + 1] = { "Take from bank", PullFromBank, Alts.IsBankOpen(), nil, "Open your bank first.",
+            say = "take what the plan needs out of your bank" }
+    end
+    if next(MailWants()) then
+        cands[#cands + 1] = { "Take from mail", StartTake, mailOpen and not taking and not job, nil, "Open a mailbox first.",
+            say = "take the plan's items out of your mail" }
+    end
+    if mine then
+        cands[#cands + 1] = { "Send", function() StartSend(mine.to) end, mailOpen and not job and not taking, nil, "Open a mailbox first.",
+            say = "send " .. NameOf(mine.to) .. " what it asked for" }
+    end
+    -- at the auction house: the shopping list of what no alt has
+    local ahOpen = (AuctionHouseFrame and AuctionHouseFrame:IsShown()) or (AuctionFrame and AuctionFrame:IsShown())
+    if ahOpen and ShoppingListAPI() then
+        local toBuy, order = BuyList(me)
+        if #order > 0 then
+            table.insert(cands, 1, { "Shopping list", function() MakeShoppingList(order, toBuy) end, true,
+                say = "buy what no alt has (Shopping list searches for it)" })
+        end
+    end
+    local toMake = NextMake(me)
+    if toMake then
+        local name = ItemName(toMake.id)
+        if #name > 16 then name = name:sub(1, 15) .. "." end
+        cands[#cands + 1] = { ("Make %d %s"):format(toMake.n, name), function() StartChain() end, true,
+            function() MakePrepare(toMake.id) end, nil,
+            say = "make " .. ItemText(toMake.id, toMake.n), short = "Make", make = true }
+    end
+    if #cands == 0 and req and not next(req.items) then
+        -- nothing left for anyone to send: finish by hand if it's still listed
+        cands[1] = { "Done", function() FinishRequest("Plan finished.") end, true, nil, nil,
+            say = "nothing is left to do: Done closes the plan", done = true }
+    end
+    -- what can be done right here first; making comes last, once nothing is left to fetch
+    local pick = cands[1]
+    for _, c in ipairs(cands) do
+        if c[3] and (c ~= cands[#cands] or not toMake or #cands == 1) then pick = c; break end
+    end
+    return pick
 end
 
 local function RefreshMini()
@@ -3066,8 +3337,15 @@ local function RefreshMini()
     local show = db and Alts and Alts.MyName() and JQ.IsEnabled(KEY) and next(RealmRequests()) ~= nil
         and (dockHost ~= nil or (not miniHidden and JQ.IsEnabled(MINI_KEY)))
     local lines = show and MiniLines() or {}
-    -- compact (floating only): each plan's heading and the step to do now
-    if db.mini and db.mini.compact and not dockHost and #lines > 0 then
+    -- compact (floating only): each plan's heading and the step to do now.
+    -- A long plan starts that way until the - / + button says otherwise.
+    local compact = db.mini and db.mini.compact
+    if compact == nil then compact = #lines > 24 end
+    if mini then
+        mini.compactNow = compact
+        if mini.compactBtn then mini.compactBtn.text:SetText(compact and "+" or "-") end
+    end
+    if compact and not dockHost and #lines > 0 then
         local out, inCur = {}, false
         for _, d in ipairs(lines) do
             if d.head then
@@ -3086,7 +3364,11 @@ local function RefreshMini()
         if mini then mini:Hide() end
         return
     end
-    if not mini then BuildMini() end
+    if not mini then
+        BuildMini()
+        mini.compactNow = compact
+        mini.compactBtn.text:SetText(compact and "+" or "-")
+    end
     if mini.dockedTo ~= dockHost then
         mini.dockedTo = dockHost
         mini:Place()
@@ -3257,49 +3539,14 @@ local function RefreshMini()
     end
     for i = #lines + 1, #mini.lines do mini.lines[i]:Hide() end
 
-    -- this character's step, as one button
-    local mine = MyJobs()[1]
+    -- this character's step, as one button (the Plans page's "Next:" line has the same one)
     local b = mini.action
-    local req = RequestOf(Alts.MyName())
-    local cands = {}
-    if next((BankPulls())) then
-        -- for an alt's job or this character's own bank run: one press moves it all
-        cands[#cands + 1] = { "Take from bank", PullFromBank, Alts.IsBankOpen() }
-    end
-    if next(MailWants()) then
-        cands[#cands + 1] = { "Take from mail", StartTake, mailOpen and not taking and not job }
-    end
-    if mine then
-        cands[#cands + 1] = { "Send", function() StartSend(mine.to) end, mailOpen and not job and not taking }
-    end
-    -- at the auction house: the shopping list of what no alt has
-    local ahOpen = (AuctionHouseFrame and AuctionHouseFrame:IsShown()) or (AuctionFrame and AuctionFrame:IsShown())
-    if ahOpen and ShoppingListAPI() then
-        local toBuy, order = BuyList(Alts.MyName())
-        if #order > 0 then
-            table.insert(cands, 1, { "Shopping list", function() MakeShoppingList(order, toBuy) end, true })
-        end
-    end
-    local toMake = NextMake(Alts.MyName())
-    if toMake then
-        local name = ItemName(toMake.id)
-        if #name > 16 then name = name:sub(1, 15) .. "." end
-        cands[#cands + 1] = { ("Make %d %s"):format(toMake.n, name), function() StartChain() end, true,
-            function() MakePrepare(toMake.id) end }
-    end
-    if #cands == 0 and req and not next(req.items) then
-        -- nothing left for anyone to send: finish by hand if it's still listed
-        cands[1] = { "Done", function() FinishRequest("Request finished.") end, true }
-    end
-    -- what can be done right here first; making comes last, once nothing is left to fetch
-    local pick = cands[1]
-    for _, c in ipairs(cands) do
-        if c[3] and (c ~= cands[#cands] or not toMake or #cands == 1) then pick = c; break end
-    end
+    local pick = Learn.NextStep()
     if pick then
         b.text:SetText(pick[1])
         b.run = pick[2]
         b.prep = pick[4]
+        b.why = (not pick[3]) and pick[5] or nil
         b:SetEnabledLook(pick[3] and true or false)
         b:Show()
     else
@@ -3311,6 +3558,7 @@ end
 
 -- Redraw shortly (many events arrive together). show = a hidden popout comes back.
 function QueueMini(show)
+    if not (db and JQ.IsEnabled(KEY)) then return end
     if show then miniHidden = false end
     if miniQueued then return end
     miniQueued = true
@@ -3423,7 +3671,7 @@ end
 
 -------------------------------------------------------------------------------
 --  Price a recipe: type any profession recipe (learned or not, any profession,
---  enchants too) in the Requests tab and see what its materials cost by the
+--  enchants too) in the Plans page and see what its materials cost by the
 --  last auction scan, what you and your alts already hold, and a Plan button.
 -------------------------------------------------------------------------------
 do
@@ -3506,18 +3754,18 @@ end
 -- One material of n crafts: the cheaper of buying it and making it.
 -- Returns cost (nil: no price), text, source.
 local function MatPrice(id, qty)
-    if IsVendor(id) then return 0, "  |cff9e9ea8vendor|r" end
+    if IsVendor(id) then return 0, "  |cff" .. UI.MUTED_HEX .. "vendor|r" end
     local c, enough, src, age = CostToBuy(id, qty)
     local mk, rec = MakeCost(id, qty)
     local from = src and FromScan(src, age)
     if c and mk and mk < c then
-        return mk, ("  |cffffffff%s|r  |cff60d060or make for %s (%s)|r"):format(Money(c), Money(mk), rec.prof), from
+        return mk, ("  |cffffffff%s|r  |cff" .. UI.GOOD .. "or make for %s (%s)|r"):format(Money(c), Money(mk), rec.prof), from
     elseif c then
-        return c, ("  |cffffffff%s|r%s"):format(Money(c), enough == false and "  |cffff9050(fewer listed)|r" or ""), from
+        return c, ("  |cffffffff%s|r%s"):format(Money(c), enough == false and "  |cff" .. UI.WARN .. "(fewer listed)|r" or ""), from
     elseif mk then
-        return mk, ("  |cff60d060make for %s (%s)|r"):format(Money(mk), rec.prof), from
+        return mk, ("  |cff" .. UI.GOOD .. "make for %s (%s)|r"):format(Money(mk), rec.prof), from
     end
-    return nil, "  |cffff7070no price yet|r", from
+    return nil, "  |cff" .. UI.BAD .. "no price yet|r", from
 end
 
 local function RecipeCost(e, n)
@@ -3556,7 +3804,7 @@ function Learn.PriceRows(add)
             end
             local total, unpriced = RecipeCost(e, n)
             add({ icon = e.out > 0 and e.out or nil, indent = true,
-                  text = ("%s  |cff9e9ea8%s %d - %s|r"):format(e.name, e.prof, e.skill,
+                  text = ("%s  |cff" .. UI.MUTED_HEX .. "%s %d - %s|r"):format(e.name, e.prof, e.skill,
                       total > 0 and (("about %s"):format(Money(total)) .. (unpriced > 0 and (", %d unpriced"):format(unpriced) or "")) or "no prices yet"),
                   button = "Price", enabled = true, action = function() priceFind.pick = e end })
         end
@@ -3565,7 +3813,7 @@ function Learn.PriceRows(add)
 
     local e = pick
     add({ icon = e.out > 0 and e.out or nil, indent = true,
-          text = ("|cffffd25a%s|r  |cff9e9ea8%s %d, %s%s|r"):format(e.name, e.prof, e.skill,
+          text = ("|cffffd25a%s|r  |cff" .. UI.MUTED_HEX .. "%s %d, %s%s|r"):format(e.name, e.prof, e.skill,
               e.trainer and "from a trainer" or "from a recipe or pattern",
               n > 1 and (" - for " .. n .. " crafts") or ""),
           button = #matches > 1 and "Back to list" or nil, enabled = true,
@@ -3580,18 +3828,27 @@ function Learn.PriceRows(add)
         if c then total = total + c else unpriced = unpriced + 1 end
         from = from or src
         add({ icon = m.id, itemID = m.id, indent = true,
-              text = MatText(m.id, qty) .. priceText .. ("  |cff9e9ea8you %d, alts %d|r"):format(have, alts) })
+              text = MatText(m.id, qty) .. priceText .. ("  |cff" .. UI.MUTED_HEX .. "you %d, alts %d|r"):format(have, alts) })
     end
     add({ indent = true,
           text = (total > 0 and ("About |cffffffff%s|r for it all"):format(Money(total)) or "No prices yet")
               .. (unpriced > 0 and total > 0 and (", %d without a price"):format(unpriced) or "")
-              .. (from and ("  |cff9e9ea8(prices: %s)|r"):format(from) or ""),
+              .. (from and ("  |cff" .. UI.MUTED_HEX .. "(prices: %s)|r"):format(from) or ""),
           button = "Plan", enabled = true,
           action = function()
               PlanConfirm("Recipe: " .. e.name, list, n, e.name, nil, nil, function()
                   if win and win:IsShown() then win:Refresh() end
               end)
           end })
+    -- what the made item sells for (Market, when it's on): one more line
+    if e.out > 0 and JQ.Market and JQ.Market.PriceLine then
+        -- (item made, what one craft's materials cost: nil unless every one has a price,
+        -- how many a craft makes)
+        local ok, line = pcall(JQ.Market.PriceLine, e.out, (total > 0 and unpriced == 0) and total / n or nil, e.n)
+        if ok and type(line) == "string" and line ~= "" then
+            add({ icon = e.out, indent = true, muted = true, text = line })
+        end
+    end
     if total == 0 and unpriced > 0 then
         add({ text = "Scan the auction house with Mastercraft or Auctionator to get prices.", muted = true, indent = true })
     end
@@ -3628,8 +3885,13 @@ local function LearnVendor()
             local link = GetMerchantItemLink and GetMerchantItemLink(i)
             id = link and tonumber(link:match("item:(%d+)"))
         end
-        local numAvailable = select(5, GetMerchantItemInfo(i))
+        local _, _, price, quantity, numAvailable = GetMerchantItemInfo(i)
         if id and numAvailable == -1 then JaseQoLDB.vendorItems[id] = true end
+        -- what it costs here, for vendor flips (MarketToday.lua): p = copper each, lim = limited supply
+        if id and type(price) == "number" and price > 0 then
+            JaseQoLDB.vendorPrices = JaseQoLDB.vendorPrices or {}
+            JaseQoLDB.vendorPrices[id] = { p = math.ceil(price / math.max(1, quantity or 1)), lim = numAvailable ~= -1 or nil }
+        end
     end
 end
 
@@ -3806,9 +4068,10 @@ end
 
 local function BuildSide(parent)
     side = CreateFrame("Frame", "JaseQoLRequestPanel", UIParent)
-    side:SetSize((db.sideSize and db.sideSize[1]) or 260, (db.sideSize and db.sideSize[2]) or 300)
+    -- (never narrower or shorter than the panel now lets you drag it: a size saved before the columns came)
+    side:SetSize(math.max(280, (db.sideSize and db.sideSize[1]) or 340), math.max(240, (db.sideSize and db.sideSize[2]) or 320))
     side:SetResizable(true)
-    if side.SetResizeBounds then side:SetResizeBounds(240, 220, 700, 800) end
+    if side.SetResizeBounds then side:SetResizeBounds(280, 240, 700, 800) end
     side:SetFrameStrata("HIGH")
     UI.Fill(side, 0.045, 0.045, 0.05, 0.96)
     UI.Border(side)
@@ -3824,10 +4087,22 @@ local function BuildSide(parent)
 
     side.title = UI.Text(side, 13)
     side.title:SetPoint("TOPLEFT", 10, -8)
-    side.title:SetText("Request from alts")
+    side.title:SetText("Plan mats")
+    -- x: away until the profession window is opened again
+    local closeSide = UI.Button(side, "x", 18, 18)
+    closeSide:SetPoint("TOPRIGHT", -6, -6)
+    closeSide.text:ClearAllPoints()
+    closeSide.text:SetPoint("CENTER")
+    closeSide:SetScript("OnClick", function() side:Hide() end)
+    closeSide:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText("Hide until you open the profession window again", 1, 1, 1)
+        GameTooltip:Show()
+    end)
+    closeSide:SetScript("OnLeave", UI.HideTip)
     side.recipe = UI.Text(side, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
     side.recipe:SetPoint("TOPLEFT", 10, -26)
-    side.recipe:SetPoint("RIGHT", -10, 0)
+    side.recipe:SetPoint("RIGHT", -30, 0)
 
     local qtyLabel = UI.Text(side, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
     qtyLabel:SetPoint("TOPLEFT", 10, -48)
@@ -3846,27 +4121,61 @@ local function BuildSide(parent)
     side.qty:SetScript("OnTextChanged", function() side:Refresh() end)
     side.qty:SetScript("OnEnterPressed", side.qty.ClearFocus)
     side.qty:SetScript("OnEscapePressed", side.qty.ClearFocus)
-    local head = UI.Text(side, 10, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "RIGHT")
-    head:SetPoint("TOPRIGHT", -10, -52)
-    head:SetText("need  have  alts")
+    -- headings, each over its own column: click one to sort by it (the usual
+    -- order is the recipe's own, with what a material is made from under it)
+    db.sideSort = db.sideSort or {}
+    side.heads = {}
+    do
+        local function resort()
+            for _, o in ipairs(side.heads) do o:Update() end
+            side:Refresh()
+        end
+        local prev
+        for i, c in ipairs({ { "Alts", "alts" }, { "Have", "have" }, { "Need", "need" } }) do
+            local h = UI.SortHeading(side, c[1], c[2], db.sideSort, resort, "RIGHT")
+            h:SetWidth(44)
+            if prev then h:SetPoint("RIGHT", prev, "LEFT", 0, 0) else h:SetPoint("TOPRIGHT", -10, -72) end
+            prev = h
+            side.heads[i] = h
+        end
+        local h = UI.SortHeading(side, "Material", "name", db.sideSort, resort, "LEFT")
+        h:SetWidth(90)
+        h:SetPoint("TOPLEFT", 10, -72)
+        side.heads[4] = h
+    end
 
     side.rows = {}
     for i = 1, 20 do
         local r = CreateFrame("Button", nil, side)
         r:SetHeight(22)
-        r:SetPoint("TOPLEFT", 10, -72 - (i - 1) * 24)
+        r:SetPoint("TOPLEFT", 10, -90 - (i - 1) * 24)
         r:SetPoint("RIGHT", side, "RIGHT", -10, 0)
         r.icon = r:CreateTexture(nil, "ARTWORK")
         r.icon:SetSize(18, 18)
         r.icon:SetPoint("LEFT")
         r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-        r.nums = UI.Text(r, 11, 1, 1, 1, "RIGHT")
-        r.nums:SetPoint("RIGHT")
-        r.nums:SetWidth(96)
+        -- a column a number, each under its heading
+        r.alts = UI.Text(r, 11, 1, 1, 1, "RIGHT")
+        r.alts:SetPoint("RIGHT")
+        r.alts:SetWidth(44)
+        r.have = UI.Text(r, 11, 1, 1, 1, "RIGHT")
+        r.have:SetPoint("RIGHT", r.alts, "LEFT", 0, 0)
+        r.have:SetWidth(44)
+        r.need = UI.Text(r, 11, 1, 1, 1, "RIGHT")
+        r.need:SetPoint("RIGHT", r.have, "LEFT", 0, 0)
+        r.need:SetWidth(44)
         r.name = UI.Text(r, 11)
         r.name:SetPoint("LEFT", r.icon, "RIGHT", 6, 0)
-        r.name:SetPoint("RIGHT", r.nums, "LEFT", -4, 0)
-        r:SetScript("OnEnter", UI.ItemEnter)
+        r.name:SetPoint("RIGHT", r.need, "LEFT", -4, 0)
+        r:SetScript("OnEnter", function(self)
+            UI.ItemEnter(self)
+            -- the note beside the name (make 3, learn it first...) in full
+            if self.note and GameTooltip:IsOwned(self) then
+                GameTooltip:AddLine(" ")
+                GameTooltip:AddLine(self.note, 1, 0.82, 0.2, true)
+                GameTooltip:Show()
+            end
+        end)
         r:SetScript("OnLeave", UI.HideTip)
         r:SetScript("OnClick", UI.ItemClick)
         side.rows[i] = r
@@ -3878,22 +4187,18 @@ local function BuildSide(parent)
     side.summary:SetPoint("RIGHT", -10, 0)
     side.summary:SetWordWrap(true)
 
-    side.request = UI.Button(side, "Request", 110, 24)
+    side.request = UI.Button(side, "Plan", 110, 24)
     side.request:SetPoint("BOTTOMLEFT", 10, 10)
     side.request:SetScript("OnClick", function()
-        local name, short = side.recipeName, side.short
-        if not (short and next(short)) then return end
+        local name, reagents = Reagents()
+        if not (name and reagents and #reagents > 0) then return end
         local n = math.max(1, math.floor(tonumber(side.qty:GetText()) or 1))
-        local _, reagents = Reagents()
-        PlanOwn(Alts.MyName(), (Breakdown(reagents or {}, n)))
-        AddRequest(Alts.MyName(), short, (name or "?") .. " x" .. n)
-        local parts = {}
-        for id, k in pairs(short) do parts[#parts + 1] = ItemText(id, k) end
-        JQ.Print("Requested from alts: " .. table.concat(parts, ", ") .. ". See the Requests tab for the plan.")
-        side:Refresh()
-        if win and win:IsShown() then win:Refresh() end
+        PlanConfirm((n > 1 and (n .. "x ") or "") .. name, reagents, n, name, nil, nil, function()
+            if side:IsShown() then side:Refresh() end
+            if win and win:IsShown() then win:Refresh() end
+        end)
     end)
-    local open = UI.Button(side, "Requests", 110, 24)
+    local open = UI.Button(side, "Plans", 110, 24)
     open:SetPoint("BOTTOMRIGHT", -10, 10)
     open:SetScript("OnClick", function() JQ.Hub.Show("requests") end)
 
@@ -3935,31 +4240,44 @@ local function BuildSide(parent)
         if n < 1 then n = 1 end
         self.recipe:SetText(name and (name .. "  x" .. n) or "Pick a recipe")
         local rows, request, tot = Breakdown(list, n)
+        -- sorted by a heading: one flat list (a copy: the sums below read rows as it came)
+        local shown, flat = rows, false
+        if db.sideSort and db.sideSort.key then
+            shown, flat = {}, true
+            for i, e in ipairs(rows) do shown[i] = e end
+            UI.SortBy(shown, db.sideSort, function(e, key)
+                if key == "name" then return (UI.ItemNameQuality(e.id)) or "" end
+                return e[key] or 0
+            end)
+        end
         -- as many rows as the panel's height fits (it can be resized)
-        local fits = math.max(1, math.floor((self:GetHeight() - 72 - 76) / 24))
-        local hidden = 0
+        local fits = math.max(1, math.floor((self:GetHeight() - 90 - 76) / 24))
+        local hidden = math.max(0, #shown - math.min(fits, #self.rows))
         for i, r in ipairs(self.rows) do
-            local e = rows[i]
-            if e and i > fits then hidden = hidden + 1; e = nil end
+            local e = shown[i]
+            if e and i > fits then e = nil end
             if e then
                 local iname, q = UI.ItemNameQuality(e.id)
                 r.itemID = e.id
-                local indent = e.depth * 14
+                local indent = flat and 0 or e.depth * 14
                 r.icon:ClearAllPoints()
                 r.icon:SetPoint("LEFT", indent, 0)
                 r.icon:SetTexture(UI.ItemIcon(e.id))
                 r.icon:SetDesaturated(e.kind == "vendor")
                 local tag = ""
                 if e.kind == "vendor" then
-                    tag = "  |cff9e9ea8vendor|r"
+                    tag = "  |cff" .. UI.MUTED_HEX .. "vendor|r"
                 elseif e.kind == "make" then
                     tag = ("  |cffffd233make %d%s|r"):format(e.make, (e.maker and e.maker ~= "you") and (" - " .. Alts.Display(e.maker)) or "")
-                        .. (e.learn and ("  |cffff9a3c" .. Learn.Text(e.learn) .. "|r") or "")
+                        .. (e.learn and ("  |cff" .. UI.WARN .. "" .. Learn.Text(e.learn) .. "|r") or "")
                 end
                 r.name:SetText(iname .. tag)
+                r.note = tag ~= "" and (tag:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("^%s+", "")) or nil
                 if e.kind == "vendor" then r.name:SetTextColor(0.6, 0.6, 0.62) else r.name:SetTextColor(UI.QualityColor(q)) end
                 local hc = (e.kind == "ok") and "59d959" or (e.kind == "vendor" and "9e9ea8" or "ff7070")
-                r.nums:SetText(("%d   |cff%s%d|r   %d"):format(e.need, hc, e.have, e.alts))
+                r.need:SetText(e.need)
+                r.have:SetText(("|cff%s%d|r"):format(hc, e.have))
+                r.alts:SetText(e.alts)
                 r:Show()
             else
                 r:Hide()
@@ -3967,24 +4285,25 @@ local function BuildSide(parent)
         end
         self.short = request
         local parts = {}
-        if tot.request > 0 then parts[#parts + 1] = ("Request %d from alts."):format(tot.request) end
+        -- (first, so the three lines of room never cut it off)
+        if hidden > 0 then parts[#parts + 1] = ("|cffffd233%d more %s: drag the corner to make the panel taller.|r"):format(hidden, hidden == 1 and "row" or "rows") end
+        if tot.request > 0 then parts[#parts + 1] = ("Plan: %d from your alts."):format(tot.request) end
         for _, e in ipairs(rows) do
             if e.kind == "make" then
                 parts[#parts + 1] = ("Make %d %s."):format(e.make, (UI.ItemNameQuality(e.id)))
             end
         end
-        if tot.vendor > 0 then parts[#parts + 1] = ("|cff9e9ea8Buy %d from a vendor.|r"):format(tot.vendor) end
-        if tot.still > 0 then parts[#parts + 1] = ("|cffff7070%d not seen on any alt.|r"):format(tot.still) end
-        if hidden > 0 then parts[#parts + 1] = ("|cffffd233(%d more rows: make the panel taller)|r"):format(hidden) end
+        if tot.vendor > 0 then parts[#parts + 1] = ("|cff" .. UI.MUTED_HEX .. "Buy %d from a vendor.|r"):format(tot.vendor) end
+        if tot.still > 0 then parts[#parts + 1] = ("|cff" .. UI.BAD .. "%d not seen on any alt.|r"):format(tot.still) end
         if not list or #list == 0 then
             self.summary:SetText("")
         elseif tot.request == 0 and tot.vendor == 0 and #parts == 0 then
-            self.summary:SetText("|cff59d959You have everything for this.|r")
+            self.summary:SetText("|cff" .. UI.GOOD .. "You have everything for this.|r")
         else
-            self.summary:SetText(#parts > 0 and table.concat(parts, " ") or "|cff59d959You have everything you can't buy.|r")
+            self.summary:SetText(#parts > 0 and table.concat(parts, " ") or "|cff" .. UI.GOOD .. "You have everything you can't buy.|r")
         end
-        self.request:SetEnabledLook(tot.request > 0)
-        self.request.text:SetText(tot.request > 0 and ("Request " .. tot.request) or "Request")
+        -- (anything to fetch, ask for, make or buy: there is a plan to make)
+        self.request:SetEnabledLook(list ~= nil and #list > 0)
     end
 
     side.elapsed = 0
@@ -4021,9 +4340,8 @@ end
 --  Events
 -------------------------------------------------------------------------------
 local profHooked, mailHooked = false, false
-local function HasJobs() return #MyJobs() > 0 end
 
--- At the auction house: remember the buy list; on leaving, say what of it was
+-- At the auction house: remember the shopping list; on leaving, say what of it was
 -- bought and what's still to buy (the plan drops what's bought by itself).
 local questQueued, ahBefore = false, nil
 
@@ -4158,8 +4476,8 @@ local function AHClosed()
     end
     if #got == 0 and #still == 0 then return end
     table.sort(got); table.sort(still)
-    JQ.Print((#got > 0 and ("Bought for the plan: %s. "):format(table.concat(got, ", ")) or "Nothing from the buy list was bought. ")
-        .. (#still > 0 and ("Still to buy: %s."):format(table.concat(still, ", ")) or "The buy list is done."))
+    JQ.Print((#got > 0 and ("Bought for the plan: %s. "):format(table.concat(got, ", ")) or "Nothing from the shopping list was bought. ")
+        .. (#still > 0 and ("Still to buy: %s."):format(table.concat(still, ", ")) or "The shopping list is done."))
     QueueMini()
 end
 
@@ -4204,8 +4522,6 @@ ev:SetScript("OnEvent", function(_, event, ...)
             mailHooked = true
             MailFrame:HookScript("OnHide", function() QueueMini() end)
         end
-        -- (the plan popout shows the job and its buttons: the full tab only without it)
-        if HasJobs() and not JQ.IsEnabled(MINI_KEY) then JQ.Hub.Show("requests") end
     elseif event == "MAIL_INBOX_UPDATE" then
         inboxSeen = true
     elseif event == "MAIL_CLOSED" then
@@ -4215,7 +4531,6 @@ ev:SetScript("OnEvent", function(_, event, ...)
     elseif event == "BANKFRAME_OPENED" or (event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW"
         and Enum and Enum.PlayerInteractionType and (... == Enum.PlayerInteractionType.Banker
         or ... == Enum.PlayerInteractionType.CharacterBanker)) then
-        if HasJobs() and not JQ.IsEnabled(MINI_KEY) then C_Timer.After(0.2, function() JQ.Hub.Show("requests") end) end
         if win and win:IsShown() then C_Timer.After(0.2, function() win:Refresh() end) end
     elseif event == "BANKFRAME_CLOSED" then
         if win and win:IsShown() then win:Refresh() end
@@ -4257,13 +4572,15 @@ ev:SetScript("OnEvent", function(_, event, ...)
         JQ.Try("requests: auction bought", BuyEvent, event, ...)
     elseif event == "AUCTION_HOUSE_SHOW" then
         HookBuys()
-        JQ.Try("requests: buy list at the auction house", AHOpened)
+        JQ.Try("requests: shopping list at the auction house", AHOpened)
     elseif event == "AUCTION_HOUSE_CLOSED" then
         C_Timer.After(0.5, function() JQ.Try("requests: what you bought", AHClosed) end)
     elseif event == "PLAYER_LOGIN" then
         for recipient in pairs(RealmRequests()) do Tidy(recipient) end
         C_Timer.After(2, function() JQ.Try("requests: recording quest items", RecordQuests) end)
         C_Timer.After(3, function()
+            -- (with Market's login line on, that one line carries the job: JQ.Requests.JobLine)
+            if JQ.IsEnabled("marketToday") and JQ.IsEnabled("salesLedger") then return end
             local jobs = MyJobs()
             if #jobs == 0 then return end
             for _, j in ipairs(jobs) do
@@ -4283,11 +4600,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
                     UIErrorsFrame:AddMessage(("JaseTools: send %d item(s) to %s"):format(n, Alts.Display(j.to)), 0.05, 0.82, 0.62)
                 end
             end
-            -- the plan popout shows the job; without it, open the Requests tab
-            -- straight away (not in combat, not over another JaseTools tab)
-            if not JQ.IsEnabled(MINI_KEY) and not InCombatLockdown() and not (JQ.Hub.IsOpen and JQ.Hub.IsOpen()) then
-                JQ.Hub.Show("requests")
-            end
+            -- (nothing opens by itself: the Today page and the plan popout show the job)
         end)
     end
 end)
@@ -4360,7 +4673,7 @@ JQ.byKey[KEY].onLoad = function()
         "TRADE_SKILL_LIST_UPDATE", "MERCHANT_SHOW", "MERCHANT_UPDATE",
         "CRAFT_SHOW", "CRAFT_CLOSE", "CRAFT_UPDATE", "MAIL_SHOW", "MAIL_CLOSED", "MAIL_INBOX_UPDATE", "MAIL_SEND_SUCCESS", "MAIL_FAILED",
         "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_FAILED",
-        "BANKFRAME_OPENED", "BANKFRAME_CLOSED", "BAG_UPDATE_DELAYED", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW",
+        "BANKFRAME_OPENED", "BANKFRAME_CLOSED", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW",
         "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "QUEST_LOG_UPDATE",
         "PLAYER_MONEY", "AUCTION_HOUSE_PURCHASE_COMPLETED", "COMMODITY_PURCHASE_SUCCEEDED", "COMMODITY_PURCHASED",
         "COMMODITY_PURCHASE_FAILED" }) do
@@ -4378,8 +4691,13 @@ JQ.byKey[KEY].onDisable = function()
     if win then win:Hide() end
     if mini then mini:Hide() end
     StopMaking()
+    if JQ.Requests and JQ.Requests.DockBar then JQ.Requests.DockBar(nil) end
 end
-JQ.byKey[BAR_KEY].onDisable = function() StopMaking() end
+JQ.byKey[BAR_KEY].onDisable = function()
+    StopMaking()
+    -- (docked in the Professions window: it leaves that too)
+    if JQ.Requests and JQ.Requests.DockBar then JQ.Requests.DockBar(nil) end
+end
 
 -- What a character's other plans already count on: from its own stock
 -- (r.uses) and from the alts (r.plans). except = the plan being made again.
@@ -4451,7 +4769,7 @@ local function ShortList(who)
 end
 
 -- Plan the materials of N crafts of something: the bank run, the request to
--- alts, what to make, and the buy list (an Auctionator shopping list when
+-- alts, what to make, and the shopping list (an Auctionator shopping list when
 -- Auctionator is there). Planning the same label again takes the earlier plan's
 -- asks back out first, so nothing doubles; other plans of the same character
 -- add up (what one counts on, the next doesn't count again). list = { {id, per}, ... }.
@@ -4461,6 +4779,7 @@ end
 -- reach = { [profession] = skill } (optional): a leveling plan takes that
 -- profession there, so recipes learned on the way count as ones it can make.
 function PlanFor(label, list, crafts, title, goal, who, reach)
+    if not JQ.IsEnabled(KEY) then JQ.OffMessage(KEY) return false end
     local me = Alts and Alts.MyName()
     if not (me and label) then return false end
     who = who or me
@@ -4498,7 +4817,7 @@ function PlanFor(label, list, crafts, title, goal, who, reach)
             for id, n in pairs(request) do r.plans[label][id] = n end
         end
     end
-    local function vendorStep()
+    local function vendorStep(quiet)
         if not next(vend) then return end
         local r = RequestOf(who, true)
         r.vendor = r.vendor or {}
@@ -4506,7 +4825,7 @@ function PlanFor(label, list, crafts, title, goal, who, reach)
         local parts = {}
         for id, n in pairs(vend) do parts[#parts + 1] = ItemText(id, n) end
         table.sort(parts)
-        JQ.Print(("From a vendor for %s%s: %s."):format(label, whose, table.concat(parts, ", ")))
+        if not quiet then JQ.Print(("From a vendor for %s%s: %s."):format(label, whose, table.concat(parts, ", "))) end
         QueueMini(true)
     end
     if not next(request) and own == 0 and made == 0 and next(vend) then
@@ -4528,34 +4847,23 @@ function PlanFor(label, list, crafts, title, goal, who, reach)
     end
     AddRequest(who, request, label)
     remember()
-    vendorStep()
-    if again then JQ.Print(("Planned %s again, from what you have now."):format(label)) end
-    if own > 0 then
-        JQ.Print(("Bank run for %s%s: %d item(s) to take from %s own bank or mail."):format(label, whose, own, who == me and "your" or "its"))
-    end
-    if made > 0 then
-        local parts = {}
-        for _, e in ipairs(rows) do
-            if e.kind == "make" and (e.makeQty or 0) > 0 then
-                parts[#parts + 1] = ItemText(e.id, e.makeQty) .. (e.learn and (" (" .. Learn.Text(e.learn) .. ")") or "")
-            end
-        end
-        JQ.Print("To make" .. (who == me and " yourself" or whose) .. ": " .. table.concat(parts, ", ") .. ". The plan gathers what they're made from.")
-    end
-    if next(request) then
-        local parts = {}
-        for id, n in pairs(request) do parts[#parts + 1] = ItemText(id, n) end
-        JQ.Print(("Requested for %s%s: %s."):format(label, whose, table.concat(parts, ", ")))
-    end
+    vendorStep(true)
     local toBuy, order
     if who == me then toBuy, order = BuyList(me) else toBuy, order = ShortList(who) end
-    if #order > 0 then
-        if ShoppingListAPI() then
-            MakeShoppingList(order, toBuy)
-        else
-            JQ.Print(("%d item(s) are on no alt: the Requests tab lists what to buy."):format(#order))
-        end
+    -- one line for the whole plan: the Plans page has the items
+    do
+        local parts = {}
+        local function count(t) local k = 0; for _ in pairs(t) do k = k + 1 end; return k end
+        if own > 0 then parts[#parts + 1] = ("%d from %s own bank or mail"):format(own, who == me and "your" or "its") end
+        if next(request) then parts[#parts + 1] = ("%d from your alts"):format(count(request)) end
+        if made > 0 then parts[#parts + 1] = ("%d to make"):format(made) end
+        if next(vend) then parts[#parts + 1] = ("%d from a vendor"):format(count(vend)) end
+        if #order > 0 then parts[#parts + 1] = ("%d to buy"):format(#order) end
+        JQ.Print(("Planned %s%s%s: %s. The Plans page has the steps."):format(label, whose,
+            again and " again, from what you have now" or "",
+            #parts > 0 and table.concat(parts, ", ") or "everything is on hand"))
     end
+    if #order > 0 and ShoppingListAPI() then MakeShoppingList(order, toBuy) end
     return true
 end
 
@@ -4591,16 +4899,18 @@ end
 
 local function PreviewText(label, p, who)
     local parts = {}
-    if p.bank > 0 then parts[#parts + 1] = ("bank run: %d"):format(p.bank) end
-    if p.alts > 0 then parts[#parts + 1] = ("from alts: %d"):format(p.alts) end
-    if p.make > 0 then parts[#parts + 1] = ("to make: %d"):format(p.make) end
-    if p.vendor > 0 then parts[#parts + 1] = ("vendor: %d"):format(p.vendor) end
+    local other = who and who ~= Alts.MyName()
+    local function mats(n) return n == 1 and "1 material" or (n .. " materials") end
+    if p.bank > 0 then parts[#parts + 1] = ("%s from %s bank or mail"):format(mats(p.bank), other and "its own" or "your") end
+    if p.alts > 0 then parts[#parts + 1] = ("%d from your alts"):format(p.alts) end
+    if p.make > 0 then parts[#parts + 1] = ("%d to make"):format(p.make) end
+    if p.vendor > 0 then parts[#parts + 1] = ("%d from a vendor"):format(p.vendor) end
     if p.buy > 0 then
-        parts[#parts + 1] = ("to buy: %d%s"):format(p.buy, p.cost > 0 and (" (about " .. Money(p.cost)
+        parts[#parts + 1] = ("%d to buy%s"):format(p.buy, p.cost > 0 and (" (about " .. Money(p.cost)
             .. (p.unpriced > 0 and (", %d without a price"):format(p.unpriced) or "") .. ")") or "")
     end
     local text = ("Plan %s%s?\n\n%s"):format(label, (who and who ~= Alts.MyName()) and (" for " .. Alts.Display(who)) or "",
-        #parts > 0 and table.concat(parts, "   ") or "Everything is on hand.")
+        #parts > 0 and table.concat(parts, "\n") or "Everything is on hand.")
     if #p.buyList > 0 then
         text = text .. "\n\nTo buy: " .. table.concat(p.buyList, ", ", 1, math.min(#p.buyList, 6))
             .. (#p.buyList > 6 and (" and %d more"):format(#p.buyList - 6) or "")
@@ -4612,6 +4922,7 @@ end
 -- PlanFor, after a box that sums the plan up (unless Confirm plans first is off).
 -- after (optional): run once it's planned.
 function PlanConfirm(label, list, crafts, title, goal, who, after, reach)
+    if not JQ.IsEnabled(KEY) then JQ.OffMessage(KEY) return false end
     if not (JQ.IsEnabled(CONFIRM_KEY) and StaticPopup_Show and StaticPopupDialogs) then
         local ok = PlanFor(label, list, crafts, title, goal, who, reach)
         if after then pcall(after) end
@@ -4632,7 +4943,7 @@ function PlanConfirm(label, list, crafts, title, goal, who, after, reach)
     return true
 end
 
--- Clear plan, with an undo for a little while after.
+-- Cancel plan, with an undo for a little while after.
 local undo   -- { who, data, at }
 local UNDO_SECS = 15
 local function Copy(t)
@@ -4647,7 +4958,7 @@ function CancelPlan(msg)
     if r then undo = { who = me, data = Copy(r), at = GetTime() } end
     FinishRequest(msg or "Plan cancelled.")
     if r then
-        JQ.Print(("Cleared by mistake? Undo clear brings it back (for %d seconds)."):format(UNDO_SECS))
+        JQ.Print(("Undo cancel on the Plans page brings the plan back for the next %d seconds."):format(UNDO_SECS))
         C_Timer.After(UNDO_SECS + 0.1, function()
             if win and win:IsShown() then win:Refresh() end
         end)
@@ -4679,6 +4990,7 @@ JQ.Requests = {
             ApplyCraftBar()
             craftBar:Show()
             if not making and not host then craftBar:SetIdle(true) end
+            craftBar:Wake()   -- (it stops itself when there is nothing to show)
         end
         return host ~= nil
     end,
@@ -4689,6 +5001,9 @@ JQ.Requests = {
     -- fn(label, itemID, n) when a plan's craft has been made
     OnGoalDone = function(fn) goalListeners[#goalListeners + 1] = fn end,
     MakeRecipe = MakeRecipe, IsVendor = function(id) return IsVendor(id) end, Money = Money,
+    -- for the sell plan (MarketSell.lua): gather items to this character, and redraw the tab
+    AddOwn = AddOwn, AddRequest = AddRequest, HaveAndAlts = HaveAndAlts,
+    Refresh = function() if win and win:IsShown() then win:Refresh() end end,
     -- a recipe a character hasn't learned but can (see Learnable), and the words for it
     Learnable = Learn.Able, ToLearn = Learn.To, LearnText = Learn.Text,
     Dock = function(host) dockHost = host; QueueMini() end,
@@ -4703,7 +5018,7 @@ JQ.Requests = {
     PlanShown = function() return mini ~= nil and mini:IsShown() end, Breakdown = Breakdown, AddRequest = AddRequest, RequestOf = RequestOf, BuyList = BuyList,
     AddOwn = AddOwn, OwnFetch = OwnFetch, Holdings = Holdings, PlanOwn = PlanOwn, MakeLeft = MakeLeft,
     MakeShoppingList = MakeShoppingList, ShoppingListAPI = ShoppingListAPI, ItemText = ItemText, NameIndex = NameIndex,
-    -- sub-materials: may a plan make this one, and the always-buy list
+    -- sub-materials: may a plan make this one, and the always-shopping list
     MakeAllowed = MakeAllowed, ToggleBuyOnly = ToggleBuyOnly,
     BuyOnly = function(id) return db and db.buyOnly and db.buyOnly[id] or false end,
     -- the craft a plan was made for: how many of it are still to make
@@ -4721,6 +5036,186 @@ JQ.Requests = {
         if type(known) == "table" and known.by and known.by[me] then table.insert(out, 1, me) end
         return out
     end }
+
+-- Drop one part of a plan and leave the rest. label: the part's exact label
+-- ("Recipe: Thorium Bar", "Quest: ...", "Crate: ..."), or a function(label)
+-- that says yes to each part to drop. who: the character (default: this one).
+-- Returns how many parts were dropped.
+function JQ.Requests.CancelFor(label, who)
+    who = who or (Alts and Alts.MyName())
+    local r = who and RequestOf(who)
+    if not r then return 0 end
+    local drop = {}
+    for _, l in ipairs(r.recipes or {}) do
+        local yes = l == label
+        if type(label) == "function" then
+            local ok, res = pcall(label, l)
+            yes = ok and res and true or false
+        end
+        if yes then drop[#drop + 1] = l end
+    end
+    local n = 0
+    for _, l in ipairs(drop) do
+        if TakeOut(r, l) then n = n + 1 end
+    end
+    if n > 0 then
+        Tidy(who)
+        if win and win:IsShown() then win:Refresh() end
+        QueueMini()
+    end
+    return n
+end
+
+-- Where to log in next for the plans that are open (for the mailbox panel too), or nil.
+function JQ.Requests.NextLogin() return Learn.NextLogin() end
+
+-- The bags changed (JaseTools' one shared, debounced notice).
+JQ.OnBags(function()
+    if not (db and JQ.IsEnabled(KEY)) then return end
+    QueueMini()
+    if win and win:IsShown() then win:Refresh() end
+    if side and side:IsShown() then side:Refresh() end
+end)
+
+-- Reset panel positions: the crafting bar, the plan popout and the side panel.
+UI.OnResetPositions(function()
+    if not db then return end
+    if db.bar then db.bar.pos = nil end
+    db.barPos = nil
+    if db.mini then db.mini.pos = nil end
+    db.sidePos = nil
+    ApplyCraftBar()
+    if mini then mini:Place() end
+    if side and side:IsShown() then side:Place(side.host) end
+end)
+
+-------------------------------------------------------------------------------
+--  The Today page (Modules\Home.lua) and the login line
+-------------------------------------------------------------------------------
+-- "Job: send 14 items to Po T." for the one login chat line, or nil.
+function JQ.Requests.JobLine()
+    if not (db and JQ.IsEnabled(KEY) and Alts and Alts.MyName()) then return nil end
+    local ok, jobs = pcall(MyJobs)
+    if not ok or #jobs == 0 then return nil end
+    local n = 0
+    for _, e in pairs(jobs[1].items) do n = n + (e.bags or 0) + (e.bank or 0) + (e.mail or 0) end
+    return ("Job: send %d item%s to %s%s"):format(n, n == 1 and "" or "s", NameOf(jobs[1].to),
+        #jobs > 1 and (" (and %d more job%s)"):format(#jobs - 1, #jobs == 2 and "" or "s") or "")
+end
+
+-- A step of Learn.NextStep as a Today page button.
+function Learn.HomeButton(pick)
+    if not pick then return nil end
+    return {
+        label = pick.short or pick[1], on = pick[3] and true or false, why = pick[5],
+        click = function()
+            if pick[4] then JQ.Try("today: ready the step", pick[4]) end
+            JQ.Try("today: " .. tostring(pick[1]), pick[2])
+        end,
+    }
+end
+
+-- Sections for the Today page: head(title, note, where), line(left, right, tipItemID, button)
+-- (where = "here", "others" or "extras": the part of the page it belongs to).
+-- Only what has something to say; a few lines each.
+function JQ.Requests.HomeRows(head, line)
+    if not (db and JQ.IsEnabled(KEY) and Alts and Alts.MyName()) then return end
+    local me = Alts.MyName()
+    local okPick, pick = pcall(Learn.NextStep)
+    if not okPick then pick = nil end
+    local fetch = pick and not (pick.make or pick.done or pick[1] == "Shopping list")
+    local used = false
+
+    -- 1. what this character owes another alt's plan
+    local jobs = MyJobs()
+    if #jobs > 0 then
+        head("Job for this character", #jobs > 1 and (#jobs .. " jobs") or nil, "here")
+        for i = 1, math.min(#jobs, 4) do
+            local j = jobs[i]
+            local n, bank, mail, first = 0, 0, 0, nil
+            for id, e in pairs(j.items) do
+                n = n + (e.bags or 0) + (e.bank or 0) + (e.mail or 0)
+                bank, mail = bank + (e.bank or 0), mail + (e.mail or 0)
+                if not first or id < first then first = id end
+            end
+            local where = {}
+            if bank > 0 then where[#where + 1] = bank .. " in your bank" end
+            if mail > 0 then where[#where + 1] = mail .. " in your mail" end
+            local button
+            if i == 1 and fetch then button, used = Learn.HomeButton(pick), true end
+            line(("Send %d item%s to %s"):format(n, n == 1 and "" or "s", NameOf(j.to)),
+                #where > 0 and table.concat(where, ", ") or nil, first, button)
+        end
+    end
+
+    -- 2. this character's own plan: the step to do now
+    local plan = RequestOf(me)
+    if plan then
+        local what = (plan.recipes and #plan.recipes > 0) and table.concat(plan.recipes, ", ") or "Planned items"
+        if #what > 60 then what = what:sub(1, 57) .. "..." end
+        head("Your plan: next step", what, "here")
+        if pick and not used then
+            local say = pick.say or pick[1]
+            line(say:sub(1, 1):upper() .. say:sub(2), nil, nil, Learn.HomeButton(pick))
+        else
+            local nx = Learn.NextLogin()
+            line(nx and (nx:sub(1, 1):upper() .. nx:sub(2)) or (used and "Do the job above first" or "Waiting for your alts to send"),
+                nil, nil, nil)
+        end
+    end
+
+    -- 3. the alts with something to send or collect
+    local perAlt, order = {}, {}
+    for recipient, r in pairs(RealmRequests()) do
+        if next(r.items) then
+            local ok, steps = pcall(Plan, recipient)
+            for _, s in ipairs(ok and steps or {}) do
+                if s.alt ~= me then
+                    local n = 0
+                    for _ in pairs(s.items) do n = n + 1 end
+                    if not perAlt[s.alt] then perAlt[s.alt] = { send = 0 }; order[#order + 1] = s.alt end
+                    perAlt[s.alt].send = perAlt[s.alt].send + n
+                end
+            end
+        elseif recipient ~= me and r.done and next(r.done) then
+            if not perAlt[recipient] then perAlt[recipient] = { send = 0 }; order[#order + 1] = recipient end
+            perAlt[recipient].collect = true
+        end
+    end
+    if #order > 0 then
+        table.sort(order)
+        head("Other characters", nil, "others")
+        for i = 1, math.min(#order, 4) do
+            local alt, e = order[i], perAlt[order[i]]
+            local where = Alts.WhereText(alt)
+            local todo = e.send > 0 and ("send %d thing%s"):format(e.send, e.send == 1 and "" or "s") or "collect the mail"
+            line(("%s%s: %s"):format(NameOf(alt), where and (" (" .. where .. ")") or "", todo), nil, nil, nil)
+        end
+        if #order > 4 then line(("and %d more"):format(#order - 4), nil, nil, nil) end
+    end
+
+    -- 4. crates and quest items that could be planned (counted every few seconds at most)
+    local c = Learn.homeCount
+    local now = GetTime()
+    if not c or now - c.at > 5 then
+        c = { at = now, crates = 0, quests = 0 }
+        local ok, res = pcall(CrateResults, me)
+        for _, e in ipairs(ok and res or {}) do
+            if not e.requested then c.crates = c.crates + 1 end
+        end
+        local okQ, quests = pcall(QuestPlanRows)
+        c.quests = okQ and #quests or 0
+        Learn.homeCount = c
+    end
+    if c.crates > 0 or c.quests > 0 then
+        local parts = {}
+        if c.crates > 0 then parts[#parts + 1] = ("%d crate%s to plan"):format(c.crates, c.crates == 1 and "" or "s") end
+        if c.quests > 0 then parts[#parts + 1] = ("%d quest%s with items to plan"):format(c.quests, c.quests == 1 and "" or "s") end
+        head("Crates and quest items", nil, "extras")
+        line(table.concat(parts, ", "), nil, nil,
+            { label = "Plans", on = true, click = function() JQ.Hub.Show("requests") end })
+    end
+end
 
 -- for tests
 JQ._AltRequest = { Learnable = Learn.Able, Breakdown = Breakdown, ScanRecipes = ScanRecipes, IsVendor = IsVendor, Plan = Plan, MyJobs = MyJobs, AddRequest = AddRequest, Remaining = Remaining,

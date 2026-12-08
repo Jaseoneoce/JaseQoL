@@ -5,7 +5,7 @@
 --  Trigger") with a NEEDS tile. This puts a "Plan mats" button on that tile:
 --  one click plans a bank run for what's in this character's own bank or
 --  mail, asks your alts for the rest (the Requests plan and its popout take
---  it from there), and what no alt has goes on the buy list - with
+--  it from there), and what no alt has goes on the shopping list - with
 --  Auctionator, straight into the "JaseTools" shopping list.
 --
 --  Mastercraft keeps its data to itself, so this reads what its page shows:
@@ -20,7 +20,8 @@ local KEY = "mcRequest"
 JQ.AddModule({
     key = KEY,
     label = "Plan mats in Mastercraft",
-    description = "Adds a Plan mats button to the step shown in Mastercraft > Professions: it plans a bank run for what's in your own bank or mail, asks your alts for the rest and puts what no alt has on the buy list (an Auctionator shopping list when Auctionator is installed). Needs Request mats from alts and Mastercraft.",
+    description = "Adds a Plan mats button to Mastercraft's profession steps. Needs Request mats from alts and Mastercraft.",
+    longDescription = "Adds a Plan mats button to the step shown in Mastercraft > Professions: it plans a bank run for what's in your own bank or mail, asks your alts for the rest and puts what no alt has on the shopping list (an Auctionator shopping list when Auctionator is installed). Needs Request mats from alts and Mastercraft.",
     default = true,
 })
 
@@ -142,16 +143,16 @@ local function Tooltip(self)
     for _, e in ipairs(rows) do
         do
             -- what a make needs is listed under it, indented
-            local what = (e.kind == "ok" and ((bags[e.id] or 0) >= e.need and "|cff59d959in your bags|r" or "|cffffd25ayour bank or mail|r"))
-                or (e.kind == "vendor" and "|cff9e9ea8from a vendor|r")
+            local what = (e.kind == "ok" and ((bags[e.id] or 0) >= e.need and "|cff" .. UI.GOOD .. "in your bags|r" or "|cffffd25ayour bank or mail|r"))
+                or (e.kind == "vendor" and "|cff" .. UI.MUTED_HEX .. "from a vendor|r")
                 or (e.kind == "alts" and "|cffffd25afrom alts|r")
                 or (e.kind == "make" and ("|cffffd25amake %d|r"):format(e.makeQty or 0))
-                or "|cffff7070buy it|r"
+                or "|cff" .. UI.BAD .. "buy it|r"
             GameTooltip:AddDoubleLine(("   "):rep(e.depth) .. JQ.Requests.ItemText(e.id, e.need),
                 ("have %d, alts %d  %s"):format(e.have, e.alts, what), 0.9, 0.9, 0.9, 0.7, 0.7, 0.7)
         end
     end
-    GameTooltip:AddLine("Plans a bank run for what's in your own bank or mail, asks your alts for the rest and plans who sends what. What no alt has goes on the buy list"
+    GameTooltip:AddLine("Plans a bank run for what's in your own bank or mail, asks your alts for the rest and plans who sends what. What no alt has goes on the shopping list"
         .. (JQ.Requests.ShoppingListAPI() and " and into Auctionator's JaseTools shopping list." or "."), 0.8, 0.8, 0.8, true)
     GameTooltip:Show()
 end
@@ -177,9 +178,11 @@ local function Sync()
     button:Show()
 end
 
+-- Looks at Mastercraft's page a few times a second, but only while
+-- Mastercraft is loaded and this switch is on (Arm starts and stops it).
 local ticker = CreateFrame("Frame")
 local since = 0
-ticker:SetScript("OnUpdate", function(_, elapsed)
+local function Poll(_, elapsed)
     since = since + elapsed
     if since < 0.3 then return end
     since = 0
@@ -189,9 +192,28 @@ ticker:SetScript("OnUpdate", function(_, elapsed)
     elseif button and button:IsShown() then
         button:Hide()
     end
+end
+local function Arm()
+    local loaded = _G.MastercraftFrame ~= nil
+    if not loaded and C_AddOns and C_AddOns.IsAddOnLoaded then
+        local ok, v = pcall(C_AddOns.IsAddOnLoaded, "Mastercraft")
+        loaded = ok and v and true or false
+    end
+    if loaded and JQ.IsEnabled(KEY) then
+        ticker:SetScript("OnUpdate", Poll)
+    else
+        ticker:SetScript("OnUpdate", nil)
+        if button then button:Hide() end
+    end
+end
+ticker:RegisterEvent("PLAYER_LOGIN")
+ticker:RegisterEvent("ADDON_LOADED")
+ticker:SetScript("OnEvent", function(_, event, name)
+    if event == "PLAYER_LOGIN" or name == "Mastercraft" then Arm() end
 end)
 
-JQ.byKey[KEY].onDisable = function() if button then button:Hide() end end
+JQ.byKey[KEY].onEnable = Arm
+JQ.byKey[KEY].onDisable = Arm
 
 -- for tests
 JQ._MastercraftRequest = { ParseMats = ParseMats, StepNeeds = StepNeeds, Request = Request, Sync = Sync }

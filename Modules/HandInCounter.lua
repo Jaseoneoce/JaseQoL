@@ -27,13 +27,15 @@ local KEY, BAR_KEY = "handInCounter", "handInRepBar"
 JQ.AddModule({
     key = KEY,
     label = "Hand-in counter",
-    description = "/jhandin: a small window that counts the items and currencies you pick (from your bags, by dropping one on it, or by ID) and shows how many hand-ins they make, how many more you need for the next, and the reputation and XP they pay. Hand-in size, rep and XP can be typed in, or are learned when you hand in. Under the counters is a reputation bar for each faction they hand in to, with the hand-ins drawn on it; + Add > Reputations adds a bar for any other faction.",
+    description = "A small panel that counts your hand-in items and the rep and XP they will pay (/jhandin).",
+    longDescription = "/jhandin: a small panel that counts the items and currencies you pick (from your bags, by dropping one on it, or by ID) and shows how many hand-ins they make, how many more you need for the next, and the reputation and XP they pay. Hand-in size, rep and XP can be typed in, or are learned when you hand in. Under the counters is a reputation bar for each faction they hand in to, with the hand-ins drawn on it; + Add > Reputations adds a bar for any other faction.",
     default = true,
 })
 JQ.AddModule({
     key = BAR_KEY,
     label = "Hand-ins on the reputation bar",
-    description = "Draws the hand-ins in your bags on EllesmereUI's reputation bar: a lighter stretch after the fill, up to where the bar will be once they are handed in, and the same numbers in the bar's tooltip. Only for the faction you are watching.",
+    description = "Draws your waiting hand-ins on EllesmereUI's reputation bar. Needs Hand-in counter.",
+    longDescription = "Draws the hand-ins in your bags on EllesmereUI's reputation bar: a lighter stretch after the fill, up to where the bar will be once they are handed in, and the same numbers in the bar's tooltip. Only for the faction you are watching.",
     default = true,
 })
 
@@ -103,14 +105,14 @@ local function AddTracker(kind, id)
     id = floor(id)
     local i = Find(kind, id)
     if i then
-        JQ.Print("already counting that one.")
+        JQ.Print("Already counting that one.")
         return i
     end
     -- items are taken as given: the name fills in once the game has it
     if kind == "currency" then
         local info = C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo and C_CurrencyInfo.GetCurrencyInfo(id)
         if not info or not info.name or info.name == "" then
-            JQ.Print("no currency with ID " .. id .. ".")
+            JQ.Print("No currency with ID " .. id .. ".")
             return
         end
     end
@@ -428,6 +430,8 @@ local function MakeRow(i)
     r.reward = Text(r, 11, "RIGHT")
     r.reward:SetPoint("BOTTOMRIGHT", -8, 5)
     r.reward:SetTextColor(0.62, 0.62, 0.66)
+    -- the count on the left stops where the reward on the right begins: they never run into each other
+    r.sub:SetPoint("RIGHT", r.reward, "LEFT", -6, 0)
     r.index = i
     r:SetScript("OnEnter", RowTooltip)
     r:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -479,6 +483,19 @@ end
 
 local BuildEditor, BuildPicker   -- forward
 
+-- The editor and the "+ Add" picker open beside the counter: on its right,
+-- or on its left when the right would be off the screen.
+local function PlaceBeside(f)
+    if not (f and main) then return end
+    local right, screen = main:GetRight(), UIParent:GetRight()
+    f:ClearAllPoints()
+    if right and screen and right + 4 + (f:GetWidth() or 0) > screen then
+        f:SetPoint("TOPRIGHT", main, "TOPLEFT", -4, 0)
+    else
+        f:SetPoint("TOPLEFT", main, "TOPRIGHT", 4, 0)
+    end
+end
+
 local function BuildMain()
     main = Panel("HandInCounterFrame", UIParent, WIDTH, HEAD + ROW_H)
     main:SetFrameStrata("MEDIUM")
@@ -519,6 +536,7 @@ local function BuildMain()
     add:SetScript("OnClick", function()
         if not picker then BuildPicker() end
         if editor then editor:Hide() end
+        PlaceBeside(picker)
         picker:SetShown(not picker:IsShown())
     end)
 
@@ -577,7 +595,7 @@ function BuildEditor()
         if not t then return end
         local id, name = Watched()
         if not name then
-            JQ.Print("you are not watching a faction. Tick \"Show as experience bar\" on one first.")
+            JQ.Print("You are not watching a faction. Open your Reputation list, click a faction and tick \"Show as experience bar\", then press this again.")
             return
         end
         t.factionID, t.factionName = id, name
@@ -621,6 +639,7 @@ function OpenEditor(index)
     editor.xp:SetText(tostring(t.xp or 0))
     editor.faction:SetText(t.factionName or "|cffa0a0a8none|r")
     editor.auto:SetChecked(t.auto ~= false)
+    PlaceBeside(editor)
     editor:Show()
 end
 
@@ -1051,7 +1070,7 @@ end
 -------------------------------------------------------------------------------
 --  Switches, events and slash command
 -------------------------------------------------------------------------------
-local EVENTS = { "PLAYER_ENTERING_WORLD", "BAG_UPDATE_DELAYED", "UPDATE_FACTION", "CURRENCY_DISPLAY_UPDATE",
+local EVENTS = { "PLAYER_ENTERING_WORLD", "UPDATE_FACTION", "CURRENCY_DISPLAY_UPDATE",
     "GET_ITEM_INFO_RECEIVED", "QUEST_COMPLETE", "QUEST_TURNED_IN", "CHAT_MSG_COMBAT_FACTION_CHANGE" }
 local ev = CreateFrame("Frame")
 
@@ -1084,7 +1103,9 @@ local function Enable()
     DB = JaseQoLDB.handIn
     DB.trackers = DB.trackers or {}
     DB.factions = DB.factions or {}
-    if DB.shown == nil then DB.shown = true end
+    -- never shown before: it starts hidden (the J button's menu, the JaseTools
+    -- window's Panels list and /jhandin show it). Once shown or hidden by you, it stays that way.
+    if DB.shown == nil then DB.shown = #DB.trackers > 0 end
     for _, e in ipairs(EVENTS) do pcall(ev.RegisterEvent, ev, e) end
     if IsLoggedIn and IsLoggedIn() then
         if DB.shown then ShowWindow(true) end
@@ -1111,7 +1132,7 @@ JQ.byKey[BAR_KEY].onDisable = function() if overlay then overlay:Hide() end end
 
 -- The JaseTools window's menu and the J button's micro menu
 JQ.Hub.Register({
-    key = "handInPanel", label = "Hand-in counter", group = "Panels", micro = "Hand-ins",
+    key = "handInPanel", label = "Hand-ins", group = "Panels", micro = "Hand-ins",
     icon = "Interface\\Icons\\INV_Misc_Bag_09",
     tip = "Shows or hides the Hand-in counter (/jhandin).",
     enabled = function() return JQ.IsEnabled(KEY) and DB ~= nil end,
@@ -1119,17 +1140,55 @@ JQ.Hub.Register({
     on = function() return main ~= nil and main:IsShown() end,
 })
 
+-- The bags changed (JaseTools' one shared, debounced notice).
+JQ.OnBags(function()
+    if DB and JQ.IsEnabled(KEY) then QueueRefresh() end
+end)
+
+-- Reset panel positions
+UI.OnResetPositions(function()
+    if not DB then return end
+    DB.pos = nil
+    if main then
+        main:ClearAllPoints()
+        main:SetPoint("CENTER", UIParent, "CENTER", 300, 0)
+    end
+end)
+
+-- The Today page: a line for each tracked hand-in that is ready.
+JQ.HandIns = {
+    HomeRows = function(head, line)
+        if not (DB and JQ.IsEnabled(KEY)) then return end
+        local ready = {}
+        for _, t in ipairs(DB.trackers or {}) do
+            local n = HandIns(t, Count(t))
+            if n > 0 then ready[#ready + 1] = { t = t, n = n } end
+        end
+        if #ready == 0 then return end
+        head("Hand-ins", nil)
+        for i = 1, math.min(#ready, 4) do
+            local t, n = ready[i].t, ready[i].n
+            local name = t.factionName or (NameIcon(t))
+            line(("%s: %d hand-in%s ready"):format(name, n, n == 1 and "" or "s"),
+                t.factionName and (NameIcon(t)) or nil, t.kind == "item" and t.id or nil,
+                i == 1 and { label = "Show panel", on = not (main and main:IsShown()), why = "The panel is already showing.",
+                    click = function() ShowWindow(true) end } or nil)
+        end
+        if #ready > 4 then line(("and %d more"):format(#ready - 4), nil, nil, nil) end
+    end,
+}
+
 SLASH_JASEQOLHANDIN1 = "/jhandin"
 SlashCmdList.JASEQOLHANDIN = function(msg)
     if not JQ.IsEnabled(KEY) or not DB then
-        JQ.Print("the Hand-in counter is switched off. /jq handInCounter turns it on.")
+        JQ.OffMessage(KEY)
         return
     end
     local cmd, arg = (msg or ""):lower():match("^%s*(%S*)%s*(.-)%s*$")
     if cmd == "add" or cmd == "addcur" then
         local id = tonumber(arg) or tonumber(arg:match("item:(%d+)") or arg:match("currency:(%d+)") or "")
         if not id then
-            JQ.Print("give an ID, like /jhandin add 12345.")
+            JQ.Print("Give an ID, like /jhandin add 12345.")
             return
         end
         ShowWindow(true)
@@ -1138,6 +1197,6 @@ SlashCmdList.JASEQOLHANDIN = function(msg)
     elseif cmd == "" then
         ShowWindow(not (main and main:IsShown()))
     else
-        JQ.Print("/jhandin shows or hides the window. /jhandin add <item ID>, /jhandin addcur <currency ID>.")
+        JQ.Print("/jhandin shows or hides the panel. /jhandin add <item ID>, /jhandin addcur <currency ID>.")
     end
 end

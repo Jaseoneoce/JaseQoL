@@ -2,6 +2,34 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.23.0 - 2026-12-08
+
+### New
+- **Today page** (`/jt`) - the JaseTools window now opens on "Today on <character>": one list of what to do now, each line with its button. Price freshness, the job another character is waiting on, your plan's next step, what to post, relist, make, buy, sell and flip, which character to log in on next, crates and quest items, gear runs and hand-ins.
+- **Sell plan for materials** - after a full scan, Market > Sell lists the materials worth selling now and posts them one click at a time. Prices match the lowest listing and never go under it.
+- **Today's market plan** - Market > Today and one chat line at login: the day's best moves, with a flip budget (10g / 50g / 200g / no limit) showing outlay and expected return. Vendor flips work both ways: buy at auction to vendor, and buy from a vendor to post.
+- **Measured selling speed** - JaseTools keeps the listed count at each of your scans, so "how fast it sells" is measured between scans a few hours apart instead of guessed from daily falls (which count expired listings). Scan two or three times a day. Rows carry a confidence tag: proven, measured selling, seen leaving or guess, with a sortable **Sure** column.
+- **Relist expired auctions** from the Today page, one click each.
+- **Do next** button on the Plans page, **Send to all** at the mailbox, a **Worth** column and right-click "send some" in Alt Inventory.
+- **Wishlist** - a rating menu on picks, Undo remove, a compact dungeon tracker, pick counts beside each dungeon in the Journal and a "My picks" filter.
+- **Help page** with every slash command and **Reset panel positions**. New commands: `/jt`, `/jplan`, `/jq help`.
+
+### Changed
+- **Menu follows the daily loop** - Today, then Gold (Market, Professions), Alts (Plans, Send mats, Inventory), Gear, Panels, JaseTools. "Requests" is now **Plans** everywhere, "Mats" is **Materials**.
+- **One login chat line** instead of several, and the Plans page no longer opens by itself at login, the bank or the mailbox.
+- **Every list heading sorts on click** (click again to reverse, a third time for the default order), with the same colours, money text and wording across pages.
+- **Deposits are read from the game** at the auction house instead of estimated, listing lengths are the real 2 / 8 / 24 hours, and post buttons name a listing length where you have sold the item three or more times.
+- **Professions window** fits small screens, remembers the craft count per recipe and can hide the gold columns.
+- **Settings** are grouped like the menu, with short descriptions, Open buttons and what each switch needs.
+
+### Fixed
+- **Vendor flip prices were wrong** - they used what a vendor charges, not what a vendor pays. White weapons and armour nobody buys are left out.
+- **Sales of stackable items were booked at 1c each**, and some sales were dated wrongly. The first login repairs the ledger's history once.
+- **A reload during a scan counted as a fresh scan.**
+- **Fill crate button stayed on screen** after the JaseTools window was closed (it could end up over the map).
+- **Plans said to smelt Dark Iron** on characters that never learned it. It is only a make step for a character whose Smelting window has shown the recipe.
+- **Switched-off tweaks did a few things anyway** - 14 cases fixed. Nothing is saved under "Unknown" or "?" in the first seconds of a login.
+
 ## v1.22.0 - 2026-12-07
 
 ### New

@@ -22,7 +22,8 @@ local KEY = "bankMail"
 JQ.AddModule({
     key = KEY,
     label = "Send mats to bank alts",
-    description = "Assign materials to professions, then send them from the mailbox to the alt with that profession in one click. /jmats sets it up. Needs Alt tracking.",
+    description = "At the mailbox, send materials to the alt with that profession in one click (/jmats). Needs Alt tracking.",
+    longDescription = "Assign materials to professions, then send them from the mailbox to the alt with that profession in one click. /jmats sets it up. Needs Alt tracking.",
     default = true,
 })
 
@@ -76,7 +77,7 @@ local function WhoSummary(cat)
         end
     end
     if #names == 0 then return nil, 0 end
-    return names[1] .. (#names > 1 and ("|cff9e9ea8 +" .. (#names - 1) .. "|r") or ""), #names
+    return names[1] .. (#names > 1 and ("|cff" .. UI.MUTED_HEX .. " +" .. (#names - 1) .. "|r") or ""), #names
 end
 
 local function AltCategories(alt)
@@ -211,10 +212,29 @@ local function AnyAttached()
     return false
 end
 
-local function Finish(msg)
+-- Send to all: every alt with something in your bags, one after another.
+local all          -- { list = { alt, ... }, at = the one being sent to, done = how many got mail }
+local NextAll      -- forward
+
+-- A plan open on the Plans tab: where to go once the mail here is done.
+local function NextLogin()
+    local R = JQ.Requests
+    local ok, text = pcall(function() return R and R.NextLogin and R.NextLogin() end)
+    return ok and type(text) == "string" and (" Next: " .. text .. ".") or ""
+end
+
+-- ok: the send went through (Send to all goes on to the next alt).
+local function Finish(msg, ok)
     if job and job.to and next(job.sent) then Alts.AddMail(job.to, job.sent) end
     job = nil
-    Status(msg)
+    if all and ok then
+        Status(msg, true)
+        -- (starting = NextAll is calling: it goes on by itself)
+        if not all.starting then C_Timer.After(0.6, function() NextAll() end) end
+    else
+        all = nil
+        Status(msg .. (ok and NextLogin() or ""))
+    end
     if panel then panel:Refresh() end
 end
 
@@ -246,7 +266,7 @@ function SendNext()
         end
     end
     if attached == 0 then
-        return Finish(job.mails > 0 and ("Done: " .. job.mails .. " mail(s) sent to " .. Alts.Display(job.to)) or "Nothing left to send.")
+        return Finish(job.mails > 0 and ("Done here: " .. job.mails .. " mail(s) sent to " .. Alts.Display(job.to) .. ".") or "Nothing left to send.", true)
     end
     local price = GetSendMailPrice and GetSendMailPrice() or 0
     if price > GetMoney() then
@@ -256,7 +276,8 @@ function SendNext()
     job.batch = batch
     job.mails = job.mails + 1
     local cats = table.concat(AltCategories(job.to), ", ")
-    Status(("Sending mail %d to %s..."):format(job.mails, Alts.Display(job.to)), true)
+    Status(("%sSending mail %d to %s..."):format(all and ("Alt %d of %d. "):format(all.at, #all.list) or "",
+        job.mails, Alts.Display(job.to)), true)
     -- (no body text: a mail with a body stays in the inbox after its items are taken)
     -- (the name and subject also go on the page: if the game refuses the send,
     -- the mail is ready and one press of Send finishes it)
@@ -291,6 +312,72 @@ local function StartSend(alt)
     end
     job = { to = alt, queue = queue, sent = {}, mails = 0 }
     SendNext()
+end
+
+-- The alts with something in your bags for them, in the panel's order.
+local function AltsWithMats()
+    local out = {}
+    for _, e in ipairs(Alts.List(true)) do
+        if e.name ~= Alts.MyName() then
+            local stacks = StacksFor(e.name)
+            if #stacks > 0 then out[#out + 1] = { name = e.name, display = e.display, stacks = #stacks } end
+        end
+    end
+    return out
+end
+
+function NextAll()
+    if not all or job then return end
+    if not (MailFrame and MailFrame:IsShown()) then
+        all = nil
+        Status("Mailbox closed: stopped.")
+        if panel then panel:Refresh() end
+        return
+    end
+    while all do
+        all.at = all.at + 1
+        local alt = all.list[all.at]
+        if not alt then
+            local n = all.done
+            all = nil
+            Status(("Done here: mail sent to %d alt%s.%s"):format(n, n == 1 and "" or "s", NextLogin()))
+            break
+        end
+        db.lastAlt = alt
+        all.starting = true
+        local ok = JQ.Try("send mats: send to all", StartSend, alt)
+        if not all then break end   -- (stopped, or the send failed outright)
+        all.starting = nil
+        if not ok then all = nil; break end
+        if job then all.done = all.done + 1; break end
+        -- nothing went (nothing left for this one, or its full name isn't known): the next alt
+    end
+    if panel then panel:Refresh() end
+end
+
+local function StartAll()
+    if job or all then return end
+    if not (MailFrame and MailFrame:IsShown()) then return end
+    if InCombatLockdown() then Status("Not in combat.") return end
+    OpenSendTab()
+    if AnyAttached() then
+        Status("Clear the attachments already on the Send Mail page first.")
+        return
+    end
+    local list = {}
+    for _, e in ipairs(AltsWithMats()) do list[#list + 1] = e.name end
+    if #list == 0 then Status("Nothing in your bags for any alt.") return end
+    all = { list = list, at = 0, done = 0 }
+    NextAll()
+end
+
+-- Stop: the mail on its way is the last one.
+local function StopAll()
+    if not all then return end
+    all = nil
+    if job then job.queue = {} end
+    Status("Stopping: the mail being sent now is the last.", true)
+    if panel then panel:Refresh() end
 end
 
 local ev = CreateFrame("Frame")
@@ -386,11 +473,13 @@ local function BuildPanel()
 
     panel.listHead = UI.Text(panel, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
     panel.listHead:SetPoint("TOPLEFT", panel.altArea, "BOTTOMLEFT", 2, -10)
+    panel.listHead:SetPoint("RIGHT", panel, "RIGHT", -10, 0)
+    panel.listHead:SetWordWrap(true)   -- (the hints are longer than the panel is wide)
 
     local box = UI.Panel(panel)
     box:SetPoint("TOPLEFT", panel.listHead, "BOTTOMLEFT", -2, -4)
     box:SetPoint("RIGHT", -8, 0)
-    box:SetPoint("BOTTOM", 0, 90)
+    box:SetPoint("BOTTOM", 0, 102)
     panel.list = UI.List(box, 24, function(L)
         local row = CreateFrame("Button", nil, L)
         UI.Fill(row, 1, 1, 1, 0.08, "HIGHLIGHT")
@@ -413,28 +502,64 @@ local function BuildPanel()
         local name, q = UI.ItemNameQuality(d.id)
         row.name:SetText(name)
         row.name:SetTextColor(UI.QualityColor(q))
-        row.count:SetText(d.count .. (d.stacks > 1 and ("  |cff9e9ea8(" .. d.stacks .. ")|r") or ""))
+        row.count:SetText(d.count .. (d.stacks > 1 and ("  |cff" .. UI.MUTED_HEX .. "(" .. d.stacks .. ")|r") or ""))
     end)
     panel.list:SetPoint("TOPLEFT", 3, -3)
     panel.list:SetPoint("BOTTOMRIGHT", -3, 3)
 
     panel.summary = UI.Text(panel, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
-    panel.summary:SetPoint("BOTTOMLEFT", 10, 68)
+    panel.summary:SetPoint("BOTTOMLEFT", 10, 82)
     panel.summary:SetPoint("RIGHT", -10, 0)
 
     panel.send = UI.Button(panel, "Send mats", 120, 26)
-    panel.send:SetPoint("BOTTOM", 0, 36)
+    panel.send:SetPoint("BOTTOMLEFT", 10, 50)
+    -- every alt in turn, without picking each one
+    panel.sendAll = UI.Button(panel, "Send to all", 120, 26)
+    panel.sendAll:SetPoint("BOTTOMRIGHT", -10, 50)
+    panel.sendAll:SetScript("OnClick", function()
+        if all then StopAll() else StartAll() end
+    end)
+    panel.sendAll:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        if all then
+            GameTooltip:SetText("Stop", 1, 1, 1)
+            GameTooltip:AddLine("Stops after the mail being sent now.", 0.85, 0.85, 0.88, true)
+        else
+            GameTooltip:SetText("Send to all", 1, 1, 1)
+            local list = AltsWithMats()
+            if #list == 0 then
+                GameTooltip:AddLine("Nothing in your bags is assigned to any alt (Setup assigns materials).", 0.85, 0.85, 0.88, true)
+            else
+                GameTooltip:AddLine("Mails every alt its materials, one alt after another:", 0.85, 0.85, 0.88, true)
+                for _, e in ipairs(list) do
+                    GameTooltip:AddDoubleLine(e.display, e.stacks .. (e.stacks == 1 and " stack" or " stacks"), 1, 1, 1, 0.62, 0.62, 0.66)
+                end
+            end
+        end
+        GameTooltip:Show()
+    end)
+    panel.sendAll:SetScript("OnLeave", UI.HideTip)
+    panel.send:SetScript("OnEnter", function(self)
+        if self:IsEnabled() then return end
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText("Send mats", 1, 1, 1)
+        GameTooltip:AddLine((job and "Sending now: wait for it to finish.")
+            or (db.lastAlt and "Nothing in your bags is assigned to this alt (Setup assigns materials).")
+            or "Pick an alt above first.", 0.85, 0.85, 0.88, true)
+        GameTooltip:Show()
+    end)
+    panel.send:SetScript("OnLeave", UI.HideTip)
     panel.send:SetScript("OnClick", function()
         if db.lastAlt then StartSend(db.lastAlt) end
     end)
 
     panel.status = UI.Text(panel, 11, 1, 0.82, 0.2)
-    panel.status:SetPoint("TOPLEFT", panel.send, "BOTTOMLEFT", -70, -3)
+    panel.status:SetPoint("TOPLEFT", panel, "BOTTOMLEFT", 8, 47)
     panel.status:SetPoint("BOTTOMRIGHT", -8, 2)
     panel.status:SetJustifyH("CENTER")
     panel.status:SetJustifyV("TOP")
     panel.status:SetWordWrap(true)
-    if panel.status.SetMaxLines then panel.status:SetMaxLines(2) end
+    if panel.status.SetMaxLines then panel.status:SetMaxLines(3) end
 
     function panel:Refresh()
         if not self:IsShown() then return end
@@ -443,36 +568,60 @@ local function BuildPanel()
         for _, e in ipairs(Alts.List(true)) do
             if e.name ~= Alts.MyName() then alts[#alts + 1] = e end
         end
-        -- alt buttons, two per row
+        -- alt buttons, two per row. With many alts they go down to one line
+        -- each (what an alt gets is in its tooltip) and the panel grows, so
+        -- the item list and the Send button always keep their room.
         for _, b in ipairs(self.altButtons) do b:Hide() end
         local w = (self.altArea:GetWidth() - 6) / 2
+        local compact = #alts > 8
+        local bh, pitch = compact and 22 or 36, compact and 26 or 40
         for i, e in ipairs(alts) do
             local b = self.altButtons[i]
             if not b then
-                b = UI.Button(self.altArea, "", w, 34)
-                b.sub = UI.Text(b, 9, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "CENTER")
-                b.text:ClearAllPoints()
-                b.text:SetPoint("TOPLEFT", 4, -4); b.text:SetPoint("TOPRIGHT", -4, -4)
+                b = UI.Button(self.altArea, "", w, bh)
+                b.sub = UI.Text(b, 10, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "CENTER")
                 b.sub:SetPoint("BOTTOMLEFT", 4, 4); b.sub:SetPoint("BOTTOMRIGHT", -4, 4)
                 b:SetScript("OnClick", function(self2)
                     db.lastAlt = self2.alt
                     panel.status:SetText("")
                     panel:Refresh()
                 end)
+                b:SetScript("OnEnter", function(self2)
+                    GameTooltip:SetOwner(self2, "ANCHOR_RIGHT")
+                    GameTooltip:SetText(Alts.Display(self2.alt), 1, 1, 1)
+                    local cats = AltCategories(self2.alt)
+                    GameTooltip:AddLine(#cats > 0 and ("Gets: " .. table.concat(cats, ", "))
+                        or "Nothing assigned yet: press Setup.", 0.85, 0.85, 0.88, true)
+                    GameTooltip:Show()
+                end)
+                b:SetScript("OnLeave", UI.HideTip)
                 self.altButtons[i] = b
             end
             b.alt = e.name
-            b:SetSize(w, 34)
+            b:SetSize(w, bh)
             b:ClearAllPoints()
             local col, rowI = (i - 1) % 2, math.floor((i - 1) / 2)
-            b:SetPoint("TOPLEFT", col * (w + 6), -rowI * 38)
+            b:SetPoint("TOPLEFT", col * (w + 6), -rowI * pitch)
+            b.text:ClearAllPoints()
+            if compact then
+                b.text:SetPoint("LEFT", 4, 0); b.text:SetPoint("RIGHT", -4, 0)
+            else
+                b.text:SetPoint("TOPLEFT", 4, -4); b.text:SetPoint("TOPRIGHT", -4, -4)
+            end
             b.text:SetText(("|cff%s%s|r"):format(UI.ClassHex(e.data.class), e.display))
             local cats = AltCategories(e.name)
-            b.sub:SetText(#cats > 0 and table.concat(cats, ", ") or "|cffff7070nothing assigned|r")
+            b.sub:SetText(#cats > 0 and table.concat(cats, ", ") or "|cff" .. UI.BAD .. "nothing assigned|r")
+            b.sub:SetShown(not compact)
             b:SetOn(db.lastAlt == e.name)
             b:Show()
         end
-        self.altArea:SetHeight(math.max(1, math.ceil(#alts / 2)) * 38)
+        local altH = math.max(1, math.ceil(#alts / 2)) * pitch
+        self.altArea:SetHeight(altH)
+        self:SetHeight(442 + math.max(0, altH - 120))
+        -- Send to all (Stop while it runs)
+        self.sendAll.text:SetText(all and "Stop" or "Send to all")
+        self.sendAll:SetOn(all ~= nil)
+        self.sendAll:SetEnabledLook(all ~= nil or (not job and #AltsWithMats() > 0))
 
         if #alts == 0 then
             self.listHead:SetText("Log in on your alts once so JaseTools knows them.")
@@ -511,7 +660,7 @@ local function BuildPanel()
         self.summary:SetText((#stacks == 0 and "Nothing in your bags for them right now."
             or (#stacks .. " stacks  •  " .. mails .. " mail" .. (mails > 1 and "s" or "")))
             .. (nKept > 0 and ("  •  |cffffd25a%d kept for quests|r"):format(nKept) or ""))
-        self.send:SetEnabledLook(#stacks > 0 and not job)
+        self.send:SetEnabledLook(#stacks > 0 and not job and not all)
     end
 
     panel:SetScript("OnShow", function(self) self:Refresh() end)
@@ -529,10 +678,7 @@ end
 local setup
 
 local function BuildSetup()
-    db.setupWin = db.setupWin or {}
-    -- the profession list grew a "who gets it" column: widen an older saved size
-    if db.setupWin.w and db.setupWin.w < 960 then db.setupWin.w = 960 end
-    setup = JQ.Hub.Page("mats", "JaseQoLMatsSetup", "Send mats: setup")
+    setup = JQ.Hub.Page("mats", "JaseQoLMatsSetup", "Send mats")
     setup.cat = Alts.PROFESSIONS[1]
 
     -- The "who gets it" dropdown: one shared list of your characters with a
@@ -610,13 +756,25 @@ local function BuildSetup()
     local left = UI.Panel(setup)
     left:SetPoint("TOPLEFT", 10, -32)
     left:SetPoint("BOTTOMLEFT", 10, 10)
-    left:SetWidth(330)
-    local colHead = UI.Text(left, 10, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
-    colHead:SetPoint("TOPLEFT", 10, -8)
-    colHead:SetText("Profession")
-    local colWho = UI.Text(left, 10, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
-    colWho:SetPoint("TOPLEFT", 172, -8)
-    colWho:SetText("Who gets it (click to change)")
+    left:SetWidth(310)
+    -- the headings sort the list: click one, again to reverse, a third time
+    -- for the usual order (professions in the game's order)
+    db.setupSort = db.setupSort or {}
+    setup.heads = {}
+    local function Sorted()
+        for _, h in ipairs(setup.heads) do h:Update() end
+        setup:Refresh()
+    end
+    local colHead = UI.SortHeading(left, "Profession", "name", db.setupSort, Sorted)
+    colHead:SetPoint("TOPLEFT", 12, -6)
+    colHead:SetWidth(90)
+    local colCount = UI.SortHeading(left, "Items", "n", db.setupSort, Sorted, "RIGHT")
+    colCount:SetPoint("TOPRIGHT", left, "TOPLEFT", 162, -6)
+    colCount:SetWidth(52)
+    local colWho = UI.SortHeading(left, "Who gets it", "who", db.setupSort, Sorted)
+    colWho:SetPoint("TOPLEFT", 172, -6)
+    colWho:SetWidth(110)
+    setup.heads = { colHead, colCount, colWho }
     setup.cats = UI.List(left, 30, function(L)
         local row = CreateFrame("Button", nil, L)
         UI.Fill(row, 1, 1, 1, 0.08, "HIGHLIGHT")
@@ -668,7 +826,7 @@ local function BuildSetup()
         row.name:SetText(d.cat)
         row.count:SetText(d.n > 0 and d.n or "")
         local who = WhoSummary(d.cat)
-        row.who.text:SetText(who or "|cffff7070nobody|r")
+        row.who.text:SetText(who or "|cff" .. UI.BAD .. "nobody|r")
     end)
     setup.cats:SetPoint("TOPLEFT", 2, -24)
     setup.cats:SetPoint("BOTTOMRIGHT", -2, 2)
@@ -800,7 +958,7 @@ local function BuildSetup()
             row.name:ClearAllPoints()
             row.name:SetPoint("LEFT", 6, 0)
             row.name:SetPoint("RIGHT", row.add, "LEFT", -6, 0)
-            row.name:SetText(("|cff%s%s|r  |cff9e9ea8(%d)|r"):format(UI.AccentHex(), d.text, #d.ids))
+            row.name:SetText(("|cff%s%s|r  |cff" .. UI.MUTED_HEX .. "(%d)|r"):format(UI.AccentHex(), d.text, #d.ids))
             row.add.text:SetText("+ all")
         else
             row.itemID = d.id
@@ -811,7 +969,7 @@ local function BuildSetup()
             row.name:SetPoint("RIGHT", row.add, "LEFT", -6, 0)
             local name, q = UI.ItemNameQuality(d.id)
             row.name:SetText(name .. (d.assigned and "  |TInterface\\RaidFrame\\ReadyCheck-Ready:12|t" or "")
-                .. (d.elsewhere and ("  |cff9e9ea8(" .. d.elsewhere .. ")|r") or ""))
+                .. (d.elsewhere and ("  |cff" .. UI.MUTED_HEX .. "(" .. d.elsewhere .. ")|r") or ""))
             row.name:SetTextColor(UI.QualityColor(q))
             row.add.text:SetText("+")
         end
@@ -829,7 +987,14 @@ local function BuildSetup()
             for c in pairs(cats) do counts[c] = (counts[c] or 0) + 1 end
         end
         local catItems = {}
-        for _, c in ipairs(Categories()) do catItems[#catItems + 1] = { cat = c, n = counts[c] or 0 } end
+        for _, c in ipairs(Categories()) do
+            catItems[#catItems + 1] = { cat = c, n = counts[c] or 0, who = WhoSummary(c) or "~" }   -- ("~": nobody sorts last)
+        end
+        UI.SortBy(catItems, db.setupSort, function(it, key)
+            if key == "n" then return it.n end
+            if key == "who" then return (it.who:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
+            return it.cat
+        end)
         self.cats:SetItems(catItems, true)
 
         -- assigned to this category
@@ -838,7 +1003,7 @@ local function BuildSetup()
             if cats[cat] then assigned[#assigned + 1] = { id = id } end
         end
         table.sort(assigned, function(a, b) return UI.ItemNameQuality(a.id) < UI.ItemNameQuality(b.id) end)
-        self.midHead:SetText(cat .. "  |cff9e9ea8" .. #assigned .. " items|r")
+        self.midHead:SetText(cat .. "  |cff" .. UI.MUTED_HEX .. "" .. #assigned .. " items|r")
         self.boeBtn:SetOn(BoEGearOn(cat))
         self.boeBtn.text:SetText(BoEGearOn(cat) and "All BoE gear: on" or "All BoE gear: off")
         self.recipeBtn:SetShown(HAS_RECIPES[cat] or false)
@@ -918,7 +1083,7 @@ JQ.byKey[KEY].onLoad = function(enabled)
 
     SLASH_JASEQOLMATS1 = "/jmats"
     SlashCmdList.JASEQOLMATS = function()
-        if not JQ.IsEnabled(KEY) then JQ.Print("Send mats is off (/jq bankMail).") return end
+        if not JQ.IsEnabled(KEY) then JQ.OffMessage(KEY) return end
         OpenSetup()
     end
 

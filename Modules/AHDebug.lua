@@ -20,7 +20,8 @@ local KEY = "ahDebug"
 JQ.AddModule({
     key = KEY,
     label = "Auction house debug log",
-    description = "Records what happens at the auction house (every call, which addon made it, the server's replies, errors and blocked actions) to find out why posting times out. /jahlog shows the latest lines, /jahlog mark <note> adds a note. The log is saved when you log out or /reload.",
+    description = "Records what the auction house does, to find out why posting times out (/jahlog).",
+    longDescription = "Records what happens at the auction house (every call, which addon made it, the server's replies, errors and blocked actions) to find out why posting times out. /jahlog shows the latest lines, /jahlog mark <note> adds a note. The log is saved when you log out or /reload.",
     default = false,
 })
 
@@ -155,7 +156,7 @@ local function Hook(tbl, name, label)
                 if pending[mine] then
                     pending[mine] = nil
                     Add(("!! NO REPLY %ds after %s"):format(REPLY_WAIT, label))
-                    JQ.Print(("AH debug: no reply from the server %ds after %s. Logged. Type /jahlog mark <what you saw>."):format(REPLY_WAIT, label))
+                    JQ.Print(("The auction house gave no reply %ds after %s (logged; type /jahlog mark <what you saw>)."):format(REPLY_WAIT, label))
                 end
             end)
         end
@@ -292,18 +293,18 @@ SlashCmdList.JASEQOLAHLOG = function(msg)
         return
     end
     if not On() then
-        JQ.Print("Auction house debug log is off. Type /jahlog on to start it.")
+        JQ.Print("The auction house debug log is switched off (/jahlog on starts it).")
         return
     end
     if cmd == "clear" then
         JaseQoLDB.ahDebug = nil; last = nil
-        JQ.Print("AH debug log cleared.")
+        JQ.Print("Auction house debug log cleared.")
     elseif cmd == "mark" then
         Add("## MARK: " .. (rest ~= "" and rest or "(no note)"))
         JQ.Print("Marked. /reload or log out to save the log.")
     else
         local log = DB().log
-        JQ.Print(("AH debug log: %d lines (saved at logout or /reload). Latest:"):format(#log))
+        JQ.Print(("Auction house debug log, %d lines (saved at logout or /reload), the latest:"):format(#log))
         for i = math.max(1, #log - 24), #log do JQ.Print(log[i]) end
     end
 end

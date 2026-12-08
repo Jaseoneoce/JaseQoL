@@ -18,13 +18,15 @@ local KEY, TIP_KEY = "altTracker", "altTooltip"
 JQ.AddModule({
     key = KEY,
     label = "Alt tracking",
-    description = "Remembers each character's professions and what's in their bags, bank and mailbox, for the alt inventory window, tooltips and Send mats. Bank and mail are read when you open them on that character.",
+    description = "Remembers each character's professions, bags, bank and mail (bank and mail when you open them).",
+    longDescription = "Remembers each character's professions and what's in their bags, bank and mailbox, for the Inventory page, tooltips and Send mats. Bank and mail are read when you open them on that character.",
     default = true,
 })
 JQ.AddModule({
     key = TIP_KEY,
     label = "Alt counts on item tooltips",
-    description = "Item tooltips list which of your characters on this realm have the item and how many (bags, bank, mail). Needs Alt tracking.",
+    description = "Item tooltips list which of your characters have the item and how many. Needs Alt tracking.",
+    longDescription = "Item tooltips list which of your characters on this realm have the item and how many (bags, bank, mail). Needs Alt tracking.",
     default = true,
 })
 
@@ -576,13 +578,13 @@ local function AddLines(tt, data)
             if k > 0 then parts[#parts + 1] = "bank " .. k end
             if m > 0 then parts[#parts + 1] = "mail " .. m end
             lines[#lines + 1] = { ("|cff%s%s|r"):format(JQ.UI.ClassHex(e.data.class), e.display),
-                n .. "  |cff9e9ea8(" .. table.concat(parts, ", ") .. ")|r" }
+                n .. "  |cff" .. JQ.UI.MUTED_HEX .. "(" .. table.concat(parts, ", ") .. ")|r" }
         end
     end
     if #lines == 0 then return end
     tt:AddLine(" ")
     for _, l in ipairs(lines) do tt:AddDoubleLine(l[1], l[2], 1, 1, 1, 1, 1, 1) end
-    if #lines > 1 then tt:AddDoubleLine("|cff9e9ea8Total|r", total, 1, 1, 1, 1, 1, 1) end
+    if #lines > 1 then tt:AddDoubleLine("|cff" .. JQ.UI.MUTED_HEX .. "Total|r", total, 1, 1, 1, 1, 1, 1) end
     tt:Show()
 end
 

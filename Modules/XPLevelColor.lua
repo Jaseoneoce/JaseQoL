@@ -25,7 +25,8 @@ local KEY = "xpLevelColor"
 JQ.AddModule({
     key = KEY,
     label = "XP Level Colour",
-    description = "Colours unit frame and nameplate level text by whether the mob gives XP: red, orange, yellow, green, grey (grey = no XP). Needs EllesmereUI's \"Level Text: Difficulty Color\" option on.",
+    description = "Colours a mob's level by whether it gives XP (grey = none). Needs EllesmereUI.",
+    longDescription = "Colours unit frame and nameplate level text by whether the mob gives XP: red, orange, yellow, green, grey (grey = no XP). Needs EllesmereUI's \"Level Text: Difficulty Color\" option on.",
     default = true,
 })
 

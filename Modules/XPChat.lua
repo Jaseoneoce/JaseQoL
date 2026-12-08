@@ -15,20 +15,23 @@ local KEY = "xpChat"
 JQ.AddModule({
     key = KEY,
     label = "Experience in chat",
-    description = "Prints a chat line for every bit of experience you gain: how much, from which mob or quest, and how much was normal, rested bonus (blue) and XP buffs like Well Fed or Well-Rested (green, worked out from their percentages). WoW Forever otherwise only shows kill XP as floating text.",
+    description = "A chat line for every XP gain: how much, from what, and the rested and buff share.",
+    longDescription = "Prints a chat line for every bit of experience you gain: how much, from which mob or quest, and how much was normal, rested bonus (blue) and XP buffs like Well Fed or Well-Rested (green, worked out from their percentages). WoW Forever otherwise only shows kill XP as floating text.",
     default = true,
 })
 local MISS_FOOD, MISS_WR, BREAKDOWN = "xpMissedFood", "xpMissedRested", "xpBreakdown"
 JQ.AddModule({
     key = BREAKDOWN,
     label = "XP breakdown",
-    description = "On the XP chat line, splits the XP into normal, rested (blue) and XP buffs (green). Off: just the XP and the mob or quest.",
+    description = "Splits the XP chat line into normal, rested (blue) and XP buffs (green).",
+    longDescription = "On the XP chat line, splits the XP into normal, rested (blue) and XP buffs (green). Off: just the XP and the mob or quest.",
     default = true,
 })
 JQ.AddModule({
     key = MISS_WR,
     label = "Missed XP: Well-Rested",
-    description = "On the XP chat line, says in red how much XP you missed by not having Well-Rested (sleeping bag) at 3 stacks, on kills and quests.",
+    description = "Shows in red the XP you missed by not having Well-Rested at 3 stacks.",
+    longDescription = "On the XP chat line, says in red how much XP you missed by not having Well-Rested (sleeping bag) at 3 stacks, on kills and quests.",
     default = true,
 })
 JQ.AddModule({
@@ -236,7 +239,7 @@ local function OnXP()
         local split = { Num(base) .. " normal" }
         if restedBonus > 0 then split[#split + 1] = "|cff4fa8ff" .. Num(restedBonus) .. " rested|r" end
         for _, b in ipairs(buffs) do
-            split[#split + 1] = "|cff59d959" .. Num(b.xp) .. " " .. b.name .. "|r"
+            split[#split + 1] = "|cff" .. JQ.UI.GOOD .. "" .. Num(b.xp) .. " " .. b.name .. "|r"
         end
         parts[#parts + 1] = table.concat(split, " + ")
     end
@@ -250,8 +253,8 @@ local function OnXP()
             total, pct = total + m.xp, pct + m.pct
             why[#why + 1] = m.what .. " " .. m.pct .. "%: " .. Num(m.xp)
         end
-        line = line .. " |cffff5050missed " .. Num(total) .. " (" .. pct .. "%)|r"
-            .. " |cffffb070(" .. table.concat(why, ", ") .. ")|r"
+        line = line .. " |cff" .. JQ.UI.BAD .. "missed " .. Num(total) .. " (" .. pct .. "%)|r"
+            .. " |cff" .. JQ.UI.WARN .. "(" .. table.concat(why, ", ") .. ")|r"
     end
     JQ.Print(line)
 end

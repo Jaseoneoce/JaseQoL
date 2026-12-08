@@ -3345,7 +3345,7 @@ Mining	Rock Garden	279948	1	115	0	2838:2,2772:1,2842:1
 Mining	Smelt Azerothium	249726	1	250	1	249426:2,3857:1
 Mining	Smelt Bronze	2841	2	40	1	2840:1,3576:1
 Mining	Smelt Copper	2840	1	1	1	2770:1
-Mining	Smelt Dark Iron	11371	1	205	1	11370:8
+Mining	Smelt Dark Iron	11371	1	230	0	11370:8
 Mining	Smelt Elementium	17771	1	285	1	18562:1,12360:10,17010:1,18567:3
 Mining	Smelt Gold	3577	1	145	1	2776:1
 Mining	Smelt Heavy Thorium	251291	1	275	1	248815:1

@@ -24,12 +24,15 @@ local KEY = "wishlist"
 JQ.AddModule({
     key = KEY,
     label = "Loot wishlist",
-    description = "A wishlist of the gear you want per slot and spec, each pick rated BIS, Great, Good or Option. /jwish opens its window: search every item, or paste a whole Wowhead best-in-slot guide. When a wishlist item drops you get an alert that says whether to roll Need. Needs no other addon; with the Dungeon Journal you can also right-click its loot to add it.",
+    description = "The gear you want per slot and spec, rated; a drop alert says whether to roll Need. /jwish",
     default = true,
 })
 
-local W = {}
+local W = JQ.Wishlist or {}
 JQ.Wishlist = W
+local UI = JQ.UI or {}
+-- (the shared colours and money text; set here too in case UI.lua is an older one)
+UI.GOOD, UI.BAD, UI.WARN = UI.GOOD or "59d959", UI.BAD or "ff7070", UI.WARN or "ffb040"
 
 W.SLOTS = { "Head", "Neck", "Shoulder", "Back", "Chest", "Wrist", "Hands", "Waist", "Legs", "Feet",
     "Finger", "Trinket", "Weapon", "Off hand", "Ranged", "Other" }
@@ -61,8 +64,11 @@ local function CharKey()
     if type(name) ~= "string" or name == "" then
         local n = UnitName and UnitName("player")
         local r = GetRealmName and GetRealmName()
-        if type(n) == "string" and not Secret(n) and n ~= "" then
-            name = n .. ((type(r) == "string" and not Secret(r)) and ("-" .. r) or "")
+        -- (in the first seconds of a login the game answers "Unknown" and a blank realm:
+        -- neither is a name to file anything under)
+        if type(n) == "string" and not Secret(n) and n ~= "" and n ~= UNKNOWNOBJECT and n ~= "Unknown"
+            and type(r) == "string" and not Secret(r) and r ~= "" then
+            name = n .. "-" .. r
         end
     end
     return (type(name) == "string" and name ~= "") and name or "?"
@@ -177,11 +183,12 @@ function W.Recipe(id)
     return recipes[id]
 end
 
+-- Money as text ("12g 05s 00c"): JaseTools' one way of writing it (UI.Money).
 local function Coins(c)
     c = math.floor(c + 0.5)
-    if GetMoneyString then
-        local ok, s = pcall(GetMoneyString, c, true)
-        if ok and s then return s end
+    if UI.Money then
+        local ok, s = pcall(UI.Money, c)
+        if ok and type(s) == "string" then return s end
     end
     local g, s, cc = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
     return (g > 0 and (g .. "g ") or "") .. ((g > 0 or s > 0) and (s .. "s ") or "") .. cc .. "c"
@@ -237,9 +244,9 @@ function W.CraftTip(tip, id)
         local left = ("%dx %s"):format(m.n, m.name)
         local right
         if m.need == 0 then
-            right = "|cff59d959have it|r"
+            right = "|cff" .. UI.GOOD .. "have it|r"
         else
-            right = m.cost and (Coins(m.cost) .. (m.short and " |cffffd233(few listed)|r" or "")) or "|cff9e9ea8no price|r"
+            right = m.cost and (Coins(m.cost) .. (m.short and " |cff" .. UI.WARN .. "(few listed)|r" or "")) or "|cff9e9ea8no price|r"
             if m.have > 0 then right = ("|cff9e9ea8have %d|r  "):format(m.have) .. right end
         end
         tip:AddDoubleLine(left, right, r, g, b, 1, 1, 1)
@@ -255,6 +262,10 @@ function W.CraftTip(tip, id)
     return true
 end
 
+-- A slot's list is kept in rating order (BIS, Great, Good, Option, then picks
+-- with no rating); picks with the same rating keep the order you gave them.
+local SortSlot   -- (below, with the ratings)
+
 -- This character's record: { spec = the one picked, specs = { [spec] = { [slot] = { entry, ... } } } }
 local function Char()
     JaseQoLDB.wishlist = JaseQoLDB.wishlist or {}
@@ -262,6 +273,8 @@ local function Char()
     db.chars = db.chars or {}
     local key = CharKey()
     local c = db.chars[key]
+    -- (no name yet: an empty list for now, not one saved under "?")
+    if not c and key == "?" then return { specs = {} } end
     if not c then c = { specs = {} }; db.chars[key] = c end
     if (db.tidied or 0) < 2 then
         -- sources imported before doubled words and the item's own name were taken out
@@ -288,6 +301,27 @@ local function Char()
                 end
                 if picks == 0 then db.chars[k] = nil end
             end
+        end
+    end
+    if (db.tidied or 0) < 4 then
+        -- lists from before a slot was kept in rating order
+        db.tidied = 4
+        for _, ch in pairs(db.chars) do
+            -- (how many picks go under a better-rated one: that character is told once, at login)
+            local dropped = 0
+            for _, lists in pairs(type(ch) == "table" and ch.specs or {}) do
+                for _, list in pairs(lists) do
+                    if type(list) == "table" then
+                        for i, e in ipairs(list) do
+                            for k = i + 1, #list do
+                                if W.TierOrder(list[k]) < W.TierOrder(e) then dropped = dropped + 1; break end
+                            end
+                        end
+                        SortSlot(list)
+                    end
+                end
+            end
+            if type(ch) == "table" and dropped > 0 then ch.resorted = dropped end
         end
     end
     if not c.specs then
@@ -389,11 +423,16 @@ function W.Add(entry, slot)
         if src then from, vendor = src, true end
     end
     list[#list + 1] = { id = entry.id, name = entry.name, q = entry.q, slotText = entry.slotText, from = from, vendor = vendor }
-    JQ.Print(("Wishlist: added %s as pick #%d for %s%s."):format(Link(entry), #list, slot,
+    JQ.Print(("Added %s to your wishlist as pick #%d for %s%s."):format(Link(entry), #list, slot,
         #W.Specs() > 1 and (" (" .. W.Spec() .. ")") or ""))
     Changed()
     return #list
 end
+
+-- The pick taken off last can be put back for a little while (Undo remove in the Wishlist window).
+local UNDO_TIME = 15
+local lastRemoved   -- { spec, slot, rank, e, at }
+W.UNDO_TIME = UNDO_TIME
 
 function W.Remove(id)
     local slot, rank, _, e = W.Find(id)
@@ -401,7 +440,30 @@ function W.Remove(id)
     local lists = W.Lists()
     table.remove(lists[slot], rank)
     if #lists[slot] == 0 then lists[slot] = nil end
-    JQ.Print(("Wishlist: removed %s."):format(Link(e)))
+    lastRemoved = { spec = W.Spec(), slot = slot, rank = rank, e = e, at = GetTime and GetTime() or 0 }
+    JQ.Print(("Removed %s from your wishlist; Undo remove on the Wishlist page puts it back for %d seconds."):format(Link(e), UNDO_TIME))
+    Changed()
+end
+
+-- The entry Undo remove would put back and how many seconds it still can, or nil.
+function W.CanUndoRemove()
+    local r = lastRemoved
+    local gone = r and ((GetTime and GetTime() or 0) - r.at)
+    if not r or gone > UNDO_TIME then return nil end
+    if r.spec ~= W.Spec() or W.Find(r.e.id) then return nil end
+    return r.e, math.max(0, UNDO_TIME - gone)
+end
+
+function W.UndoRemove()
+    local r = lastRemoved
+    if not W.CanUndoRemove() then return end
+    lastRemoved = nil
+    local lists = W.Lists()
+    lists[r.slot] = lists[r.slot] or {}
+    local list = lists[r.slot]
+    table.insert(list, math.max(1, math.min(r.rank, #list + 1)), r.e)
+    SortSlot(list)
+    JQ.Print(("%s is back on your wishlist."):format(Link(r.e)))
     Changed()
 end
 
@@ -414,7 +476,7 @@ end
 -- entry.tier holds it (entry.bis is kept true for BiS: older lists only have that).
 W.TIERS = { "BiS", "Great", "Good", "Option" }
 local TIER_LABEL = { BiS = "BIS", Great = "Great", Good = "Good", Option = "Option" }
-local TIER_HEX = { BiS = "|cff59d959", Great = "|cff4da6ff", Good = "|cffffd233", Option = "|cff9e9ea8" }
+local TIER_HEX = { BiS = "|cff" .. UI.GOOD, Great = "|cff4da6ff", Good = "|cff" .. UI.WARN, Option = "|cff9e9ea8" }
 local TIER_ORDER = { BiS = 1, Great = 2, Good = 3, Option = 4 }
 
 function W.Tier(e)
@@ -433,7 +495,7 @@ end
 function W.Tag(e, rank)
     local t = W.Tier(e)
     if t then return TIER_HEX[t] .. TIER_LABEL[t] .. "|r" end
-    return rank and ("|cffffd233#" .. rank .. "|r") or ""
+    return rank and ("|cff" .. UI.WARN .. "#" .. rank .. "|r") or ""
 end
 
 -- "your BIS" / "a Great pick" / "pick #2"
@@ -453,17 +515,72 @@ local function SetTier(e, tier)
     e.bis = (tier == "BiS") or nil
 end
 
+-- Rating order, the order you gave them within a rating (table.sort alone would shuffle those).
+-- True when anything moved.
+function SortSlot(list)
+    local at, before = {}, {}
+    for i, e in ipairs(list) do at[e] = i; before[i] = e end
+    table.sort(list, function(a, b)
+        local x, y = W.TierOrder(a), W.TierOrder(b)
+        if x ~= y then return x < y end
+        return at[a] < at[b]
+    end)
+    for i, e in ipairs(list) do
+        if before[i] ~= e then return true end
+    end
+    return false
+end
+
+-- Put every slot of this character back in rating order (see W.CycleTier's
+-- hold). Says so to the listeners only when something moved.
+function W.Settle()
+    local moved = false
+    for _, spec in ipairs(W.Specs()) do
+        for _, list in pairs(W.Lists(spec)) do
+            if type(list) == "table" and SortSlot(list) then moved = true end
+        end
+    end
+    if moved then Changed() end
+    return moved
+end
+
 -- Mark a pick as best in slot, or take the mark off.
 function W.ToggleBis(id)
-    local _, _, _, e = W.Find(id)
+    local slot, _, _, e = W.Find(id)
     if not e then return end
     SetTier(e, W.Tier(e) ~= "BiS" and "BiS" or nil)
+    SortSlot(W.Lists()[slot])
     Changed()
 end
 
--- The rating button: none -> BiS -> Great -> Good -> Option -> none
-function W.CycleTier(id)
-    local _, _, _, e = W.Find(id)
+-- Give a pick a rating outright ("BiS", "Great", "Good", "Option", or nil for
+-- none): the Rate menu. It goes to its rating's place on the list.
+function W.SetTier(id, tier)
+    local slot, _, _, e = W.Find(id)
+    if not e then return end
+    if tier ~= nil and not TIER_LABEL[tier] then return end
+    SetTier(e, tier)
+    SortSlot(W.Lists()[slot])
+    Changed()
+end
+
+-- True when the item is on any spec's list of this character.
+function W.Listed(id)
+    for _, s in ipairs(W.Specs()) do
+        if W.Find(id, s) then return true end
+    end
+    return false
+end
+
+-- The rating button: none -> BiS -> Great -> Good -> Option -> none.
+-- The pick moves to its rating's place on the list (under the ones already rated the same).
+-- hold = leave it where it is for now: the Wishlist window's Rate button is
+-- clicked several times in a row to reach a rating, and a row that moved away
+-- under the mouse would hand the next click to another pick. W.Settle() then
+-- puts the list in order (the window calls it when the mouse leaves the button).
+-- The drop verdict goes by the ratings, not by where a pick sits meanwhile.
+function W.CycleTier(id, hold)
+    local slot, _, _, e = W.Find(id)
     if not e then return end
     local now = W.Tier(e)
     local nextTier = W.TIERS[1]
@@ -471,6 +588,7 @@ function W.CycleTier(id)
         if t == now then nextTier = W.TIERS[i + 1] end
     end
     SetTier(e, nextTier)
+    if not hold then SortSlot(W.Lists()[slot]) end
     Changed()
 end
 
@@ -503,12 +621,27 @@ function W.EntryFromGame(id)
 end
 
 -- delta = -1 (a rank up) or 1 (a rank down)
+-- Up and Down move a pick among the picks with the same rating: the list stays in rating order.
+function W.CanMove(id, delta)
+    local slot, rank, count = W.Find(id)
+    if not slot then return false end
+    local to = rank + delta
+    if to < 1 or to > count then return false end
+    local list = W.Lists()[slot]
+    return W.TierOrder(list[rank]) == W.TierOrder(list[to])
+end
+
 function W.Move(id, delta)
     local slot, rank, count = W.Find(id)
     if not slot then return end
     local to = rank + delta
     if to < 1 or to > count then return end
     local list = W.Lists()[slot]
+    if W.TierOrder(list[rank]) ~= W.TierOrder(list[to]) then
+        JQ.Print(("%s can't go %s a pick with a different rating: change its rating with the Rate button to move it there."):format(
+            Link(list[rank]), delta < 0 and "above" or "below"))
+        return
+    end
     list[rank], list[to] = list[to], list[rank]
     Changed()
 end
@@ -528,10 +661,13 @@ function W.Verdict(id, spec)
     local slot, rank, count = W.Find(id, spec)
     if not slot then return nil end
     local list = W.Lists(spec)[slot]
-    -- what beats it: a higher pick you have, or a BIS you have wherever it's ranked
+    -- what beats it: a pick you have with a better rating, or one with the same
+    -- rating that is higher on the list (the list shows them in that order)
     local have, first, firstRank = 0, nil, nil
+    local mine = W.TierOrder(list[rank])
     for i = 1, #list do
-        if i ~= rank and (i < rank or list[i].bis) and W.Owned(list[i].id) then
+        local theirs = W.TierOrder(list[i])
+        if i ~= rank and (theirs < mine or (theirs == mine and i < rank)) and W.Owned(list[i].id) then
             have = have + 1
             if not first then first, firstRank = list[i], i end
         end
@@ -768,11 +904,14 @@ end
 -- items (nil = any); usable = only what your class can use. Returns up to
 -- `limit` entries { id, name, q, lv, slotText, slot, from }, best first, and
 -- how many matched in all.
+local searchKept   -- the last search: redrawing the same one (after a click on a result) doesn't read the whole item list again
 function W.Search(needle, slot, usable, limit)
     needle = tostring(needle or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
     local out, total = {}, 0
     local wantID = tonumber(needle) or tonumber(needle:match("item:(%d+)"))
     if needle == "" and not slot then return out, 0 end
+    local key = needle .. "\t" .. tostring(slot) .. "\t" .. tostring(usable and true or false) .. "\t" .. tostring(limit)
+    if searchKept and searchKept.key == key then return searchKept.out, searchKept.total, searchKept.wantID end
     local mine = usable and ClassBit() or nil
     local seen = {}
     for _, blob in ipairs(JQ.ITEM_NAMES or {}) do
@@ -813,6 +952,8 @@ function W.Search(needle, slot, usable, limit)
         local drops = W.Drops(e.id)
         e.from = (drops and (drops[1].dn .. (drops[1].boss and (": " .. drops[1].boss) or ""))) or W.Source(e.id)
     end
+    -- (an ID the game is still loading is asked for again)
+    if total > 0 then searchKept = { key = key, out = out, total = total, wantID = wantID } end
     return out, total, wantID
 end
 
@@ -872,6 +1013,49 @@ function W.Places(spec)
         end)
     end
     return rows
+end
+
+-- The Home page's "Gear" section: the best run for the picked spec's wishlist
+-- and up to two more ("Scholomance", "4 picks still to get", Open). Called as
+-- HomeRows(head, line): head(title, note), line(left, right, tipItemID, button).
+-- Nothing with the module off or with no pick left to get. Worked out once and
+-- kept until the wishlist changes (or ten seconds: a pick looted meanwhile).
+local homeRows, homeAt
+W.OnChange(function() homeRows = nil end)
+function W.HomeRows(head, line)
+    if not (W.On() and JaseQoLDB) or type(head) ~= "function" or type(line) ~= "function" then return end
+    local now = GetTime and GetTime() or 0
+    if not homeRows or now - (homeAt or 0) > 10 then
+        homeAt, homeRows = now, {}
+        local rows = W.Places()
+        table.sort(rows, function(a, b)
+            if a.value ~= b.value then return a.value > b.value end
+            if a.items ~= b.items then return a.items > b.items end
+            return a.name < b.name
+        end)
+        for _, g in ipairs(rows) do
+            if #homeRows >= 3 then break end
+            if g.name ~= W.ELSEWHERE then
+                homeRows[#homeRows + 1] = { name = g.name, items = g.items, bis = g.bis, id = g.list[1] and g.list[1].e.id or nil }
+            end
+        end
+    end
+    if #homeRows == 0 then return end
+    head("Gear", #W.Specs() > 1 and ("your " .. W.Spec() .. " wishlist") or "your wishlist")
+    for _, r in ipairs(homeRows) do
+        local name = r.name
+        line(name, ("%d pick%s still to get%s"):format(r.items, r.items == 1 and "" or "s",
+                r.bis > 0 and (", %d of them BIS"):format(r.bis) or ""), r.id,
+            { label = "Open", on = true, click = function()
+                -- the dungeon's page in the Dungeon Journal with My picks lit, else the Wishlist page
+                local J = JQ.JournalDungeon
+                if J and J.Has(name) then
+                    JQ.Try("wishlist: open the dungeon", J.Open, name, true)
+                elseif W.Open then
+                    JQ.Try("wishlist: open", W.Open)
+                end
+            end })
+    end
 end
 
 -- The item a name stands for: { id, name, q, slotText, from } or nil. A name
@@ -966,7 +1150,10 @@ function W.ImportBis(rows, spec)
         end
     end
     for slot in pairs(lists) do lists[slot] = nil end
-    for slot, list in pairs(new) do lists[slot] = list end
+    for slot, list in pairs(new) do
+        SortSlot(list)
+        lists[slot] = list
+    end
     nameIndex = nil
     Changed()
     return res
@@ -1019,6 +1206,7 @@ local function NewToast()
     end
     t.title = text(10)
     t.title:SetPoint("TOPLEFT", t.icon, "TOPRIGHT", 10, 1)
+    t.title:SetPoint("RIGHT", -10, 0)
     t.title:SetTextColor(1, 0.82, 0.2)
     t.name = text(13)
     t.name:SetPoint("TOPLEFT", t.title, "BOTTOMLEFT", 0, -2)
@@ -1058,6 +1246,7 @@ function W.Toast(entry, what, verdict, need, title)
     end
     local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[entry.q or 1]
     t.title:SetText(title or "WISHLIST DROP")
+    if need then t.title:SetTextColor(0.35, 0.85, 0.35) else t.title:SetTextColor(1, 0.82, 0.2) end
     t.name:SetText(tostring(entry.name or ("item " .. tostring(entry.id))))
     t.name:SetTextColor(c and c.r or 1, c and c.g or 1, c and c.b or 1)
     t.line:SetText(what:gsub("^%l", string.upper) .. ": " .. verdict)
@@ -1076,7 +1265,8 @@ end
 if SlashCmdList then
     SLASH_JASEQOLWISHTOAST1 = "/jwishtoast"
     SlashCmdList.JASEQOLWISHTOAST = function()
-        W.Toast({ id = 2319, name = "Sample wishlist item", q = 3 }, "your BIS for Head", "|cff59d959roll NEED|r", true)
+        if not W.On() then JQ.OffMessage(KEY) return end
+        W.Toast({ id = 2319, name = "Sample wishlist item", q = 3 }, "your BIS for Head", "|cff" .. UI.GOOD .. "roll NEED|r", true, "WISHLIST DROP  -  ROLL NEED")
     end
 end
 
@@ -1104,19 +1294,20 @@ local function SpecVerdict(id, spec, many)
     elseif better then
         what = pick
         local bt = W.Tier(better)
-        verdict = ("|cffffd233you already have your %s (%s): no need|r"):format(
+        verdict = ("|cff" .. UI.WARN .. "you already have your %s (%s): no need|r"):format(
             bt and (W.Label(better) .. (bt ~= "BiS" and " pick" or "")) or ("#" .. betterRank .. " pick"), tostring(better.name))
     elseif tier == "BiS" then
         what = pick
-        verdict = "|cff59d959roll NEED|r"
+        verdict = "|cff" .. UI.GOOD .. "roll NEED|r"
     elseif rank == 1 then
         what = tier and pick or ("your #1 for %s"):format(slot)
-        verdict = "|cff59d959roll NEED|r"
+        verdict = "|cff" .. UI.GOOD .. "roll NEED|r"
     else
         what = pick
-        verdict = "|cff59d959roll NEED|r |cff9e9ea8(nothing higher on your list yet)|r"
+        verdict = "|cff" .. UI.GOOD .. "roll NEED|r |cff9e9ea8(nothing higher on your list yet)|r"
     end
     return { spec = spec, e = e, what = what, verdict = verdict, need = not have and not better,
+        short = (have and "YOU HAVE IT") or (better and "NO NEED") or "ROLL NEED",
         label = tier and W.Label(e) or ("#" .. rank) }
 end
 
@@ -1153,10 +1344,12 @@ local function Alert(id, link)
     local offspec = main.spec ~= mine
     local item = (type(link) == "string" and not Secret(link) and link) or Link(main.e)
     local verdict = main.verdict
-    if #also > 0 then verdict = verdict .. "  |cffffd233also " .. table.concat(also, ", ") .. "|r" end
+    if #also > 0 then verdict = verdict .. "  |cff" .. UI.WARN .. "also " .. table.concat(also, ", ") .. "|r" end
     local title = offspec and ("WISHLIST DROP  -  OFFSPEC: " .. main.spec:upper()) or "WISHLIST DROP"
-    JQ.Print(("|cffffd233%s|r %s - %s: %s"):format(title, item, main.what, verdict))
-    JQ.Try("wishlist: toast", W.Toast, main.e, main.what, verdict, main.need, title)
+    JQ.Print(("|cff" .. UI.WARN .. "%s|r %s - %s: %s"):format(title, item, main.what, verdict))
+    -- (the card's top line says what to do: its one line of detail can be cut short)
+    local card = (offspec and ("OFFSPEC " .. main.spec:upper()) or "WISHLIST DROP") .. "  -  " .. main.short
+    JQ.Try("wishlist: toast", W.Toast, main.e, main.what, verdict, main.need, card)
     if PlaySound then pcall(PlaySound, (SOUNDKIT and SOUNDKIT.RAID_WARNING) or 8959, "Master") end
 end
 
@@ -1189,14 +1382,7 @@ end
 --  The gear a vendor sells is remembered too (JaseQoLDB.wishlist.sources), so
 --  an item added later already knows where it comes from.
 -------------------------------------------------------------------------------
-local function Coins(c)
-    local g, s, k = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
-    local t = {}
-    if g > 0 then t[#t + 1] = g .. "g" end
-    if s > 0 then t[#t + 1] = s .. "s" end
-    if k > 0 or #t == 0 then t[#t + 1] = k .. "c" end
-    return table.concat(t, " ")
-end
+local function Coins(c) return W.Coins(c) end      -- (a vendor's price: the same money text)
 
 local function MerchantCost(i)
     local price
@@ -1263,7 +1449,7 @@ local function OnMerchant()
                 if e.from ~= text then e.from, e.vendor, changed = text, true, true end
                 if not toldVendor[id] then
                     toldVendor[id] = true
-                    JQ.Print(("Wishlist: this vendor sells %s (%s for %s)%s."):format(Link(e),
+                    JQ.Print(("This vendor sells %s from your wishlist (%s for %s)%s."):format(Link(e),
                         W.Phrase(e, rank), slot, cost and (" for " .. cost) or ""))
                 end
             end
@@ -1327,8 +1513,20 @@ JQ.byKey[KEY].onDisable = function() JQ.Try("wishlist: character sheet", UpdateS
 -- at login, this character's picks take any source another character learned.
 local function PullSources()
     if not (W.On() and JaseQoLDB) then return end
+    -- the one-off sort into rating order (see Char) moved picks of this character: said once
+    local c = Char()
+    if type(c.resorted) == "number" then
+        local n = c.resorted
+        c.resorted = nil
+        local say = function()
+            JQ.Print(("Your wishlist picks are now ordered by rating: %d moved under a better-rated pick (Up and Down order picks with the same rating)."):format(n))
+        end
+        if C_Timer and C_Timer.After then C_Timer.After(4, say) else say() end
+    end
     for _, spec in ipairs(W.Specs()) do
         for _, list in pairs(W.Lists(spec)) do
+            -- (in rating order, whatever the last session left: a list from before specs, a rating half set)
+            SortSlot(list)
             for _, e in ipairs(list) do
                 -- (an imported pick the game hadn't loaded then: its slot words now)
                 if not e.slotText then
@@ -1381,12 +1579,29 @@ local TRACK_KEY = "wishlistTracker"
 JQ.AddModule({
     key = TRACK_KEY,
     label = "Wishlist in the dungeon tracker",
-    description = "In a dungeon, the Dungeon Journal's boss tracker gets a list underneath of the wishlist picks you still need from each boss, and a count on each boss portrait.",
+    description = "In a dungeon, lists the wishlist picks still to get from each boss alive. Needs the Dungeon Journal addon.",
     default = true,
 })
 
 local trackPanel
-local trackVersion = 0          -- goes up when the wishlist changes
+local TRACK_BOSSES, TRACK_ITEMS = 4, 5   -- how many bosses the panel lists, and picks a boss
+-- One line a boss ("Boss  3 picks"): every boss alive fits. The boss under the
+-- mouse and the one you target show their picks. Click the panel's heading to
+-- switch; JaseQoLDB.wishlist.trackCompact keeps it.
+local function TrackCompact()
+    local db = JaseQoLDB and JaseQoLDB.wishlist
+    return db ~= nil and db.trackCompact == true
+end
+local trackSoon = false
+local function TrackSoon()
+    if trackSoon or not (C_Timer and C_Timer.After) then return end
+    trackSoon = true
+    C_Timer.After(0.05, function()
+        trackSoon = false
+        if W._UpdateTrackPanel then JQ.Try("wishlist: dungeon tracker", W._UpdateTrackPanel) end
+    end)
+end
+local trackVersion = 0         -- goes up when the wishlist changes
 local trackCache = {}           -- { dungeon, version, bosses = { {name, items = {...}}, ... } }
 W.OnChange(function() trackVersion = trackVersion + 1 end)
 
@@ -1447,12 +1662,26 @@ local function TrackLine(panel, i)
     line.text:SetWordWrap(false)
     line.text:SetAllPoints()
     line:SetScript("OnEnter", function(self)
+        -- (one line a boss: the boss under the mouse opens)
+        if self.boss and panel.open ~= self.boss then TrackSoon() end
+        if self.more then
+            -- a "+ 3 more" line: what it stands for
+            GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+            GameTooltip:SetText(self.moreTitle or "Also still to get here", 1, 1, 1)
+            for _, text in ipairs(self.more) do GameTooltip:AddLine(text, 0.9, 0.9, 0.92) end
+            GameTooltip:Show()
+            return
+        end
         if not self.itemID then return end
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         GameTooltip:SetItemByID(self.itemID)
+        if self.forSpec then GameTooltip:AddLine(("On your %s wishlist"):format(self.forSpec), 0.62, 0.62, 0.66) end
         GameTooltip:Show()
     end)
-    line:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    line:SetScript("OnLeave", function(self)
+        GameTooltip:Hide()
+        if self.boss then TrackSoon() end
+    end)
     panel.lines[i] = line
     return line
 end
@@ -1502,13 +1731,20 @@ local function UpdateTrackPanel()
                     f.jqWish:SetFont(STANDARD_TEXT_FONT, 12, "OUTLINE")
                     f.jqWish:SetPoint("BOTTOMRIGHT", 2, -2)
                 end
-                f.jqWish:SetText((bis and "|cff59d959" or "|cffffd233") .. #need .. "|r")
+                f.jqWish:SetText((bis and "|cff" .. UI.GOOD or "|cff" .. UI.WARN) .. #need .. "|r")
             end
         end
     end
     if #rows == 0 then
-        if trackPanel then trackPanel:Hide() end
-        return
+        -- an empty wishlist has nothing to say here; one with picks says there's nothing left to get
+        local any = false
+        for _, s in ipairs(W.Specs()) do
+            if W.Count(s) > 0 then any = true end
+        end
+        if not any then
+            if trackPanel then trackPanel:Hide() end
+            return
+        end
     end
     local p = trackPanel
     if not p or p:GetParent() ~= t then
@@ -1520,39 +1756,146 @@ local function UpdateTrackPanel()
         p.head:SetFont(STANDARD_TEXT_FONT, 10, "")
         p.head:SetPoint("TOPLEFT", 8, -6)
         p.head:SetTextColor(1, 0.82, 0.2)
+        -- the heading is a button: one line a boss, or every pick
+        p.headBtn = CreateFrame("Button", nil, p)
+        p.headBtn:SetPoint("TOPLEFT", 4, -2)
+        p.headBtn:SetPoint("TOPRIGHT", -4, -2)
+        p.headBtn:SetHeight(16)
+        local hl = p.headBtn:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints()
+        hl:SetColorTexture(1, 1, 1, 0.08)
+        p.headBtn:SetScript("OnClick", function()
+            local db = JaseQoLDB and JaseQoLDB.wishlist
+            if not db then return end
+            db.trackCompact = (not db.trackCompact) or nil
+            if W._UpdateTrackPanel then JQ.Try("wishlist: dungeon tracker", W._UpdateTrackPanel) end
+            GameTooltip:Hide()
+        end)
+        p.headBtn:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+            GameTooltip:SetText("Wishlist picks in this dungeon", 1, 1, 1)
+            GameTooltip:AddLine(TrackCompact()
+                and "One line a boss: point at a boss to see his picks. The boss you target stays open.\nClick: list every pick again."
+                or "Click: one line a boss, so every boss still alive fits. Point at a boss to see his picks.", 0.85, 0.85, 0.88, true)
+            GameTooltip:Show()
+        end)
+        p.headBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
         p.lines = {}
         trackPanel = p
     end
+    local compact = TrackCompact()
+    -- (hung above the tracker, the panel grows upwards and its lines would slide
+    -- from under the mouse: there a boss's picks come in his tooltip instead)
+    local inline = compact and not p.above
+    local open
+    if inline then
+        for _, line in ipairs(p.lines) do
+            if line:IsShown() and line.boss and line:IsMouseOver() then open = line.boss end
+        end
+    end
+    p.open = open
     p:ClearAllPoints()
     p:SetPoint("TOPLEFT", t, "BOTTOMLEFT", 0, -3)
     p:SetPoint("TOPRIGHT", t, "BOTTOMRIGHT", 0, -3)
-    p.head:SetText("WISHLIST" .. (#W.Specs() > 1 and ("  |cff9e9ea8" .. W.Spec() .. "|r") or ""))
+    p.head:SetText("WISHLIST" .. (#W.Specs() > 1 and ("  |cff9e9ea8" .. W.Spec() .. "|r") or "")
+        .. (compact and "  |cff9e9ea8one line a boss|r" or ""))
     local n, y = 0, 20
-    local function put(text, indent, itemID, alpha)
+    -- boss = the boss the line belongs to (one line a boss: the mouse on it keeps him open)
+    local function put(text, indent, itemID, forSpec, more, boss, moreTitle)
         n = n + 1
         local line = TrackLine(p, n)
         line:ClearAllPoints()
         line:SetPoint("TOPLEFT", 8 + indent, -y)
         line:SetPoint("RIGHT", -6, 0)
         line.text:SetText(text)
-        line.itemID = itemID
-        line:EnableMouse(itemID ~= nil)
-        line:SetAlpha(alpha)
+        line.itemID, line.forSpec, line.more, line.boss, line.moreTitle = itemID, forSpec, more, boss, moreTitle
+        line:EnableMouse(itemID ~= nil or more ~= nil or boss ~= nil)
         line:Show()
         y = y + 14
     end
-    for _, r in ipairs(rows) do
-        local alpha = 1
-        put("|cffffffff" .. r.name .. "|r", 0, nil, alpha)
-        for _, it in ipairs(r.items) do
-            local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[it.q or 1]
-            put(it.tag .. " " .. ((c and c.hex) or "|cffffffff") .. tostring(it.name) .. "|r"
-                .. (it.spec and ("  |cff9e9ea8" .. it.spec .. "|r") or ""), 10, it.id, alpha)
+    local function itemText(it)
+        local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[it.q or 1]
+        -- another spec's pick: its spec in front, short ("Prot"), where it can't be cut off
+        return it.tag .. (it.spec and (" |cff9e9ea8" .. it.spec:sub(1, 4) .. "|r") or "") .. " "
+            .. ((c and c.hex) or "|cffffffff") .. tostring(it.name) .. "|r"
+    end
+    if #rows == 0 then
+        put("|cff9e9ea8Nothing you still need here|r", 0)
+    end
+    -- The boss you have targeted comes first, with every pick of his: the
+    -- list is cut short below, and must not cut the boss you are on.
+    local here
+    if UnitName then
+        local ok, who = pcall(UnitName, "target")
+        if ok and type(who) == "string" and not Secret(who) then
+            for i, r in ipairs(rows) do
+                if r.name == who then
+                    here = r
+                    table.remove(rows, i)
+                    table.insert(rows, 1, r)
+                    break
+                end
+            end
         end
-        y = y + 3
+    end
+    -- the next few bosses only: the panel must not run off the screen
+    for i, r in ipairs(rows) do
+        if not compact and i > TRACK_BOSSES then
+            local more, rest = #rows - TRACK_BOSSES, {}
+            for k = i, #rows do
+                rest[#rest + 1] = ("%s  |cff9e9ea8%d pick%s|r"):format(rows[k].name, #rows[k].items, #rows[k].items == 1 and "" or "s")
+            end
+            put(("|cff9e9ea8+ %d more boss%s with picks|r"):format(more, more == 1 and "" or "es"), 0, nil, nil, rest)
+            break
+        end
+        local whole = not compact or r == here or (open ~= nil and r.name == open)
+        if whole then
+            put("|cffffffff" .. r.name .. "|r" .. (r == here and "  |cff" .. UI.GOOD .. "your target|r" or ""), 0, nil, nil, nil,
+                inline and r.name or nil)
+            for k, it in ipairs(r.items) do
+                if k > TRACK_ITEMS and r ~= here and not compact then
+                    local rest = {}
+                    for m = k, #r.items do rest[#rest + 1] = itemText(r.items[m]) end
+                    put(("|cff9e9ea8+ %d more|r"):format(#rest), 10, nil, nil, rest)
+                    break
+                end
+                put(itemText(it), 10, it.id, it.spec, nil, inline and r.name or nil)
+            end
+            y = y + 3
+        else
+            -- one line: the boss and how many picks (green when one is a BIS)
+            local bis, rest = false, nil
+            for _, it in ipairs(r.items) do
+                if it.bis then bis = true end
+            end
+            if not inline then
+                rest = {}
+                for _, it in ipairs(r.items) do rest[#rest + 1] = itemText(it) end
+            end
+            put(("|cffffffff%s|r  %s%d pick%s|r"):format(r.name, bis and "|cff" .. UI.GOOD or "|cff" .. UI.WARN, #r.items, #r.items == 1 and "" or "s"),
+                0, nil, nil, rest, inline and r.name or nil, r.name)
+            y = y + 1
+        end
     end
     for i = n + 1, #p.lines do p.lines[i]:Hide() end
     p:SetHeight(y + 4)
+    -- no room under the tracker: above it instead
+    -- (one line a boss: by the height with the longest boss open, so pointing
+    -- at a boss can't flip the panel from under the tracker to above it)
+    local tall = y
+    if compact then
+        local most = 0
+        for _, r in ipairs(rows) do most = math.max(most, #r.items) end
+        tall = y + most * 14 + 3
+    end
+    local bottom = t.GetBottom and t:GetBottom()
+    p.above = false
+    if type(bottom) == "number" and bottom - (tall + 4) - 3 < 0 then
+        p.above = true
+        p:ClearAllPoints()
+        p:SetPoint("BOTTOMLEFT", t, "TOPLEFT", 0, 3)
+        p:SetPoint("BOTTOMRIGHT", t, "TOPRIGHT", 0, 3)
+    end
     p:Show()
 end
 W._UpdateTrackPanel = UpdateTrackPanel

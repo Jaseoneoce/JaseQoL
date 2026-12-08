@@ -24,14 +24,16 @@ local KEY = "escortGuard"
 JQ.AddModule({
     key = KEY,
     label = "Don't auto-accept escort quests",
-    description = "Accepting an escort quest starts the escort straight away. When EllesmereUI's Quest Tracker auto-accepts quests, this leaves escort quests open for you to accept when your group is ready. Escorts are spotted by the game's Escort tag or the quest text; /jq escort marks the open quest as an escort, /jq escort no as not one.",
+    description = "Leaves escort quests for you to accept when ready. Needs EllesmereUI Quest Tracker auto-accept.",
+    longDescription = "Accepting an escort quest starts the escort straight away. When EllesmereUI's Quest Tracker auto-accepts quests, this leaves escort quests open for you to accept when your group is ready. Escorts are spotted by the game's Escort tag or the quest text; /jq escort marks the open quest as an escort, /jq escort no as not one.",
     default = true,
 })
 local ANNOUNCE_KEY = "escortAnnounce"
 JQ.AddModule({
     key = ANNOUNCE_KEY,
     label = "Tell the group about escort quests",
-    description = "When you open an escort quest while in a group, JaseTools tells everyone not to auto-accept or auto hand it in: a whisper to each party member and a message in party chat (in a raid, one message in raid chat). Said once per quest every 10 minutes.",
+    description = "In a group, tells everyone not to auto-accept or auto hand in an escort quest you open.",
+    longDescription = "When you open an escort quest while in a group, JaseTools tells everyone not to auto-accept or auto hand it in: a whisper to each party member and a message in party chat (in a raid, one message in raid chat). Said once per quest every 10 minutes.",
     default = true,
 })
 
@@ -90,6 +92,46 @@ local function OpenQuest()
 end
 
 local told -- quest last announced, so it's said once per opening
+
+-- A "Not an escort" button above the quest window while an escort quest is
+-- open: one click puts a wrong guess right (the same as /jq escort no).
+local notBtn
+local function OfferNot(id, title)
+    local host = _G.QuestFrame
+    if not (id and host and host.IsShown and host:IsShown() and JQ.UI and JQ.UI.Button) then return end
+    if not notBtn then
+        notBtn = JQ.UI.Button(host, "Not an escort", 110, 20)
+        local back = notBtn:CreateTexture(nil, "BACKGROUND", nil, -8)
+        back:SetAllPoints()
+        back:SetColorTexture(0.045, 0.045, 0.05, 0.95)
+        notBtn:SetFrameStrata("HIGH")
+        notBtn:SetScript("OnClick", function(self)
+            if self.questID then
+                local d = DB()
+                d.marks[self.questID] = false
+                if self.title and self.title ~= "" then d.names[self.questID] = self.title end
+                told = nil
+                JQ.Print(("%s marked as not an escort: it will be auto-accepted from now on. Accept it yourself this time.")
+                    :format(self.title or ("quest " .. self.questID)))
+            end
+            self:Hide()
+        end)
+        notBtn:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText("Not an escort", 1, 1, 1)
+            GameTooltip:AddLine("JaseTools took this for an escort quest and left it for you to accept. Click if it isn't one: it will be auto-accepted from now on.", 0.85, 0.85, 0.88, true)
+            GameTooltip:Show()
+        end)
+        notBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    end
+    notBtn.questID, notBtn.title = id, title
+    notBtn:ClearAllPoints()
+    -- above the window's top edge, at its left (clear of the portrait): the
+    -- close button is at the other end, whatever skin the window wears
+    notBtn:SetPoint("BOTTOMLEFT", host, "TOPLEFT", 70, 3)
+    notBtn:Show()
+end
+
 local function Blocked()
     if not JQ.IsEnabled(KEY) then return false end
     local id, title, text, objective = OpenQuest()
@@ -99,9 +141,10 @@ local function Blocked()
     if told ~= id then
         told = id
         if title and title ~= "" then DB().names[id] = title end
-        JQ.Print(("|cffffd25aEscort quest: %s.|r Not auto-accepted (%s). Accept it when your group is ready. Wrong? /jq escort no")
+        JQ.Print(("|cffffd25aEscort quest: %s.|r Not auto-accepted (%s). Accept it when your group is ready. Wrong? Click \"Not an escort\" above the quest window.")
             :format(title or ("quest " .. id), why))
     end
+    JQ.Try("escort guard: Not an escort button", OfferNot, id, title)
     return true
 end
 
@@ -164,7 +207,17 @@ local function OnDetail()
         title, text, objective = GetTitleText and GetTitleText(), GetQuestText and GetQuestText(),
             GetObjectiveText and GetObjectiveText()
     end
-    if IsEscort(id, title, text, objective) then Announce(id, title) end
+    if IsEscort(id, title, text, objective) then
+        Announce(id, title)
+        -- (a moment later: the quest window may not be up yet)
+        if C_Timer then
+            C_Timer.After(0.2, function()
+                if GetQuestID and GetQuestID() == id then JQ.Try("escort guard: Not an escort button", OfferNot, id, title) end
+            end)
+        end
+    elseif notBtn then
+        notBtn:Hide()
+    end
 end
 
 -------------------------------------------------------------------------------
@@ -213,7 +266,7 @@ local function OnAccepted(a1, a2)
     if not escort then return end
     d.marks[questID] = true
     if title and title ~= "" then d.names[questID] = title end
-    JQ.Print(("|cffffd25a%s is an escort.|r Learned: it won't be auto-accepted again. Wrong? Open it and /jq escort no")
+    JQ.Print(("|cffffd25a%s is an escort.|r Learned: it won't be auto-accepted again. Wrong? Open the quest and click \"Not an escort\" above it (or /jq escort no).")
         :format(title or ("quest " .. questID)))
     Announce(questID, title)
 end
@@ -224,8 +277,18 @@ ev:RegisterEvent("PLAYER_LOGIN")
 ev:RegisterEvent("QUEST_FINISHED")
 ev:RegisterEvent("QUEST_DETAIL")
 ev:RegisterEvent("QUEST_ACCEPTED")
+-- (another page of the quest window: the "Not an escort" button is for the offer page only)
+for _, e in ipairs({ "QUEST_PROGRESS", "QUEST_COMPLETE", "QUEST_GREETING" }) do pcall(ev.RegisterEvent, ev, e) end
 ev:SetScript("OnEvent", function(_, event, name, a2)
-    if event == "QUEST_FINISHED" then told = nil; return end
+    if event == "QUEST_PROGRESS" or event == "QUEST_COMPLETE" or event == "QUEST_GREETING" then
+        if notBtn then notBtn:Hide() end
+        return
+    end
+    if event == "QUEST_FINISHED" then
+        told = nil
+        if notBtn then notBtn:Hide() end
+        return
+    end
     if event == "QUEST_DETAIL" then OnDetail(); return end
     if event == "QUEST_ACCEPTED" then
         -- give the log a moment to fill in the objectives
@@ -239,13 +302,14 @@ end)
 --  /jq escort
 -------------------------------------------------------------------------------
 function JQ.EscortCommand(arg)
+    if not JQ.IsEnabled(KEY) then JQ.OffMessage(KEY) return end
     arg = (arg or ""):lower()
     local d = DB()
     if arg == "list" then
         local n = 0
         for id, v in pairs(d.marks) do
             n = n + 1
-            JQ.Print(("  %s  %s"):format(d.names[id] or ("quest " .. id), v and "|cffff6050escort|r" or "|cff59d959not an escort|r"))
+            JQ.Print(("  %s  %s"):format(d.names[id] or ("quest " .. id), v and "|cff" .. JQ.UI.BAD .. "escort|r" or "|cff" .. JQ.UI.GOOD .. "not an escort|r"))
         end
         if n == 0 then JQ.Print("No quests marked. Open a quest and type /jq escort (or /jq escort no).") end
         return

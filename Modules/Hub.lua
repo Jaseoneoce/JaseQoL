@@ -1,9 +1,11 @@
 -------------------------------------------------------------------------------
 --  JaseTools: one window with a side menu, and the J button's micro menu
 --
---  Every JaseTools page (Wishlist, Dungeon Journal, Inventory, Requests, Send
---  mats, Market, Settings, Errors) is drawn inside one window: a menu down
---  the left picks the page, the page fills the rest. A module makes its page
+--  Every JaseTools page (Today, Market, Plans, Send mats, Inventory,
+--  Wishlist, Dungeon Journal, Settings, Help, Errors) is drawn inside one
+--  window: a menu down the left picks the page, the page fills the rest.
+--  The menu's order is set here (TOP, GROUP_ORDER, ORDER), not by the order
+--  the files load in. A module makes its page
 --  with Hub.Page (in place of UI.Window) and lists it with Hub.Register.
 --  The menu also lists the small on-screen panels (Spec swap, Hand-in
 --  counter): a click shows or hides one.
@@ -22,7 +24,8 @@ local KEY = "hubButton"
 JQ.AddModule({
     key = KEY,
     label = "JaseTools button",
-    description = "A J button you can drag anywhere on screen. Click it for the JaseTools window; hover it for a micro menu of icons: swap spec, show or hide the Spec swap and Hand-in panels (lit while showing). Also in the minimap's addon menu.",
+    description = "A J button you can drag anywhere: click for the JaseTools window, hover for quick icons.",
+    longDescription = "A J button you can drag anywhere on screen. Click it for the JaseTools window; hover it for a micro menu of icons: swap spec, show or hide the Spec swap and Hand-in panels (lit while showing). Also in the minimap's addon menu.",
     default = true,
 })
 
@@ -30,7 +33,8 @@ local DOWN_KEY = "hubMenuDown"
 JQ.AddModule({
     key = DOWN_KEY,
     label = "Button menu goes down",
-    description = "The J button's micro menu is laid out down from the button. Off: across, to its right. Near the edge of the screen it opens the other way so it stays on screen.",
+    description = "The J button's hover menu opens downwards instead of to the right.",
+    longDescription = "The J button's micro menu is laid out down from the button. Off: across, to its right. Near the edge of the screen it opens the other way so it stays on screen.",
     default = false,
 })
 
@@ -57,7 +61,8 @@ local MM_KEY = "minimapButton"
 JQ.AddModule({
     key = MM_KEY,
     label = "Minimap button",
-    description = "A J button on the edge of the minimap: click for the JaseTools window, right-click for settings. Drag it around the minimap to move it.",
+    description = "A J button on the minimap: click for the JaseTools window, right-click for settings.",
+    longDescription = "A J button on the edge of the minimap: click for the JaseTools window, right-click for settings. Drag it around the minimap to move it.",
     default = true,
 })
 
@@ -70,7 +75,18 @@ JQ.Hub = Hub
 local db
 local shell, current, switching
 local SIDE_W = 138
-local GROUP_ORDER = { "Gear", "Alts", "Gold", "Panels", "JaseTools" }
+-- The menu, top to bottom: the pages in TOP (no heading), then the groups
+-- in this order, each page by its number in ORDER (else its own order, else 50).
+local TOP = { home = true }
+local GROUP_ORDER = { "Gold", "Alts", "Gear", "Panels", "JaseTools" }
+local ORDER = {
+    home = 1,
+    market = 10, professions = 20,
+    requests = 10, mats = 20, inventory = 30,
+    wishlist = 10, journal = 20,
+    settings = 10, help = 20, errors = 90,
+}
+local openedThisSession = false
 
 local function DB()
     if not db then
@@ -80,7 +96,9 @@ local function DB()
     return db
 end
 
--- A page:   { key, label, group, order, enabled = fn, open = fn -> frame, frame = fn -> frame|nil }
+-- A page:   { key, label, group, order, enabled = fn, open = fn -> frame, frame = fn -> frame|nil,
+--             hidden = fn -> true while it is left out of the menu (it still opens),
+--             menuLabel = fn -> its wording in the menu }
 -- A switch: { key, label, group, order, enabled = fn, click = fn, on = fn -> bool, tip = text,
 --             micro = its name on the J button's menu, icon = texture (or fn -> texture) drawn there,
 --             microOnly = not in the window's menu }
@@ -93,11 +111,34 @@ end
 
 local function On(spec) return not spec.enabled or spec.enabled() end
 
--- The menu's entries, group by group.
-local function Entries()
+local function ByOrder(a, b)
+    local x, y = ORDER[a.key] or a.order or 50, ORDER[b.key] or b.order or 50
+    if x ~= y then return x < y end
+    return a.index < b.index
+end
+
+-- In the menu? (Switched on, and not hiding itself: the error log is only
+-- listed while it holds something, or while it is the page open.)
+local function Listed(t, open)
+    if t.microOnly or not On(t) then return false end
+    if t.hidden and open ~= t.key then
+        local ok, hide = pcall(t.hidden)
+        if ok and hide then return false end
+    end
+    return true
+end
+
+-- The menu's entries: the top pages, then group by group.
+local function Entries(open)
     local out = {}
     local seen = {}
     local order = {}
+    local first = {}
+    for _, t in ipairs(Hub.tabs) do
+        if TOP[t.key] and Listed(t, open) then first[#first + 1] = t end
+    end
+    table.sort(first, ByOrder)
+    for _, t in ipairs(first) do out[#out + 1] = { spec = t } end
     for _, g in ipairs(GROUP_ORDER) do order[#order + 1] = g; seen[g] = true end
     for _, t in ipairs(Hub.tabs) do
         local g = t.group or "More"
@@ -106,13 +147,9 @@ local function Entries()
     for _, g in ipairs(order) do
         local list = {}
         for _, t in ipairs(Hub.tabs) do
-            if (t.group or "More") == g and not t.microOnly and On(t) then list[#list + 1] = t end
+            if (t.group or "More") == g and not TOP[t.key] and Listed(t, open) then list[#list + 1] = t end
         end
-        table.sort(list, function(a, b)
-            local x, y = a.order or 50, b.order or 50
-            if x ~= y then return x < y end
-            return a.index < b.index
-        end)
+        table.sort(list, ByOrder)
         if #list > 0 then
             out[#out + 1] = { head = g }
             for _, t in ipairs(list) do out[#out + 1] = { spec = t } end
@@ -126,7 +163,9 @@ local function Shell()
     local d = DB()
     d.win = d.win or {}
     shell = UI.Window("JaseQoLHub", "JaseTools", 1120, 620, d.win)
-    if shell.SetResizeBounds then shell:SetResizeBounds(900, 440, 1800, 1200) end
+    -- (960 wide at least: the three-column pages need it)
+    if shell.SetResizeBounds then shell:SetResizeBounds(960, 440, 1800, 1200) end
+    if shell:GetWidth() < 960 then shell:SetWidth(960); d.win.w = 960 end
     shell.title:SetTextColor(UI.Accent())
     -- the close button and the resize grip stay above the page
     local top = (shell:GetFrameLevel() or 1) + 60
@@ -168,7 +207,9 @@ function Hub.Page(key, name, title)
     f:Hide()
     f.title = UI.Text(f, 13)
     f.title:SetPoint("TOPLEFT", 12, -6)
-    f.title:SetText(title or "")
+    -- a page is headed with the same words as its menu entry (unless it gives its own)
+    local spec = Hub.byKey[key]
+    f.title:SetText(title or (spec and spec.label) or "")
     f.hubKey = key
     return f
 end
@@ -197,7 +238,7 @@ function Hub.Show(key)
         return
     end
     if not spec or not On(spec) then
-        if spec then JQ.Print(("%s is switched off: turn it on in Settings (/jq)."):format(spec.label or key)) end
+        if spec then JQ.Print(("%s is switched off. Turn it on in Settings (/jq)."):format(spec.label or key)) end
         -- fall back to the first page that's switched on
         spec = nil
         for _, e in ipairs(Entries()) do
@@ -205,6 +246,7 @@ function Hub.Show(key)
         end
         if not spec then JQ.Print("Every JaseTools page is switched off (/jq).") return end
     end
+    openedThisSession = true
     local s = Shell()
     local target = spec.open()
     if not target then return end
@@ -221,9 +263,23 @@ function Hub.Show(key)
     Hub.UpdateTabs()
 end
 
+-- Where the window lands when nothing says otherwise: Today, else Market.
+local function Landing()
+    for _, key in ipairs({ "home", "market" }) do
+        local spec = Hub.byKey[key]
+        if spec and spec.open and On(spec) then return key end
+    end
+    return nil
+end
+
+-- The J button and the minimap button: the first time after logging in (and
+-- when no page was ever opened) the window opens on Today; after that, on the
+-- page it was left on.
 function Hub.Toggle()
     if Hub.IsOpen() then shell:Hide() return end
-    Hub.Show(DB().lastTab or "settings")
+    local last = DB().lastTab
+    if last and not (Hub.byKey[last] and Hub.byKey[last].open and On(Hub.byKey[last])) then last = nil end
+    Hub.Show((not openedThisSession and Landing()) or last or Landing() or "settings")
 end
 
 -- Show a page, or close the window when that page is the one open.
@@ -242,9 +298,11 @@ local function MenuButton(i)
     b.bar:SetPoint("TOPLEFT"); b.bar:SetPoint("BOTTOMLEFT"); b.bar:SetWidth(3)
     b.name = UI.Text(b, 12)
     b.name:SetPoint("LEFT", 12, 0)
+    -- a panel says "on" (lit) while it is on screen, "off" while it is not
     b.state = UI.Text(b, 10, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "RIGHT")
     b.state:SetPoint("RIGHT", -8, 0)
-    b.name:SetPoint("RIGHT", b.state, "LEFT", -4, 0)
+    b.state:SetWidth(18)
+    b.name:SetPoint("RIGHT", -28, 0)
     b:SetScript("OnClick", function(self) Hub.Show(self.key) end)
     b:SetScript("OnEnter", function(self)
         local spec = Hub.byKey[self.key]
@@ -252,6 +310,9 @@ local function MenuButton(i)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText(spec.label, 1, 1, 1)
         GameTooltip:AddLine(spec.tip, 0.85, 0.85, 0.88, true)
+        if spec.on then
+            GameTooltip:AddLine(spec.on() and "Showing: click to hide" or "Hidden: click to show", UI.Accent())
+        end
         GameTooltip:Show()
     end)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -267,7 +328,7 @@ function Hub.UpdateTabs()
     local r, g, bl = UI.Accent()
     local open = current and current:IsShown() and current.hubKey
     local y, nh, nb = -6, 0, 0
-    for _, e in ipairs(Entries()) do
+    for _, e in ipairs(Entries(open)) do
         if e.head then
             nh = nh + 1
             local h = shell.heads[nh]
@@ -275,7 +336,7 @@ function Hub.UpdateTabs()
                 h = UI.Text(shell.side, 10, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
                 shell.heads[nh] = h
             end
-            if nh > 1 then y = y - 8 end
+            if nh > 1 or nb > 0 then y = y - 8 end
             h:ClearAllPoints()
             h:SetPoint("TOPLEFT", 12, y)
             h:SetText(e.head:upper())
@@ -289,14 +350,22 @@ function Hub.UpdateTabs()
             b:ClearAllPoints()
             b:SetPoint("TOPLEFT", 2, y)
             b:SetPoint("TOPRIGHT", -2, y)
-            b.name:SetText(spec.label)
+            -- (a page can word its own entry: the error log says how many it holds)
+            local label = spec.label
+            if spec.menuLabel then
+                local ok, text = pcall(spec.menuLabel)
+                if ok and type(text) == "string" then label = text end
+            end
+            b.name:SetText(label)
             local sel = spec.open ~= nil and open == spec.key
             local up = spec.on and spec.on() and true or false
             b.bar:SetColorTexture(r, g, bl, sel and 1 or 0)
             b.bg:SetVertexColor(1, 1, 1, sel and 0.07 or 0)
             b.name:SetTextColor(sel and 1 or 0.85, sel and 1 or 0.85, sel and 1 or 0.88)
-            b.state:SetText(spec.on and (up and "shown" or "hidden") or "")
+            b.state:SetShown(spec.on ~= nil)
+            b.state:SetText(up and "on" or "off")
             if up then b.state:SetTextColor(r, g, bl) else b.state:SetTextColor(UI.MUTED[1], UI.MUTED[2], UI.MUTED[3]) end
+            b.name:SetPoint("RIGHT", spec.on ~= nil and -28 or -6, 0)
             b:Show()
             y = y - 24
         end
@@ -309,6 +378,14 @@ end
 if JQ.ErrorWindow then
     Hub.Register({
         key = "errors", label = "Errors", group = "JaseTools", order = 90,
+        -- listed only while the log holds something: in red, with how many
+        hidden = function()
+            return not (JaseQoLDB and JaseQoLDB.errors and #JaseQoLDB.errors > 0)
+        end,
+        menuLabel = function()
+            local n = JaseQoLDB and JaseQoLDB.errors and #JaseQoLDB.errors or 0
+            return n > 0 and ("|cff" .. UI.BAD .. "Errors (%d)|r"):format(n) or "Errors"
+        end,
         frame = function() return JQ.ErrorWindow(false) end,
         open = function() return JQ.ErrorWindow(true) end,
     })
@@ -341,6 +418,19 @@ end
 local function SavePos()
     local p, _, rp, x, y = button:GetPoint()
     db.button = { p, rp, x, y }
+end
+
+-- Where it was dragged to, else at the left edge of the screen (clear of the
+-- action bars and the cast bar in the bottom middle).
+local function PlaceButton()
+    if not button then return end
+    button:ClearAllPoints()
+    local pos = db.button
+    if pos then
+        button:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4])
+    else
+        button:SetPoint("LEFT", UIParent, "LEFT", 16, 60)
+    end
 end
 
 local MICRO = 30   -- a micro menu button, square
@@ -518,12 +608,7 @@ local function BuildButton()
     button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     button:RegisterForDrag("LeftButton")
     button:SetScale(Micro().scale or 1)
-    local pos = db.button
-    if pos then
-        button:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4])
-    else
-        button:SetPoint("CENTER", UIParent, "CENTER", 0, -200)
-    end
+    PlaceButton()
     local icon = button:CreateTexture(nil, "ARTWORK")
     icon:SetTexture(ICON)
     icon:SetAllPoints()
@@ -636,6 +721,25 @@ JQ.byKey[KEY].onLoad = function(enabled)
         if mmButton then mmButton:SetShown(JQ.IsEnabled(MM_KEY)) end
     end)
 end
+-- Reset panel positions: the J button and the minimap button.
+UI.OnResetPositions(function()
+    DB()
+    db.button, db.minimapAngle = nil, nil
+    PlaceButton()
+    if mmButton then PlaceMinimapButton() end
+end)
+
+-- /jt: Today.  /jplan: Plans.
+SLASH_JASEQOLTODAY1 = "/jt"
+SlashCmdList.JASEQOLTODAY = function()
+    if Hub.byKey.home and not JQ.IsEnabled("home") then JQ.OffMessage("home") return end
+    Hub.Show(Hub.byKey.home and "home" or (Landing() or "settings"))
+end
+SLASH_JASEQOLPLAN1 = "/jplan"
+SlashCmdList.JASEQOLPLAN = function()
+    if Hub.byKey.requests and JQ.IsEnabled("altRequest") then Hub.Show("requests") else JQ.OffMessage("altRequest") end
+end
+
 JQ.byKey[MM_KEY].onEnable = function() if mmButton then mmButton:Show() end end
 JQ.byKey[MM_KEY].onDisable = function() if mmButton then mmButton:Hide() end end
 JQ.byKey[KEY].onEnable = function() if button then button:Show() end end

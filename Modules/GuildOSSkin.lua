@@ -19,7 +19,8 @@ local KEY = "gosSkin"
 JQ.AddModule({
     key = KEY,
     label = "GuildOS skin",
-    description = "Skins GuildOS in the EllesmereUI style: neutral dark windows, grey hairlines, your EUI accent instead of GuildOS's gold, and your EUI font. Works on GuildOS's flat 'GuildOS' style (its 'WoW: Forever' style is left alone).",
+    description = "Gives GuildOS the EllesmereUI look. Needs EllesmereUI Blizzard Skins+ and GuildOS.",
+    longDescription = "Skins GuildOS in the EllesmereUI style: neutral dark windows, grey hairlines, your EUI accent instead of GuildOS's gold, and your EUI font. Works on GuildOS's flat 'GuildOS' style (its 'WoW: Forever' style is left alone).",
     default = true,
     needsReload = true,
 })
