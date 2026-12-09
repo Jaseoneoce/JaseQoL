@@ -4419,3 +4419,192 @@ JQ.RECIPE_MATS = {
 274030	4	Malleable Essence of Nature
 ]==]
 }
+-- The spell of a recipe that makes no item (an enchant), for its tooltip: profession <tab> name <tab> spell
+JQ.RECIPE_SPELLS = {
+[==[
+Cooking	Basic Campfire	818
+Enchanting	Enchant 2H Weapon - Agility	27837
+Enchanting	Enchant 2H Weapon - Grand Arcanist	1231139
+Enchanting	Enchant 2H Weapon - Grand Inquisitor	1232172
+Enchanting	Enchant 2H Weapon - Greater Impact	13937
+Enchanting	Enchant 2H Weapon - Impact	13695
+Enchanting	Enchant 2H Weapon - Lesser Agility	1248510
+Enchanting	Enchant 2H Weapon - Lesser Impact	13529
+Enchanting	Enchant 2H Weapon - Lesser Intellect	7793
+Enchanting	Enchant 2H Weapon - Lesser Spirit	13380
+Enchanting	Enchant 2H Weapon - Lesser Strength	1248511
+Enchanting	Enchant 2H Weapon - Major Intellect	20036
+Enchanting	Enchant 2H Weapon - Major Spirit	20035
+Enchanting	Enchant 2H Weapon - Mighty Healing Power	1248636
+Enchanting	Enchant 2H Weapon - Mighty Spell Power	1248607
+Enchanting	Enchant 2H Weapon - Minor Impact	7745
+Enchanting	Enchant 2H Weapon - Spellblasting	1219580
+Enchanting	Enchant 2H Weapon - Strength	1248668
+Enchanting	Enchant 2H Weapon - Superior Impact	20030
+Enchanting	Enchant Boots - Agility	13935
+Enchanting	Enchant Boots - Greater Agility	20023
+Enchanting	Enchant Boots - Greater Stamina	20020
+Enchanting	Enchant Boots - Lesser Agility	13637
+Enchanting	Enchant Boots - Lesser Spirit	13687
+Enchanting	Enchant Boots - Lesser Stamina	13644
+Enchanting	Enchant Boots - Minor Agility	7867
+Enchanting	Enchant Boots - Minor Speed	13890
+Enchanting	Enchant Boots - Minor Stamina	7863
+Enchanting	Enchant Boots - Speed	1328948
+Enchanting	Enchant Boots - Spirit	20024
+Enchanting	Enchant Boots - Stamina	13836
+Enchanting	Enchant Bracer - Agility	1217203
+Enchanting	Enchant Bracer - Deflection	13931
+Enchanting	Enchant Bracer - Greater Agility	1248500
+Enchanting	Enchant Bracer - Greater Intellect	20008
+Enchanting	Enchant Bracer - Greater Spellpower	1220624
+Enchanting	Enchant Bracer - Greater Spirit	13846
+Enchanting	Enchant Bracer - Greater Stamina	13945
+Enchanting	Enchant Bracer - Greater Strength	13939
+Enchanting	Enchant Bracer - Healing Power	23802
+Enchanting	Enchant Bracer - Inferior Stamina	7418
+Enchanting	Enchant Bracer - Intellect	13822
+Enchanting	Enchant Bracer - Lesser Agility	1248460
+Enchanting	Enchant Bracer - Lesser Deflection	13646
+Enchanting	Enchant Bracer - Lesser Healing Power	1248498
+Enchanting	Enchant Bracer - Lesser Intellect	13622
+Enchanting	Enchant Bracer - Lesser Spirit	7859
+Enchanting	Enchant Bracer - Lesser Stamina	13501
+Enchanting	Enchant Bracer - Lesser Strength	13536
+Enchanting	Enchant Bracer - Mana Regeneration	23801
+Enchanting	Enchant Bracer - Minor Agility	7779
+Enchanting	Enchant Bracer - Minor Deflect	7428
+Enchanting	Enchant Bracer - Minor Healing Power	1248459
+Enchanting	Enchant Bracer - Minor Intellect	1248458
+Enchanting	Enchant Bracer - Minor Spirit	7766
+Enchanting	Enchant Bracer - Minor Stamina	7457
+Enchanting	Enchant Bracer - Minor Strength	7782
+Enchanting	Enchant Bracer - Spell Power	1217189
+Enchanting	Enchant Bracer - Spirit	13642
+Enchanting	Enchant Bracer - Stamina	13648
+Enchanting	Enchant Bracer - Strength	13661
+Enchanting	Enchant Bracer - Superior Agility	1248599
+Enchanting	Enchant Bracer - Superior Deflection	1248665
+Enchanting	Enchant Bracer - Superior Intellect	1248661
+Enchanting	Enchant Bracer - Superior Spirit	20009
+Enchanting	Enchant Bracer - Superior Stamina	20011
+Enchanting	Enchant Bracer - Superior Strength	20010
+Enchanting	Enchant Chest - Absorption	1249071
+Enchanting	Enchant Chest - Greater Intellect	13663
+Enchanting	Enchant Chest - Greater Stamina	13640
+Enchanting	Enchant Chest - Greater Stats	20025
+Enchanting	Enchant Chest - Inferior Stamina	7420
+Enchanting	Enchant Chest - Intellect	13607
+Enchanting	Enchant Chest - Lesser Absorption	13538
+Enchanting	Enchant Chest - Lesser Intellect	7776
+Enchanting	Enchant Chest - Lesser Stamina	7748
+Enchanting	Enchant Chest - Lesser Stats	13700
+Enchanting	Enchant Chest - Living Stats	1213616
+Enchanting	Enchant Chest - Major Intellect	20028
+Enchanting	Enchant Chest - Major Stamina	20026
+Enchanting	Enchant Chest - Minor Absorption	7426
+Enchanting	Enchant Chest - Minor Intellect	7443
+Enchanting	Enchant Chest - Minor Stats	13626
+Enchanting	Enchant Chest - Retricutioner	435903
+Enchanting	Enchant Chest - Stamina	7857
+Enchanting	Enchant Chest - Stats	13941
+Enchanting	Enchant Chest - Superior Intellect	13917
+Enchanting	Enchant Chest - Superior Stamina	13858
+Enchanting	Enchant Cloak - Agility	1219587
+Enchanting	Enchant Cloak - Defense	13635
+Enchanting	Enchant Cloak - Dodge	25086
+Enchanting	Enchant Cloak - Fire Resistance	13657
+Enchanting	Enchant Cloak - Greater Defense	13746
+Enchanting	Enchant Cloak - Greater Fire Resistance	25081
+Enchanting	Enchant Cloak - Greater Nature Resistance	25082
+Enchanting	Enchant Cloak - Greater Resistance	20014
+Enchanting	Enchant Cloak - Lesser Agility	13882
+Enchanting	Enchant Cloak - Lesser Fire Resistance	7861
+Enchanting	Enchant Cloak - Lesser Protection	13421
+Enchanting	Enchant Cloak - Lesser Shadow Resistance	13522
+Enchanting	Enchant Cloak - Minor Agility	13419
+Enchanting	Enchant Cloak - Minor Protection	7771
+Enchanting	Enchant Cloak - Minor Resistance	7454
+Enchanting	Enchant Cloak - Resistance	13794
+Enchanting	Enchant Cloak - Stealth	25083
+Enchanting	Enchant Cloak - Subtlety	25084
+Enchanting	Enchant Cloak - Superior Defense	20015
+Enchanting	Enchant Gloves - Advanced Herbalism	13868
+Enchanting	Enchant Gloves - Advanced Mining	13841
+Enchanting	Enchant Gloves - Advanced Skinning	1248528
+Enchanting	Enchant Gloves - Agility	13815
+Enchanting	Enchant Gloves - Arcane Power	1213626
+Enchanting	Enchant Gloves - Fire Power	25078
+Enchanting	Enchant Gloves - Fishing	13620
+Enchanting	Enchant Gloves - Frost Power	25074
+Enchanting	Enchant Gloves - Greater Agility	20012
+Enchanting	Enchant Gloves - Greater Strength	20013
+Enchanting	Enchant Gloves - Healing Power	25079
+Enchanting	Enchant Gloves - Herbalism	13617
+Enchanting	Enchant Gloves - Holy Power	1213622
+Enchanting	Enchant Gloves - Lotus Claw	1294054
+Enchanting	Enchant Gloves - Mining	13612
+Enchanting	Enchant Gloves - Minor Haste	13948
+Enchanting	Enchant Gloves - Natural Power	1248645
+Enchanting	Enchant Gloves - Riding Skill	13947
+Enchanting	Enchant Gloves - Shadow Power	25073
+Enchanting	Enchant Gloves - Skinning	13698
+Enchanting	Enchant Gloves - Strength	13887
+Enchanting	Enchant Gloves - Superior Agility	25080
+Enchanting	Enchant Gloves - Superior Strength	1248640
+Enchanting	Enchant Gloves - Threat	25072
+Enchanting	Enchant Necklace - Agility	1249059
+Enchanting	Enchant Necklace - Deflection	1249060
+Enchanting	Enchant Necklace - Healing Power	1249058
+Enchanting	Enchant Necklace - Spell Power	1249057
+Enchanting	Enchant Necklace - Strength	1249019
+Enchanting	Enchant Off-Hand - Excellent Spirit	1219578
+Enchanting	Enchant Off-Hand - Superior Intellect	1219577
+Enchanting	Enchant Off-Hand - Wisdom	1219579
+Enchanting	Enchant Shield - Critical Strike	1220623
+Enchanting	Enchant Shield - Excellent Stamina	1219581
+Enchanting	Enchant Shield - Frost Resistance	13933
+Enchanting	Enchant Shield - Greater Spirit	13905
+Enchanting	Enchant Shield - Greater Stamina	20017
+Enchanting	Enchant Shield - Law of Nature	463871
+Enchanting	Enchant Shield - Lesser Block	13689
+Enchanting	Enchant Shield - Lesser Protection	13464
+Enchanting	Enchant Shield - Lesser Spirit	13485
+Enchanting	Enchant Shield - Lesser Stamina	13631
+Enchanting	Enchant Shield - Minor Stamina	13378
+Enchanting	Enchant Shield - Spirit	13659
+Enchanting	Enchant Shield - Stamina	13817
+Enchanting	Enchant Shield - Superior Spirit	20016
+Enchanting	Enchant Weapon - Agility	23800
+Enchanting	Enchant Weapon - Crusader	20034
+Enchanting	Enchant Weapon - Demonslaying	13915
+Enchanting	Enchant Weapon - Dismantle	435481
+Enchanting	Enchant Weapon - Fiery Weapon	13898
+Enchanting	Enchant Weapon - Grand Crusader	1231128
+Enchanting	Enchant Weapon - Grand Sorcerer	1231164
+Enchanting	Enchant Weapon - Greater Striking	13943
+Enchanting	Enchant Weapon - Healing Power	22750
+Enchanting	Enchant Weapon - Icy Chill	20029
+Enchanting	Enchant Weapon - Insight	1248757
+Enchanting	Enchant Weapon - Lesser Beastslayer	13653
+Enchanting	Enchant Weapon - Lesser Elemental Slayer	13655
+Enchanting	Enchant Weapon - Lesser Striking	13503
+Enchanting	Enchant Weapon - Lifestealing	20032
+Enchanting	Enchant Weapon - Mighty Intellect	23804
+Enchanting	Enchant Weapon - Mighty Spirit	23803
+Enchanting	Enchant Weapon - Minor Beastslayer	7786
+Enchanting	Enchant Weapon - Minor Striking	7788
+Enchanting	Enchant Weapon - Recovery	1248760
+Enchanting	Enchant Weapon - Revelation	1248805
+Enchanting	Enchant Weapon - Spell Power	22749
+Enchanting	Enchant Weapon - Strength	23799
+Enchanting	Enchant Weapon - Striking	13693
+Enchanting	Enchant Weapon - Superior Striking	20031
+Enchanting	Enchant Weapon - Unholy Weapon	20033
+Enchanting	Enchant Weapon - Winter's Might	21931
+Engineering	Tinker: Magnetic Displacement	1226212
+Engineering	Tinker: Nitro Boosts	1226211
+Engineering	Tinker: Teleport	1226210
+Survival	Bright Campfire	7359
+]==]
+}

@@ -2,6 +2,12 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.24.0 - 2026-12-10
+
+### New
+- **Mats to trade** - a recipe you price and plan on the Plans page (an enchant someone else casts for you) now leaves its materials listed under **Mats to trade** once the plan is over, so you know what to hand over. With a trade window open, **Fill trade** puts in the exact amounts, splitting a stack where needed. It won't add to a window that holds anything else or too many of something, and after filling it checks the window has exactly that craft's materials and says so, or says what to take out. What you trade comes off the list by itself; **Remove** drops a list you no longer need. A craft that needs more than six stacks takes two trades.
+- **Enchant tooltips in Recipe prices** - hover an enchant in the Recipe prices list to see what it gives. Recipes that make an item show the item, as before.
+
 ## v1.23.0 - 2026-12-08
 
 ### New

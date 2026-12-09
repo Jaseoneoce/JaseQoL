@@ -206,6 +206,7 @@ local function Tidy(recipient)
         -- or vendor materials of a plan still to buy (r.vendor)
         if not (r.done and next(r.done)) and not (r.own and next(r.own)) and not (r.make and next(r.make))
             and not (r.vendor and next(r.vendor)) then
+            Learn.KeepTrade(recipient, r.trade)
             RealmRequests()[recipient] = nil
         end
     end
@@ -1755,6 +1756,301 @@ function Learn.NextLogin()
     return collect
 end
 
+-------------------------------------------------------------------------------
+--  Mats to trade: a recipe priced and planned for someone else to make (an
+--  enchant) leaves its materials listed once the plan is over, with a button
+--  that puts the right amounts in the trade window. What is traded comes off
+--  the list, however it got into the window.
+--  JaseQoLDB.altRequest.toTrade = {[realm] = {[character] = {[label] = {[id] = n}}}}
+-------------------------------------------------------------------------------
+do
+    local TRADE_SLOTS = 6   -- (the seventh is the "will not be traded" slot)
+    Learn.TRADE_EVENTS = { TRADE_SHOW = true, TRADE_CLOSED = true, TRADE_ACCEPT_UPDATE = true,
+        TRADE_PLAYER_ITEM_CHANGED = true, TRADE_REQUEST_CANCEL = true, UI_INFO_MESSAGE = true }
+
+    local function ListsOf(who, create)
+        local realm = Alts and Alts.Realm()
+        if not (db and who and realm and realm ~= "?") then return nil end
+        db.toTrade = db.toTrade or {}
+        local t = db.toTrade[realm]
+        if not t then
+            if not create then return nil end
+            t = {}
+            db.toTrade[realm] = t
+        end
+        if not t[who] and create then t[who] = {} end
+        return t[who]
+    end
+
+    local function Redraw()
+        if win and win:IsShown() then win:Refresh() end
+    end
+
+    local function Drop(who, label)
+        local lists = ListsOf(who)
+        if not lists then return end
+        lists[label] = nil
+        if not next(lists) then db.toTrade[Alts.Realm()][who] = nil end
+    end
+
+    -- A plan is over (not cancelled): its lists stay, as what to hand over.
+    function Learn.KeepTrade(who, trade)
+        if not (trade and next(trade)) then return end
+        local lists = ListsOf(who, true)
+        if not lists then return end
+        for label, mats in pairs(trade) do
+            if type(mats) == "table" and next(mats) then lists[label] = mats end
+        end
+    end
+
+    -- A recipe was planned with nobody here to make it: what it takes, in all.
+    -- It rides on the plan (r.trade) until the plan is over; with no plan
+    -- (everything is in the bags already) it is listed straight away.
+    function Learn.PlanTrade(who, label, list, crafts)
+        local mats = {}
+        for _, m in ipairs(list or {}) do
+            if m.id and (m.per or 0) > 0 then mats[m.id] = (mats[m.id] or 0) + m.per * (crafts or 1) end
+        end
+        if not next(mats) then return end
+        Drop(who, label)
+        local r = RequestOf(who)
+        if r then
+            r.trade = r.trade or {}
+            r.trade[label] = mats
+        else
+            Learn.KeepTrade(who, { [label] = mats })
+        end
+    end
+
+    local function Title(label) return (label:gsub("^Recipe: ", "")) end
+
+    local function SortedIDs(mats)
+        local ids = {}
+        for id in pairs(mats) do ids[#ids + 1] = id end
+        table.sort(ids, function(a, b)
+            local na, nb = UI.ItemNameQuality(a), UI.ItemNameQuality(b)
+            if na ~= nb then return na < nb end
+            return a < b
+        end)
+        return ids
+    end
+
+    local function TradeOpen() return TradeFrame ~= nil and TradeFrame:IsShown() and true or false end
+
+    -- What I have put in the trade window: {[id] = n}, and the empty slots.
+    local function Offer()
+        local t, free = {}, {}
+        for i = 1, TRADE_SLOTS do
+            local link = GetTradePlayerItemLink and GetTradePlayerItemLink(i)
+            local id = type(link) == "string" and tonumber(link:match("item:(%d+)"))
+            if id then
+                local n = 1
+                if GetTradePlayerItemInfo then
+                    local _, _, q = GetTradePlayerItemInfo(i)
+                    if type(q) == "number" and q > 0 then n = q end
+                end
+                t[id] = (t[id] or 0) + n
+            elseif not link then
+                free[#free + 1] = i
+            end
+        end
+        return t, free
+    end
+
+    -- Is my side of the window this list and nothing else, in the right amounts?
+    -- Returns exact (true: all of it, nothing more), wrong = { what must come
+    -- out }, missing = { what is still to go in }.
+    local function Check(mats, inTrade)
+        local wrong, missing = {}, {}
+        local ids = {}
+        for id in pairs(inTrade) do ids[#ids + 1] = id end
+        table.sort(ids)
+        for _, id in ipairs(ids) do
+            local n, want = inTrade[id], mats[id] or 0
+            if want == 0 then
+                wrong[#wrong + 1] = ItemText(id, n) .. " (not for this)"
+            elseif n > want then
+                wrong[#wrong + 1] = ItemText(id, n - want) .. " too many"
+            end
+        end
+        for _, id in ipairs(SortedIDs(mats)) do
+            local left = mats[id] - (inTrade[id] or 0)
+            if left > 0 then missing[#missing + 1] = ItemText(id, left) end
+        end
+        return #wrong == 0 and #missing == 0, wrong, missing
+    end
+
+    -- Once the items have landed in the window: say whether it is right.
+    local function Verify(label)
+        local lists = ListsOf(Alts.MyName())
+        local mats = lists and lists[label]
+        if not (mats and TradeOpen()) then return end
+        local exact, wrong, missing = Check(mats, (Offer()))
+        if exact then
+            Status(("Checked: the trade window has exactly the mats for %s."):format(Title(label)))
+        elseif #wrong > 0 then
+            Status(("Don't accept yet. Take out of the trade window: %s."):format(table.concat(wrong, ", ")))
+        else
+            Status(("Checked: only mats for %s are in the trade window. Still to go in: %s."):format(Title(label), table.concat(missing, ", ")))
+        end
+        Redraw()
+    end
+
+    -- Put what one list still needs into the trade window: whole stacks where
+    -- they fit, a split stack for the rest. What is in the window already counts.
+    function Learn.FillTrade(label)
+        local me = Alts.MyName()
+        local lists = ListsOf(me)
+        local mats = lists and lists[label]
+        if not mats then return end
+        if not TradeOpen() then Status("Open a trade first.") return end
+        if not (ClickTradeButton and C and C.PickupContainerItem and C.SplitContainerItem and ClearCursor) then
+            Status("This version of the game doesn't let an addon fill the trade window.")
+            return
+        end
+        local inTrade, free = Offer()
+        -- (nothing is added to a window that has the wrong things in it)
+        local _, wrong = Check(mats, inTrade)
+        if #wrong > 0 then
+            Status(("Take out of the trade window first: %s."):format(table.concat(wrong, ", ")))
+            return
+        end
+        local stacks, short, full = 0, {}, false
+        ClearCursor()
+        for _, id in ipairs(SortedIDs(mats)) do
+            local need = mats[id] - (inTrade[id] or 0)
+            for _, bag in ipairs(Alts.BagIDs()) do
+                if need <= 0 or full then break end
+                for slot = 1, NumSlots(bag) do
+                    if need <= 0 then break end
+                    local i = Info(bag, slot)
+                    if i and i.itemID == id and not i.isBound and not i.isLocked then
+                        local to = table.remove(free, 1)
+                        if not to then full = true; break end
+                        local n = i.stackCount or 1
+                        if n <= need then
+                            C.PickupContainerItem(bag, slot)
+                        else
+                            C.SplitContainerItem(bag, slot, need)
+                            n = need
+                        end
+                        ClickTradeButton(to)
+                        ClearCursor()
+                        need, stacks = need - n, stacks + 1
+                    end
+                end
+            end
+            if need > 0 and not full then short[#short + 1] = ItemText(id, need) end
+        end
+        local msg
+        if stacks > 0 then
+            msg = ("Put %d stack%s in the trade window."):format(stacks, stacks == 1 and "" or "s")
+        elseif not full and #short == 0 then
+            msg = "It's all in the trade window already."
+        else
+            msg = "Nothing was put in the trade window."
+        end
+        if full then msg = msg .. " The window is full: make this trade, then fill again for the rest." end
+        if #short > 0 then msg = msg .. " Not in your bags: " .. table.concat(short, ", ") .. "." end
+        Status(msg)
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.7, function() JQ.Try("requests: checking the trade", Verify, label) end)
+        end
+    end
+
+    -- A trade went through: what was in my side of the window comes off the lists.
+    local function Traded(given)
+        local me = Alts.MyName()
+        local lists = ListsOf(me)
+        if not (lists and next(lists)) then return end
+        local labels = {}
+        for label in pairs(lists) do labels[#labels + 1] = label end
+        table.sort(labels)
+        for _, label in ipairs(labels) do
+            local mats, took = lists[label], false
+            for id, n in pairs(given) do
+                local take = math.min(mats[id] or 0, n)
+                if take > 0 then
+                    mats[id] = mats[id] - take
+                    if mats[id] <= 0 then mats[id] = nil end
+                    given[id] = n - take
+                    took = true
+                end
+            end
+            if took then
+                if not next(mats) then
+                    Drop(me, label)
+                    JQ.Print(("Traded everything for %s."):format(Title(label)))
+                else
+                    local parts = {}
+                    for _, id in ipairs(SortedIDs(mats)) do parts[#parts + 1] = ItemText(id, mats[id]) end
+                    JQ.Print(("Still to trade for %s: %s."):format(Title(label), table.concat(parts, ", ")))
+                end
+            end
+        end
+    end
+
+    local offered   -- {[id] = n}: my side of the window as last seen
+    function Learn.TradeEvent(event, a, b)
+        if event == "UI_INFO_MESSAGE" then
+            local done = ERR_TRADE_COMPLETE ~= nil and (a == ERR_TRADE_COMPLETE or b == ERR_TRADE_COMPLETE)
+            local off = ERR_TRADE_CANCELLED ~= nil and (a == ERR_TRADE_CANCELLED or b == ERR_TRADE_CANCELLED)
+            if not (done or off) then return end
+            if done and offered then Traded(offered) end
+            offered = nil
+        elseif event == "TRADE_SHOW" or event == "TRADE_REQUEST_CANCEL" then
+            offered = nil
+        elseif event == "TRADE_PLAYER_ITEM_CHANGED" or event == "TRADE_ACCEPT_UPDATE" then
+            offered = Offer()
+        end
+        Redraw()
+    end
+
+    function Learn.TradeRows(add)
+        local me = Alts.MyName()
+        local lists = ListsOf(me)
+        if not (lists and next(lists)) then return end
+        local open = TradeOpen()
+        local bags = Holdings(me)
+        local inTrade = open and (Offer()) or {}
+        local labels = {}
+        for label in pairs(lists) do labels[#labels + 1] = label end
+        table.sort(labels)
+        add({ head = "Mats to trade" })
+        for _, label in ipairs(labels) do
+            local mats = lists[label]
+            add({ text = "|cffffd25a" .. Title(label) .. "|r", indent = true, button = "Fill trade", enabled = open,
+                  why = "Open a trade with whoever is making it first.",
+                  action = function() Learn.FillTrade(label) end })
+            for _, id in ipairs(SortedIDs(mats)) do
+                local n, have, there = mats[id], bags[id] or 0, inTrade[id] or 0
+                local note
+                if there > n then
+                    note = ("|cff" .. UI.BAD .. "%d too many in the trade window|r"):format(there - n)
+                elseif there == n then
+                    note = "|cff" .. UI.GOOD .. "in the trade window|r"
+                elseif have + there >= n then
+                    note = ("|cff" .. UI.MUTED_HEX .. "in your bags: %d|r"):format(have)
+                else
+                    note = ("|cff" .. UI.WARN .. "in your bags: %d|r"):format(have)
+                end
+                add({ icon = id, indent = 2, text = ItemText(id, n) .. "  " .. note })
+            end
+            if open then
+                local exact, wrong, missing = Check(mats, inTrade)
+                if next(inTrade) then
+                    add({ indent = 2, text = exact and ("|cff" .. UI.GOOD .. "The trade window has exactly these mats.|r")
+                        or #wrong > 0 and ("|cff" .. UI.BAD .. "Take out of the trade window: " .. table.concat(wrong, ", ") .. "|r")
+                        or ("|cff" .. UI.WARN .. "Still to go in: " .. table.concat(missing, ", ") .. "|r") })
+                end
+            end
+            add({ text = "Handed over another way, or not needed any more?", muted = true, indent = 2,
+                  button = "Remove", enabled = true,
+                  action = function() Drop(me, label); Redraw() end })
+        end
+    end
+end
+
 local function Rows()
     local rows = {}
     local function add(r) rows[#rows + 1] = r end
@@ -1762,6 +2058,9 @@ local function Rows()
 
     -- A recipe being priced (the search box): what it was looked up for, so first.
     JQ.Try("requests: recipe prices", Learn.PriceRows, add)
+
+    -- Finished plans for something someone else makes: what to hand over.
+    JQ.Try("requests: mats to trade", Learn.TradeRows, add)
 
     -- A sell plan (Market > Mats > Plan sales): what's left to post, and Post next.
     if JQ.Market and JQ.Market.SellRows then JQ.Try("requests: sell plan", JQ.Market.SellRows, add) end
@@ -2205,6 +2504,12 @@ local function Build()
                     GameTooltip:AddLine(("Each alt keeps %d of these. Right-click to change that."):format(Keep(d.itemID)), 1, 0.82, 0.2, true)
                     GameTooltip:Show()
                 end
+            elseif d and d.spell then
+                -- an enchant: what it gives
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                local ok = GameTooltip.SetSpellByID and pcall(GameTooltip.SetSpellByID, GameTooltip, d.spell)
+                if not ok then ok = pcall(GameTooltip.SetHyperlink, GameTooltip, "spell:" .. d.spell) end
+                if ok and GameTooltip:NumLines() > 0 then GameTooltip:Show() else GameTooltip:Hide() end
             elseif d and self.text.IsTruncated and self.text:IsTruncated() then
                 GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
                 GameTooltip:SetText(d.head or d.step or d.text or "", 1, 1, 1, 1, true)
@@ -3093,9 +3398,11 @@ local function MiniLines()
 end
 
 -- This character's own request is over: drop it and say so.
-function FinishRequest(msg)
+-- cancelled: nothing of it stays (a finished plan's mats to trade do).
+function FinishRequest(msg, cancelled)
     local me = Alts.MyName()
     if not (me and RealmRequests()[me]) then return end
+    if not cancelled then Learn.KeepTrade(me, RealmRequests()[me].trade) end
     RealmRequests()[me] = nil
     if msg then JQ.Print(msg) end
     if win and win:IsShown() then win:Refresh() end
@@ -3682,11 +3989,17 @@ local allRecipes, matNames
 local function AllRecipes()
     if allRecipes then return allRecipes end
     allRecipes = {}
+    -- (an enchant makes no item: its spell is what has a tooltip)
+    local spells = {}
+    for _, blob in ipairs(JQ.RECIPE_SPELLS or {}) do
+        for prof, name, spell in blob:gmatch("([^\t\n]*)\t([^\t\n]*)\t(%d+)\n") do spells[prof .. "\t" .. name] = tonumber(spell) end
+    end
     for _, blob in ipairs(JQ.TRADE_RECIPES or {}) do
         for prof, name, out, n, skill, trainer, mats in blob:gmatch("([^\t\n]*)\t([^\t\n]*)\t(%d+)\t(%d+)\t(%d+)\t(%d)\t([^\n]*)\n") do
             local e = { prof = prof, name = name, out = tonumber(out), n = math.max(1, tonumber(n) or 1),
                         skill = tonumber(skill) or 0, trainer = trainer == "1", mats = {} }
             for rid, q in mats:gmatch("(%d+):(%d+)") do e.mats[#e.mats + 1] = { id = tonumber(rid), q = tonumber(q) } end
+            if e.out == 0 then e.spell = spells[prof .. "\t" .. name] end
             if #e.mats > 0 then allRecipes[#allRecipes + 1] = e end
         end
     end
@@ -3803,7 +4116,7 @@ function Learn.PriceRows(add)
                 break
             end
             local total, unpriced = RecipeCost(e, n)
-            add({ icon = e.out > 0 and e.out or nil, indent = true,
+            add({ icon = e.out > 0 and e.out or nil, spell = e.spell, indent = true,
                   text = ("%s  |cff" .. UI.MUTED_HEX .. "%s %d - %s|r"):format(e.name, e.prof, e.skill,
                       total > 0 and (("about %s"):format(Money(total)) .. (unpriced > 0 and (", %d unpriced"):format(unpriced) or "")) or "no prices yet"),
                   button = "Price", enabled = true, action = function() priceFind.pick = e end })
@@ -3812,7 +4125,7 @@ function Learn.PriceRows(add)
     end
 
     local e = pick
-    add({ icon = e.out > 0 and e.out or nil, indent = true,
+    add({ icon = e.out > 0 and e.out or nil, spell = e.spell, indent = true,
           text = ("|cffffd25a%s|r  |cff" .. UI.MUTED_HEX .. "%s %d, %s%s|r"):format(e.name, e.prof, e.skill,
               e.trainer and "from a trainer" or "from a recipe or pattern",
               n > 1 and (" - for " .. n .. " crafts") or ""),
@@ -4489,6 +4802,10 @@ ev:SetScript("OnEvent", function(_, event, ...)
         if chain and ... == "player" then JQ.Try("craft order", ChainEvent, event) end
         return
     end
+    if Learn.TRADE_EVENTS[event] then
+        JQ.Try("requests: mats to trade", Learn.TradeEvent, event, ...)
+        return
+    end
     if MINI_EVENTS[event] then QueueMini() end
     if event == "MERCHANT_SHOW" or event == "MERCHANT_UPDATE" then
         JQ.Try("requests: learning vendor items", LearnVendor)
@@ -4676,7 +4993,8 @@ JQ.byKey[KEY].onLoad = function()
         "BANKFRAME_OPENED", "BANKFRAME_CLOSED", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW",
         "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "QUEST_LOG_UPDATE",
         "PLAYER_MONEY", "AUCTION_HOUSE_PURCHASE_COMPLETED", "COMMODITY_PURCHASE_SUCCEEDED", "COMMODITY_PURCHASED",
-        "COMMODITY_PURCHASE_FAILED" }) do
+        "COMMODITY_PURCHASE_FAILED", "TRADE_SHOW", "TRADE_CLOSED", "TRADE_ACCEPT_UPDATE", "TRADE_PLAYER_ITEM_CHANGED",
+        "TRADE_REQUEST_CANCEL", "UI_INFO_MESSAGE" }) do
         pcall(ev.RegisterEvent, ev, e)
     end
     HookBuys()
@@ -4728,6 +5046,7 @@ local function TakeOut(r, label)
     if r.plans then r.plans[label] = nil end
     if r.uses then r.uses[label] = nil end
     if r.vendor then r.vendor[label] = nil end
+    if r.trade then r.trade[label] = nil end
     for id, m in pairs(r.make or {}) do
         if m.goal == label then
             r.make[id] = nil
@@ -4828,9 +5147,12 @@ function PlanFor(label, list, crafts, title, goal, who, reach)
         if not quiet then JQ.Print(("From a vendor for %s%s: %s."):format(label, whose, table.concat(parts, ", "))) end
         QueueMini(true)
     end
+    -- (a recipe priced and planned with no craft step: someone else makes it)
+    local toTrade = not (goal and goal.id) and label:find("^Recipe: ") ~= nil
     if not next(request) and own == 0 and made == 0 and next(vend) then
         vendorStep()
         AddRequest(who, {}, label)
+        if toTrade then Learn.PlanTrade(who, label, list, crafts) end
         return true
     end
     if not next(request) and own == 0 and made == 0 then
@@ -4841,6 +5163,12 @@ function PlanFor(label, list, crafts, title, goal, who, reach)
             return true
         end
         if again then AddRequest(who, {}, nil) end   -- tidies away what was taken back out
+        if toTrade and tot.vendor == 0 then
+            Learn.PlanTrade(who, label, list, crafts)
+            JQ.Print(("Everything for %s is in %s bags: it's on the Plans page under Mats to trade."):format(title,
+                who == me and "your" or (Alts.Display(who) .. "'s")))
+            return false
+        end
         JQ.Print(tot.vendor > 0 and ("Nothing to plan for %s: the rest is sold by vendors."):format(title)
             or ("Nothing to plan for %s: it's all in %s bags."):format(title, who == me and "your" or (Alts.Display(who) .. "'s")))
         return false
@@ -4848,6 +5176,7 @@ function PlanFor(label, list, crafts, title, goal, who, reach)
     AddRequest(who, request, label)
     remember()
     vendorStep(true)
+    if toTrade then Learn.PlanTrade(who, label, list, crafts) end
     local toBuy, order
     if who == me then toBuy, order = BuyList(me) else toBuy, order = ShortList(who) end
     -- one line for the whole plan: the Plans page has the items
@@ -4956,7 +5285,7 @@ function CancelPlan(msg)
     local me = Alts.MyName()
     local r = me and RequestOf(me)
     if r then undo = { who = me, data = Copy(r), at = GetTime() } end
-    FinishRequest(msg or "Plan cancelled.")
+    FinishRequest(msg or "Plan cancelled.", true)
     if r then
         JQ.Print(("Undo cancel on the Plans page brings the plan back for the next %d seconds."):format(UNDO_SECS))
         C_Timer.After(UNDO_SECS + 0.1, function()
