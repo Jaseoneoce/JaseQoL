@@ -25,7 +25,7 @@ local GROUPS = {
         "profView", "mcRequest", "planConfirm", { "planSubMats", { "planMakeCheaper" } }, "craftProgress",
         "boeGuard", "ahCopperWarn" } },
     { "Alts", "Plans, Send mats, the alt inventory and crates", {
-        { "altTracker", { "altTooltip", "altInventory", "bankMail", "altRequest", "requestMini" } }, "questPlan" } },
+        { "altTracker", { "altTooltip", "altInventory", "bankMail", "altRequest", "requestMini", "requestMiniAttach" } }, "questPlan" } },
     { "Gear", "Wishlist and the Dungeon Journal", { "wishlist", "wishlistTracker", "djOverhaul", "djSkin" } },
     { "Panels", "The small panels and the buttons that open JaseTools", {
         { "handInCounter", { "handInRepBar" } }, "specSwap",
@@ -72,6 +72,7 @@ local NEEDS = {
     planConfirm = "altRequest", planSubMats = "altRequest", craftProgress = "altRequest", mcRequest = "altRequest",
     profView = "altRequest", questPlan = "altRequest", wishlistTracker = "wishlist",
     requestMini = "altRequest",   -- (it sits beside Request mats from alts, under Alt tracking)
+    requestMiniAttach = "requestMini",
 }
 local PARENT = {}   -- child key -> the switch it is indented under
 for _, g in ipairs(GROUPS) do

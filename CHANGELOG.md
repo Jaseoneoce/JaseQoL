@@ -2,6 +2,15 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.25.0 - 2026-12-10
+
+### New
+- **Plan popout follows the window** - while the trade, mail, auction house or bank window is open, the plan popout sits at that window's right edge, so the step you do there and its button are next to it. It goes back to where you dragged it when the window closes. On by default; switch it off under Plan popout in the settings.
+- **Mats to trade in the popout** - with a trade open and mats to hand over, the popout shows those mats, whether the trade window has exactly them, and a **Fill trade** button, even when no plan is running.
+
+### Fixed
+- **Mats to trade with two lists** - only the list you are trading is checked against the trade window; the other no longer reports its items as wrong.
+
 ## v1.24.0 - 2026-12-10
 
 ### New

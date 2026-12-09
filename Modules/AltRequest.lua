@@ -1784,6 +1784,7 @@ do
 
     local function Redraw()
         if win and win:IsShown() then win:Refresh() end
+        QueueMini()
     end
 
     local function Drop(who, label)
@@ -2006,6 +2007,69 @@ do
         Redraw()
     end
 
+    -- The list this trade is about: the one the window has something of, else the first.
+    local function Active(lists, inTrade)
+        local labels = {}
+        for label in pairs(lists) do labels[#labels + 1] = label end
+        table.sort(labels)
+        for _, label in ipairs(labels) do
+            for id in pairs(inTrade) do
+                if lists[label][id] then return label, labels end
+            end
+        end
+        return labels[1], labels
+    end
+
+    -- For the plan popout while a trade is open: the lists, as its lines (nil: none).
+    function Learn.TradeLines()
+        if not TradeOpen() then return nil end
+        local me = Alts.MyName()
+        local lists = ListsOf(me)
+        if not (lists and next(lists)) then return nil end
+        local bags = Holdings(me)
+        local inTrade = Offer()
+        local active, labels = Active(lists, inTrade)
+        local lines = {}
+        for _, label in ipairs(labels) do
+            local mats = lists[label]
+            lines[#lines + 1] = { head = true, text = "To trade for " .. Title(label) }
+            for _, id in ipairs(SortedIDs(mats)) do
+                local n, have = mats[id], bags[id] or 0
+                local there = label == active and (inTrade[id] or 0) or 0
+                local tag
+                if there > n then
+                    tag = ("|cff" .. UI.BAD .. "%d too many|r"):format(there - n)
+                elseif there == n then
+                    tag = "|cff" .. UI.GOOD .. "in the trade|r"
+                elseif have + there >= n then
+                    tag = ("in bags %d"):format(have)
+                else
+                    tag = ("|cff" .. UI.WARN .. "in bags %d|r"):format(have)
+                end
+                lines[#lines + 1] = { item = id, text = ItemText(id, n), tag = tag, now = true, sub = true }
+            end
+            if label == active and next(inTrade) then
+                local exact, wrong, missing = Check(mats, inTrade)
+                lines[#lines + 1] = { now = true, sub = true,
+                    text = exact and ("|cff" .. UI.GOOD .. "The trade window has exactly these mats.|r")
+                        or #wrong > 0 and ("|cff" .. UI.BAD .. "Take out of the trade window: " .. table.concat(wrong, ", ") .. "|r")
+                        or ("|cff" .. UI.WARN .. "Still to go in: " .. table.concat(missing, ", ") .. "|r") }
+            end
+        end
+        return lines
+    end
+
+    -- And its button: { label, run, can it be pressed, nil, why not }.
+    function Learn.TradeStep()
+        local lists = ListsOf(Alts.MyName())
+        if not (lists and next(lists) and TradeOpen()) then return nil end
+        local label = Active(lists, (Offer()))
+        local exact, wrong = Check(lists[label], (Offer()))
+        return { "Fill trade", function() Learn.FillTrade(label) end, not exact and #wrong == 0, nil,
+            exact and "The trade window already has exactly these mats."
+                or ("Take out of the trade window first: " .. table.concat(wrong, ", ") .. ".") }
+    end
+
     function Learn.TradeRows(add)
         local me = Alts.MyName()
         local lists = ListsOf(me)
@@ -2013,9 +2077,7 @@ do
         local open = TradeOpen()
         local bags = Holdings(me)
         local inTrade = open and (Offer()) or {}
-        local labels = {}
-        for label in pairs(lists) do labels[#labels + 1] = label end
-        table.sort(labels)
+        local active, labels = Active(lists, inTrade)
         add({ head = "Mats to trade" })
         for _, label in ipairs(labels) do
             local mats = lists[label]
@@ -2023,7 +2085,8 @@ do
                   why = "Open a trade with whoever is making it first.",
                   action = function() Learn.FillTrade(label) end })
             for _, id in ipairs(SortedIDs(mats)) do
-                local n, have, there = mats[id], bags[id] or 0, inTrade[id] or 0
+                local n, have = mats[id], bags[id] or 0
+                local there = label == active and (inTrade[id] or 0) or 0
                 local note
                 if there > n then
                     note = ("|cff" .. UI.BAD .. "%d too many in the trade window|r"):format(there - n)
@@ -2036,7 +2099,7 @@ do
                 end
                 add({ icon = id, indent = 2, text = ItemText(id, n) .. "  " .. note })
             end
-            if open then
+            if open and label == active then
                 local exact, wrong, missing = Check(mats, inTrade)
                 if next(inTrade) then
                     add({ indent = 2, text = exact and ("|cff" .. UI.GOOD .. "The trade window has exactly these mats.|r")
@@ -2669,6 +2732,28 @@ local MINI_EVENTS = {
 local mini, miniHidden, miniQueued
 function Learn.MiniHidden() return miniHidden and JQ.IsEnabled(MINI_KEY) and true or false end
 local dockHost   -- a frame of another JaseTools window the plan sits in while that window is open
+
+-- Plan popout follows the window: while the trade, mail, auction house or bank
+-- window is open the popout sits at its right edge, where the step is done,
+-- and goes back to where you left it when that window closes.
+JQ.AddModule({
+    key = "requestMiniAttach",
+    label = "Plan popout follows the window",
+    description = "The plan popout sits beside the trade, mail, auction house or bank window while one is open. Needs Plan popout.",
+    longDescription = "While the trade, mail, auction house or bank window is open, the plan popout moves to that window's right edge, so the step you do there and its button are next to it. It goes back to where you dragged it when the window closes. With a trade open and mats to trade listed, it shows those mats and the Fill trade button instead of the plan.",
+    default = true,
+})
+-- The window the popout sits beside right now, or nil.
+function Learn.AttachTo()
+    if dockHost or not (JQ.IsEnabled(MINI_KEY) and JQ.IsEnabled("requestMiniAttach")) then return nil end
+    for _, name in ipairs({ "TradeFrame", "MailFrame", "AuctionHouseFrame", "AuctionFrame", "BankFrame" }) do
+        local f = _G[name]
+        if type(f) == "table" and f.IsShown and f:IsShown() then return f end
+    end
+    return nil
+end
+JQ.byKey.requestMiniAttach.onEnable = function() QueueMini() end
+JQ.byKey.requestMiniAttach.onDisable = function() QueueMini() end
 
 local function Sum(t)
     local n = 0
@@ -3506,6 +3591,13 @@ local function BuildMini()
         if self.close then self.close:Show() end
         self:SetParent(UIParent)
         self:SetFrameStrata("MEDIUM")
+        -- beside the window in use (not dragged there: its own place is kept)
+        local beside = Learn.AttachTo()
+        self.beside = beside
+        if beside then
+            self:SetPoint("TOPLEFT", beside, "TOPRIGHT", 6, 0)
+            return
+        end
         local pos = db.mini.pos
         if pos then
             self:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", pos[1], pos[2])
@@ -3517,10 +3609,10 @@ local function BuildMini()
     mini:EnableMouse(true)
     mini:SetMovable(true)
     mini:RegisterForDrag("LeftButton")
-    mini:SetScript("OnDragStart", function(self) if not dockHost then self:StartMoving() end end)
+    mini:SetScript("OnDragStart", function(self) if not dockHost and not self.beside then self:StartMoving() end end)
     mini:SetScript("OnDragStop", function(self)
         self:StopMovingOrSizing()
-        if dockHost then return end
+        if dockHost or self.beside then return end
         local x, y = self:GetLeft(), self:GetTop()
         if x and y then db.mini.pos = { x, y } end
         self:Place()
@@ -3641,9 +3733,11 @@ end
 
 local function RefreshMini()
     -- docked in the Professions window it always shows (that window asked for it)
-    local show = db and Alts and Alts.MyName() and JQ.IsEnabled(KEY) and next(RealmRequests()) ~= nil
+    -- a trade is open and there are mats to hand over: those, not the plan
+    local trading = (db and Alts and Alts.MyName() and not dockHost and JQ.IsEnabled(KEY)) and Learn.TradeLines() or nil
+    local show = db and Alts and Alts.MyName() and JQ.IsEnabled(KEY) and (next(RealmRequests()) ~= nil or trading ~= nil)
         and (dockHost ~= nil or (not miniHidden and JQ.IsEnabled(MINI_KEY)))
-    local lines = show and MiniLines() or {}
+    local lines = show and (trading or MiniLines()) or {}
     -- compact (floating only): each plan's heading and the step to do now.
     -- A long plan starts that way until the - / + button says otherwise.
     local compact = db.mini and db.mini.compact
@@ -3652,7 +3746,7 @@ local function RefreshMini()
         mini.compactNow = compact
         if mini.compactBtn then mini.compactBtn.text:SetText(compact and "+" or "-") end
     end
-    if compact and not dockHost and #lines > 0 then
+    if compact and not dockHost and not trading and #lines > 0 then
         local out, inCur = {}, false
         for _, d in ipairs(lines) do
             if d.head then
@@ -3678,6 +3772,8 @@ local function RefreshMini()
     end
     if mini.dockedTo ~= dockHost then
         mini.dockedTo = dockHost
+        mini:Place()
+    elseif mini.beside ~= Learn.AttachTo() then
         mini:Place()
     end
     -- text lines wrap, so each row is placed under the one before by its real height
@@ -3848,7 +3944,7 @@ local function RefreshMini()
 
     -- this character's step, as one button (the Plans page's "Next:" line has the same one)
     local b = mini.action
-    local pick = Learn.NextStep()
+    local pick = trading and Learn.TradeStep() or Learn.NextStep()
     if pick then
         b.text:SetText(pick[1])
         b.run = pick[2]
