@@ -2748,7 +2748,23 @@ function Learn.AttachTo()
     if dockHost or not (JQ.IsEnabled(MINI_KEY) and JQ.IsEnabled("requestMiniAttach")) then return nil end
     for _, name in ipairs({ "TradeFrame", "MailFrame", "AuctionHouseFrame", "AuctionFrame", "BankFrame" }) do
         local f = _G[name]
-        if type(f) == "table" and f.IsShown and f:IsShown() then return f end
+        if type(f) == "table" and f.IsShown and f:IsShown() then
+            -- JaseTools' own side panel sits at that window's right edge too
+            -- (Send mats at the mailbox, the sell plan at the auction house):
+            -- go beside it, not under it.
+            local mats = (name == "MailFrame" and _G.JaseQoLSendMats)
+                or ((name == "AuctionHouseFrame" or name == "AuctionFrame") and _G.JaseQoLSellPanel)
+            if mats then
+                if not mats.jqMiniHooked then
+                    mats.jqMiniHooked = true
+                    mats:HookScript("OnShow", function() QueueMini() end)
+                    mats:HookScript("OnHide", function() QueueMini() end)
+                end
+                local ml, fr = mats:GetLeft(), f:GetRight()
+                if mats:IsShown() and ml and fr and ml >= fr - 1 then return mats end
+            end
+            return f
+        end
     end
     return nil
 end
@@ -3973,6 +3989,9 @@ function QueueMini(show)
         JQ.Try("request plan popout", RefreshMini)
     end)
 end
+
+-- (the Send mats panel calls this when it moves: the popout sits beside it)
+JQ.QueuePlanPopout = function() QueueMini() end
 
 JQ.byKey[MINI_KEY].onEnable = function() QueueMini(true) end
 JQ.byKey[MINI_KEY].onDisable = function() if mini then mini:Hide() end end

@@ -448,6 +448,8 @@ local function BuildPanel()
         else
             self:SetPoint("TOPRIGHT", to, "TOPLEFT", -8, 0)
         end
+        -- the plan popout sits beside this panel while it is on the right
+        if JQ.QueuePlanPopout then JQ.QueuePlanPopout() end
     end
     panel:Reanchor()
     UI.Fill(panel, 0.045, 0.045, 0.05, 0.96)
@@ -480,7 +482,18 @@ local function BuildPanel()
     box:SetPoint("TOPLEFT", panel.listHead, "BOTTOMLEFT", -2, -4)
     box:SetPoint("RIGHT", -8, 0)
     box:SetPoint("BOTTOM", 0, 102)
-    panel.list = UI.List(box, 24, function(L)
+    panel.box = box
+    -- The list is as tall as what is in it (up to LIST_MAX rows, then it
+    -- scrolls; no box at all when there is nothing), and the panel with it.
+    local ROW_H, LIST_MAX = 24, 12
+    function panel:Fit(nItems)
+        local rows = math.min(nItems or 0, LIST_MAX)
+        local boxH = rows > 0 and (rows * ROW_H + 6) or 0
+        self.box:SetShown(rows > 0)
+        local headH = math.max(12, self.listHead:GetStringHeight() or 12)
+        self:SetHeight(50 + self.altArea:GetHeight() + 10 + headH + 4 + boxH + (rows > 0 and 102 or 96))
+    end
+    panel.list = UI.List(box, ROW_H, function(L)
         local row = CreateFrame("Button", nil, L)
         UI.Fill(row, 1, 1, 1, 0.08, "HIGHLIGHT")
         row.icon = row:CreateTexture(nil, "ARTWORK")
@@ -564,9 +577,22 @@ local function BuildPanel()
     function panel:Refresh()
         if not self:IsShown() then return end
         self:Reanchor()
-        local alts = {}
+        -- Only the alts something in your bags goes to are listed.
+        local withMats, anyMats = {}, false
+        for _, e in ipairs(AltsWithMats()) do withMats[e.name], anyMats = e.stacks, true end
+        local alts, known = {}, 0
         for _, e in ipairs(Alts.List(true)) do
-            if e.name ~= Alts.MyName() then alts[#alts + 1] = e end
+            if e.name ~= Alts.MyName() then
+                known = known + 1
+                if withMats[e.name] then alts[#alts + 1] = e end
+            end
+        end
+        -- the one picked has nothing (left) to send: go to the first that has
+        local valid = false
+        for _, e in ipairs(alts) do if e.name == db.lastAlt then valid = true end end
+        if not valid and alts[1] and not job then
+            db.lastAlt = alts[1].name
+            valid = true
         end
         -- alt buttons, two per row. With many alts they go down to one line
         -- each (what an alt gets is in its tooltip) and the panel grows, so
@@ -592,6 +618,10 @@ local function BuildPanel()
                     local cats = AltCategories(self2.alt)
                     GameTooltip:AddLine(#cats > 0 and ("Gets: " .. table.concat(cats, ", "))
                         or "Nothing assigned yet: press Setup.", 0.85, 0.85, 0.88, true)
+                    local n = self2.stacks or 0
+                    if n > 0 then
+                        GameTooltip:AddLine(("In your bags for them: %d stack%s."):format(n, n == 1 and "" or "s"), 0.30, 0.95, 0.40, true)
+                    end
                     GameTooltip:Show()
                 end)
                 b:SetScript("OnLeave", UI.HideTip)
@@ -612,28 +642,29 @@ local function BuildPanel()
             local cats = AltCategories(e.name)
             b.sub:SetText(#cats > 0 and table.concat(cats, ", ") or "|cff" .. UI.BAD .. "nothing assigned|r")
             b.sub:SetShown(not compact)
+            b.stacks = withMats[e.name] or 0
             b:SetOn(db.lastAlt == e.name)
             b:Show()
         end
-        local altH = math.max(1, math.ceil(#alts / 2)) * pitch
+        local altH = math.max(1, math.ceil(#alts / 2) * pitch)
         self.altArea:SetHeight(altH)
-        self:SetHeight(442 + math.max(0, altH - 120))
         -- Send to all (Stop while it runs)
         self.sendAll.text:SetText(all and "Stop" or "Send to all")
         self.sendAll:SetOn(all ~= nil)
-        self.sendAll:SetEnabledLook(all ~= nil or (not job and #AltsWithMats() > 0))
+        self.sendAll:SetEnabledLook(all ~= nil or (not job and anyMats))
 
         if #alts == 0 then
-            self.listHead:SetText("Log in on your alts once so JaseTools knows them.")
+            self.listHead:SetText(known == 0 and "Log in on your alts once so JaseTools knows them."
+                or "Nothing in your bags for any alt. Setup picks what goes to whom.")
+            self:Fit(0)
             self.list:SetItems({})
             self.summary:SetText("")
             self.send:SetEnabledLook(false)
             return
         end
-        local valid = false
-        for _, e in ipairs(alts) do if e.name == db.lastAlt then valid = true end end
         if not valid then
             self.listHead:SetText("Pick an alt to see what goes to them.")
+            self:Fit(0)
             self.list:SetItems({})
             self.summary:SetText("")
             self.send:SetEnabledLook(false)
@@ -655,6 +686,7 @@ local function BuildPanel()
         end
         table.sort(items, function(a, b) return UI.ItemNameQuality(a.id) < UI.ItemNameQuality(b.id) end)
         self.listHead:SetText("In your bags for " .. Alts.Display(db.lastAlt))
+        self:Fit(#items)
         self.list:SetItems(items)
         local mails = math.ceil(#stacks / MAX_ATTACH)
         self.summary:SetText((#stacks == 0 and "Nothing in your bags for them right now."

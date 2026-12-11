@@ -21,7 +21,7 @@ local UI = JQ.UI
 local GROUPS = {
     { "Today", "The Today page: what to do on this character now", { "home" } },
     { "Gold", "Market, professions, selling and the auction house", {
-        { "salesLedger", { "salesTooltip", "sellPlan", "marketToday" } },
+        { "salesLedger", { "salesTooltip", "sellPlan", "sellPlanPanel", "marketToday" } },
         "profView", "mcRequest", "planConfirm", { "planSubMats", { "planMakeCheaper" } }, "craftProgress",
         "boeGuard", "ahCopperWarn" } },
     { "Alts", "Plans, Send mats, the alt inventory and crates", {
@@ -35,6 +35,8 @@ local GROUPS = {
         "questItemGuard", "questBagCategory", { "escortGuard", { "escortAnnounce" } } } },
     { "Experience", "XP in chat and XP colours", {
         { "xpChat", { "xpBreakdown", "xpMissedRested", "xpMissedFood" } }, "xpLevelColor" } },
+    { "Combat", "Your HoTs and DoTs on EllesmereUI's health bars", {
+        { "tickForecast", { "tickHots", "tickDots", "tickSkull", "tickUnitFrames", "tickGroupFrames", "tickNameplates" } } } },
     { "Exploring", "Legacy Challenges and the map", {
         { "exploreWaypoints", { "exploreShowZone", "exploreShowAll" } } } },
     { "Skins", "EllesmereUI look for other addons", { "mcSkin", "gosSkin" } },

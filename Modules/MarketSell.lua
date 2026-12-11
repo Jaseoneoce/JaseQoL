@@ -694,6 +694,45 @@ function M.PostNext()
     JQ.Print("Nothing to post right now: what's left isn't in your bags yet (bank run or mail), wasn't in the last full scan, or no longer says sell.")
 end
 
+-- Post one listing of a material on the sell plan (the auction house panel's
+-- rows): must run from a real click. The same checks as Post next.
+function M.PostPlanItem(id)
+    if not On() then return end
+    local s = Sell()
+    if not (s and s.items[id]) then return end
+    if not M.AHOpen() then JQ.Print("Open the auction house to post.") return end
+    if Busy() then return end
+    local fresh, age = M.ScanFresh()
+    if not fresh then
+        JQ.Print((age and ("The last full scan was %s ago"):format(M.Hours(age / 3600)) or "There is no full scan yet")
+            .. ": run a full scan (Auctionator), then post. Nothing was posted or skipped.")
+        return
+    end
+    local stamp = M.ScanStamp()
+    for _, e in ipairs(M.SellLeft()) do
+        if e.id == id then
+            if e.ready <= 0 then
+                JQ.Print(("%s can't be posted right now: %s."):format(M.MatName(id),
+                    e.skip and ("skipped until the next full scan (" .. e.skip .. ")") or e.hold or "none in your bags yet (bank run or mail)"))
+                return
+            end
+            local ok, why = StillSell(id)
+            if not ok then
+                s.items[id].skip, s.items[id].skipAt = why, stamp
+                JQ.Print(("%s skipped until the next full scan: %s."):format(M.MatName(id), why))
+                M.Changed()
+                return
+            end
+            local posted, err = PostOne(id, e.ready, nil, true)
+            if not posted and err then
+                s.items[id].skip, s.items[id].skipAt = err, stamp
+                M.Changed()
+            end
+            return
+        end
+    end
+end
+
 -- Post something you made (Market > Today): one listing a click, at the
 -- advisor's price (never under the lowest listing). want = how many at most.
 function M.PostCraft(id, price, want)

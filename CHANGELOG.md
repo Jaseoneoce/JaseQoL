@@ -2,6 +2,16 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.26.0 - 2026-12-11
+
+### New
+- **HoT and DoT forecast** - on EllesmereUI's health bars, a striped section shows what your own DoTs still have to deal (dark red, over the end of the mob's health, with a skull when they will finish it off) and what your HoTs still have to heal (over the missing health). Separate switches for HoTs, DoTs, the skull, unit frames, raid and party frames and nameplates. `/jtick test` shows a sample.
+- **Sell plan at the auction house** - while you have a sell plan, a panel beside the auction house lists what is left to post, how many are in your bags and the price each. Post next lists the marked row; a click on a row posts one listing of that material. Headings sort on click.
+
+### Changed
+- **Send mats panel** fits its list: as tall as what is in it, scrolling after 12 rows, with no empty box when there is nothing to send.
+- **Plan popout** sits beside the Send mats panel at the mailbox and the sell plan panel at the auction house instead of under them.
+
 ## v1.25.0 - 2026-12-10
 
 ### New
