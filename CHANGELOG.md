@@ -2,6 +2,11 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.26.1 - 2026-12-11
+
+### Changed
+- **DoT kill skull is bigger** - the skull that shows when your DoTs will finish a mob off is now about 1.7 times the health bar's height, centred on the bar and overhanging it, so it is easy to spot.
+
 ## v1.26.0 - 2026-12-11
 
 ### New

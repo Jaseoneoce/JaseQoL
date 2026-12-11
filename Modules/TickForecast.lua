@@ -321,8 +321,13 @@ local function HostFor(health)
     -- The skull: a very long bar over 0..current health holding the damage
     -- left, seen through a skull-sized window at its far end. The skull rides
     -- the end of the fill, so it is in the window only when the damage left is
-    -- at least the health left.
-    local window = CreateFrame("Frame", nil, clip)
+    -- at least the health left. It sits on its own unclipped layer above the
+    -- bar so it can be taller than the bar and overhang it.
+    local over = CreateFrame("Frame", nil, health)
+    over:SetAllPoints(health)
+    over:Hide()
+    h.over = over
+    local window = CreateFrame("Frame", nil, over)
     window:SetClipsChildren(true)
     window:Hide()
     local skullBar = CreateFrame("StatusBar", nil, window)
@@ -344,6 +349,7 @@ local function HideHost(h)
     if h.shown then
         h.shown = false
         h.clip:Hide()
+        h.over:Hide()
     end
 end
 
@@ -361,6 +367,7 @@ local function Layout(h)
 
     local hot, dot = h.hot, h.dot
     h.clip:SetFrameLevel(health:GetFrameLevel() + 3)
+    h.over:SetFrameLevel(health:GetFrameLevel() + 6)
     for _, bar in ipairs({ hot, dot }) do
         bar:SetOrientation(vert and "VERTICAL" or "HORIZONTAL")
         bar:SetSize(max(w, 1), max(ht, 1))
@@ -388,8 +395,9 @@ local function Layout(h)
         dot:SetPoint("BOTTOM" .. edge, fill, "BOTTOM" .. edge, 0, 0)
     end
 
-    -- Skull at the empty end of a horizontal bar.
-    local size = max(8, min(ht - 2, 18))
+    -- Skull at the empty end of a horizontal bar: bigger than the bar is tall,
+    -- centred on it, overhanging above and below.
+    local size = floor(max(20, min(ht * 1.7, 34)))
     local empty = rev and "RIGHT" or "LEFT"
     h.window:SetSize(size, size)
     h.window:ClearAllPoints()
@@ -428,6 +436,7 @@ local function Paint(h, unit, hot, dot)
     if not h.shown then
         h.shown = true
         h.clip:Show()
+        h.over:Show()
     end
 end
 
