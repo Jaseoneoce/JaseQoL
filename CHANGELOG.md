@@ -2,6 +2,11 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.27.0 - 2026-12-13
+
+### New
+- **Auto combat log** - the combat log now starts by itself whenever you are in a raid or dungeon and stops 30 seconds after you leave. It checks again on every zone change, every boss pull and every time you enter combat, so running back in after a wipe can't leave a kill unlogged. Switches for raids, dungeons and the chat line are under Combat in Settings (`/jq`).
+
 ## v1.26.1 - 2026-12-11
 
 ### Changed

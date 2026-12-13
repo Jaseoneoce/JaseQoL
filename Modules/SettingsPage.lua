@@ -35,8 +35,9 @@ local GROUPS = {
         "questItemGuard", "questBagCategory", { "escortGuard", { "escortAnnounce" } } } },
     { "Experience", "XP in chat and XP colours", {
         { "xpChat", { "xpBreakdown", "xpMissedRested", "xpMissedFood" } }, "xpLevelColor" } },
-    { "Combat", "Your HoTs and DoTs on EllesmereUI's health bars", {
-        { "tickForecast", { "tickHots", "tickDots", "tickSkull", "tickUnitFrames", "tickGroupFrames", "tickNameplates" } } } },
+    { "Combat", "HoT and DoT forecast, and the combat log", {
+        { "tickForecast", { "tickHots", "tickDots", "tickSkull", "tickUnitFrames", "tickGroupFrames", "tickNameplates" } },
+        { "autoCombatLog", { "autoLogRaids", "autoLogDungeons", "autoLogNotify" } } } },
     { "Exploring", "Legacy Challenges and the map", {
         { "exploreWaypoints", { "exploreShowZone", "exploreShowAll" } } } },
     { "Skins", "EllesmereUI look for other addons", { "mcSkin", "gosSkin" } },
