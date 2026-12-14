@@ -766,6 +766,38 @@ function W.ParseBis(text, known)
         end
         rows[#rows + 1] = { slot = slot, tier = tier, names = list, source = source }
     end
+    -- "Living Crown Living Crown (Leatherworking)": the item is the longest run of
+    -- words from the start that is an item's name (or names, "A / B"), the rest its source
+    -- doubled = only when the name is said again right after it, as the guide's source cell
+    -- does ("Living Crown Living Crown (Leatherworking)"): for a row whose own cell isn't a name
+    local function fromWords(tier, rest, doubled)
+        if not known then return false end
+        local words = {}
+        for w in rest:gmatch("%S+") do words[#words + 1] = w end
+        for n = #words, 1, -1 do
+            local list, all = names(table.concat(words, " ", 1, n)), true
+            for _, name in ipairs(list) do
+                if not known(name) then all = false break end
+            end
+            if all and doubled then
+                for k = 1, n do
+                    if words[n + k] ~= words[k] then all = false break end
+                end
+            end
+            if all and #list > 0 then
+                put(tier, list, table.concat(words, " ", n + 1))
+                return true
+            end
+        end
+        return false
+    end
+    local function allKnown(list)
+        if not known then return true end
+        for _, name in ipairs(list) do
+            if not known(name) then return false end
+        end
+        return true
+    end
     local i = 1
     while i <= #lines do
         local raw = lines[i]
@@ -778,38 +810,37 @@ function W.ParseBis(text, known)
             slot = HeadingSlot(heading) or slot
         elseif tier and #cells >= 2 then
             -- "BiS <tab> Living Crown <tab> source"
-            put(tier, names(cells[2]), cells[3])
+            -- (a row that kept only its first tab has the item and its source in one cell)
+            local list = names(cells[2])
+            if allKnown(list) or not fromWords(tier, table.concat(cells, " ", 2), true) then
+                put(tier, list, cells[3])
+            end
         elseif tier then
             -- a cell a line: the item is the next line, its source the one after
             local item, source = lines[i + 1] and Trim(lines[i + 1]), lines[i + 2] and Trim(lines[i + 2])
             if item and not RANK_WORD[item:lower()] then
                 if source and (RANK_WORD[(source:match("^%S+") or ""):lower()] or source:find("^Best ")) then source = nil end
-                put(tier, names(item), source)
-                i = i + (source and 2 or 1)
+                local list = names(item)
+                if allKnown(list) then
+                    put(tier, list, source)
+                    i = i + (source and 2 or 1)
+                elseif fromWords(tier, item, true) then     -- (the item and its source on one line)
+                    i = i + 1
+                else
+                    put(tier, list, source)
+                    i = i + (source and 2 or 1)
+                end
             end
         else
             -- the tabs are gone: "BiS Living Crown Living Crown (Leatherworking)"
             local word, rest = flat:match("^(%S+) (.+)$")
             tier = word and RANK_WORD[word:lower()]
-            if tier and slot then
-                local words = {}
-                for w in rest:gmatch("%S+") do words[#words + 1] = w end
-                local found
-                if known then
-                    for n = #words, 1, -1 do
-                        local list, all = names(table.concat(words, " ", 1, n)), true
-                        for _, name in ipairs(list) do
-                            if not known(name) then all = false break end
-                        end
-                        if all and #list > 0 then
-                            put(tier, list, table.concat(words, " ", n + 1))
-                            found = true
-                            break
-                        end
-                    end
-                end
+            -- ("Best in Slot Guides", a link on the page, is not a row rated Best)
+            if tier and slot and not flat:find("^[Bb]est [Ii]n [Ss]lot") then
+                local found = fromWords(tier, rest)
+                local _, count = rest:gsub("%S+", "")
                 -- no name in it: a short line is still shown as not found, a sentence is skipped
-                if not found and #words <= 8 then put(tier, { rest }, nil) end
+                if not found and count <= 8 then put(tier, { rest }, nil) end
             end
         end
         i = i + 1

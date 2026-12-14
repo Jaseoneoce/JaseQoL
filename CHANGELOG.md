@@ -2,6 +2,11 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.27.2 - 2026-12-15
+
+### Fixed
+- **Wowhead best-in-slot import** - a guide row that pastes with the item and its source run together ("Phantomspeaker Mask Phantomspeaker Mask Kathris (Hyjal Summit)") is now read as the item, so the newer gear imports instead of being listed as not found. The page's "Best in Slot Guides" link is no longer mistaken for an item.
+
 ## v1.27.1 - 2026-12-15
 
 ### Fixed
