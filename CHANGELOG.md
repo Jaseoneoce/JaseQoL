@@ -2,6 +2,11 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.27.1 - 2026-12-15
+
+### Fixed
+- **Wishlist knows the new gear** - the item list is rebuilt for game build 1.60.1.71427, adding 392 items, the Hyjal Summit loot among them. The Wowhead best-in-slot import no longer reports those as not found, and they show up in the Wishlist search.
+
 ## v1.27.0 - 2026-12-13
 
 ### New
