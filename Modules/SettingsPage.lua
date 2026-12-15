@@ -20,9 +20,10 @@ local UI = JQ.UI
 -- The first groups are the window's menu groups, in the menu's order.
 local GROUPS = {
     { "Today", "The Today page: what to do on this character now", { "home" } },
-    { "Gold", "Market, professions, selling and the auction house", {
+    { "Gold", "Market, professions, selling, gold per hour and the auction house", {
         { "salesLedger", { "salesTooltip", "sellPlan", "sellPlanPanel", "marketToday" } },
         "profView", "mcRequest", "planConfirm", { "planSubMats", { "planMakeCheaper" } }, "craftProgress",
+        { "goldTracker", { "goldPanel", "goldRunSay" } },
         "boeGuard", "ahCopperWarn" } },
     { "Alts", "Plans, Send mats, the alt inventory and crates", {
         { "altTracker", { "altTooltip", "altInventory", "bankMail", "altRequest", "requestMini", "requestMiniAttach" } }, "questPlan" } },
@@ -45,7 +46,7 @@ local GROUPS = {
 local SLASH = {
     home = "/jt", salesLedger = "/jmarket", altRequest = "/jplan",
     djOverhaul = "/jdj", altInventory = "/jinv", bankMail = "/jmats", ahDebug = "/jahlog", errorNotify = "/jq errors",
-    handInCounter = "/jhandin", specSwap = "/jspec", wishlist = "/jwish", profView = "/jprof",
+    handInCounter = "/jhandin", specSwap = "/jspec", wishlist = "/jwish", profView = "/jprof", goldTracker = "/jgold",
 }
 
 -- Switches whose feature has a window or panel: the row gets an Open button
@@ -54,7 +55,7 @@ local OPENS = {
     home = "home",
     djOverhaul = "journal", wishlist = "wishlist", altInventory = "inventory", bankMail = "mats",
     altRequest = "requests", salesLedger = "market", errorNotify = "errors",
-    handInCounter = "handInPanel", specSwap = "specSwapPanel",
+    handInCounter = "handInPanel", specSwap = "specSwapPanel", goldTracker = "gold",
 }
 local function OpenFor(key)
     local target = OPENS[key]

@@ -52,6 +52,7 @@ for cmd, what in pairs({
     ["/jplan"] = "Plans",
     ["/jmarket"] = "Market (also /jsales)",
     ["/jprof"] = "Professions",
+    ["/jgold"] = "Gold per hour",
     ["/jinv"] = "Inventory",
     ["/jmats"] = "Send mats",
     ["/jwish"] = "Wishlist (also /jwishlist)",

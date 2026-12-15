@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## AllowLoadGameType: camelot
 ## Title: |cff0cd29fJaseTools|r
-## Notes: Today page (what to do each login), Market advisor with sell plans and flips, one-window professions, plans across alts, alt inventory, Dungeon Journal with a loot wishlist, HoT/DoT forecast, auto combat log, XP in chat, warnings, hand-in counter, spec swap, skins. Each one can be switched on or off (/jq).
+## Notes: Today page (what to do each login), Market advisor with sell plans and flips, gold per hour and per dungeon run, one-window professions, plans across alts, alt inventory, Dungeon Journal with a loot wishlist, HoT/DoT forecast, auto combat log, XP in chat, warnings, hand-in counter, spec swap, skins. Each one can be switched on or off (/jq).
 ## Author: jasone
 ## X-AI-Assisted: Built with AI assistance (Claude Code, Anthropic); directed and tested by Jase
 ## X-Website: https://github.com/Jaseoneoce/JaseQoL
@@ -21,6 +21,7 @@ Modules\XPLevelColor.lua
 Modules\XPChat.lua
 Modules\TickForecast.lua
 Modules\AutoCombatLog.lua
+Modules\GoldTracker.lua
 Modules\DungeonJournalSkin.lua
 Data\ItemNames.lua
 Data\Recipes.lua

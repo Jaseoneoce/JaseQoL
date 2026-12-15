@@ -2,6 +2,13 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.28.0 - 2026-12-15
+
+### New
+- **Gold tracker** - gold per hour for each play session and gold per dungeon run, live and kept as history (`/jgold`, or **Gold per hour** in the JaseTools window). A run is stamped when you zone in and when you zone out, and numbered ("Zul'Farrak 7"); a chat line gives its gold, time and rate as you leave. Gold made is the coin you loot plus what the items you loot are worth, less what you spend: an item is priced when it drops, at its auction price less the cut when there is a scan price and it isn't soulbound, else at vendor price. Mail, auction house and trade money is kept apart as the wallet change.
+- **Gold panel** - a small card you can drag anywhere shows the session's rate and, in a dungeon, the run you are in. Click it for the history, right-click to start a new session, hover for coins, items and expenses.
+- **Gold history** - three lists, every heading sortable: each dungeon run, the runs added up by dungeon (average time, average gold, rate, best run), and each session. Click a run or session to see its income item by item; click an item to leave it out of the total. Right-click a row to remove it.
+
 ## v1.27.2 - 2026-12-15
 
 ### Fixed
