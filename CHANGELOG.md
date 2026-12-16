@@ -2,6 +2,11 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.28.2 - 2026-12-16
+
+### Fixed
+- **Dungeon runs no longer go negative for no reason** - the gold tracker read any coin that left your bags with no window open as something the run spent, so runs in a dungeon with no vendor in it could show 30g of expenses and a negative total. Coin now counts as looted only when the game says so in chat ("You loot 3 Silver", a quest reward), and only spending at a vendor window (repairs, buying) is an expense. Coin that comes or goes any other way is listed as **Other coin (not counted)** in the run's tooltip and income list. Runs already in the history are corrected the next time you log in.
+
 ## v1.28.1 - 2026-12-16
 
 ### Fixed

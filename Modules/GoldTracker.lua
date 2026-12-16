@@ -8,7 +8,7 @@
 --  out. Both count the coin that reaches your bags while they last.
 --
 --  Gold made = the coin you loot (and quest coin) + what the items you loot
---  are worth - what you spend (repairs, vendors, flights). An item's worth is
+--  are worth - what you spend at a vendor (repairs, buying). An item's worth is
 --  fixed when it drops: what it sells for on the auction house less the cut,
 --  when JaseTools has a scan price for it and it is not soulbound, else what a
 --  vendor pays. Each looted item can be left out of the count with a click.
@@ -17,13 +17,19 @@
 --  to an alt would otherwise read as losing 500g an hour. The wallet change is
 --  kept beside it, so both figures can be shown.
 --
+--  Coin only counts as looted when the game says so in chat ("You loot 3
+--  Silver", a quest reward) within a couple of seconds of it arriving. Coin
+--  that comes or goes with no window open and no such line is "other": shown,
+--  not counted. Before 17 Dec 2026 all of it was read as loot or as spending,
+--  and runs in a dungeon with no vendor in it showed 30g of expenses.
+--
 --  A run you leave as a ghost and walk back into (the same instance, within
 --  15 minutes) is one run. Leaving alive and coming back is a new run: that is
 --  what a reset run looks like.
 --
 --  JaseQoLDB.gold = {
---    runs     = { { who, class, name, n (its number), kind, map, diff, s, e, coin, exp, items, wallet }, ... }   newest first
---    sessions = { { who, class, s, e, coin, exp, items, wallet, by = { loot, vendor, mail, ah, trade } }, ... }
+--    runs     = { { who, class, name, n (its number), kind, map, diff, s, e, coin, exp, items, wallet, other }, ... }   newest first
+--    sessions = { { who, class, s, e, coin, exp, items, wallet, by = { loot, vendor, mail, ah, trade, other } }, ... }
 --    items    = { [itemID] = { n = count, v = worth of the lot, t = last looted, src = "ah"|"vendor", off = left out } }
 --    live     = { ["Name-Realm"] = { session = {...}, run = {...}, paused = { s, map, at } } }
 --    panel = { pos }, sort = { [view] = { key, rev } }, view = "runs" }
@@ -42,6 +48,7 @@ local LEAVE_CONFIRM = 2         -- seconds outside before a run is closed (a loa
 local RECHECKS = { 0, 2, 5, 10 }
 local TICK = 5
 local AH_CUT = 0.05
+local LOOT_WINDOW = 2           -- seconds between coin arriving and the chat line that says it was looted
 
 G.now = function() return time() end        -- (tests put their own clock here)
 local function Now() return G.now() end
@@ -58,6 +65,19 @@ local function DB()
     local d = JaseQoLDB.gold
     d.runs, d.sessions, d.live = d.runs or {}, d.sessions or {}, d.live or {}
     d.sort, d.panel = d.sort or {}, d.panel or {}
+    if (d.v or 1) < 2 then
+        -- Runs kept before "other" coin was told apart: what they hold as expenses
+        -- was coin that left with no window open (a vendor's is rare in a dungeon).
+        -- Coin that came in and went straight out again cancels.
+        for _, r in ipairs(d.runs) do
+            local exp = r.exp or 0
+            if exp > 0 then
+                if (r.coin or 0) >= exp then r.coin = r.coin - exp end
+                r.other, r.exp = (r.other or 0) - exp, 0
+            end
+        end
+        d.v = 2
+    end
     return d
 end
 
@@ -295,6 +315,7 @@ end
 --  Coin
 -------------------------------------------------------------------------------
 local lastMoney, tradeAt
+local lootAt        -- GetTime() of the last chat line saying coin was looted or paid by a quest
 
 -- Where a change in coin came from, by what is open when it happens.
 local function Shown(name)
@@ -328,19 +349,47 @@ local function OnMoney()
     local src = Source()
     s.wallet = (s.wallet or 0) + d
     s.by = s.by or {}
-    s.by[src] = (s.by[src] or 0) + d
     local r = L.run
     if r then r.wallet = (r.wallet or 0) + d end
-    -- looted and quest coin is made; coin spent at a vendor or in the world is an
-    -- expense. (What a vendor pays you is loot cashed in: its items were counted.)
-    for _, rec in ipairs({ s, r }) do
-        if src == "loot" and d > 0 then
-            rec.coin = (rec.coin or 0) + d
-        elseif (src == "loot" or src == "vendor") and d < 0 then
-            rec.exp = (rec.exp or 0) - d
+    local function Looted()
+        s.by.loot = (s.by.loot or 0) + d
+        s.coin = (s.coin or 0) + d
+        if r then r.coin = (r.coin or 0) + d end
+    end
+    local function Other()
+        s.by.other = (s.by.other or 0) + d
+        if r then r.other = (r.other or 0) + d end
+    end
+    if src ~= "loot" then
+        s.by[src] = (s.by[src] or 0) + d
+        -- coin spent at a vendor is an expense. (What a vendor pays you is loot
+        -- cashed in: its items were counted.)
+        if src == "vendor" and d < 0 then
+            s.exp = (s.exp or 0) - d
+            if r then r.exp = (r.exp or 0) - d end
         end
+    elseif d < 0 then
+        Other()         -- left with no window open: not something the run or session spent
+    elseif not DB().lootSaid or (lootAt and GetTime() - lootAt <= LOOT_WINDOW) then
+        -- (lootSaid: until this game has once been seen to say "You loot ...", every such coin counts)
+        Looted()
+    else
+        -- no chat line yet: it may be a moment behind the coin
+        local at = GetTime()
+        C_Timer.After(LOOT_WINDOW + 0.1, function()
+            JQ.Try("gold tracker: coin", function()
+                if lootAt and lootAt >= at then Looted() else Other() end
+                Changed()
+            end)
+        end)
     end
     Changed()
+end
+
+-- The game said coin was looted, or a quest paid some.
+local function OnLootSaid()
+    lootAt = GetTime()
+    if JaseQoLDB then DB().lootSaid = true end
 end
 
 -------------------------------------------------------------------------------
@@ -453,7 +502,7 @@ local function Tick()
 end
 
 local frame, ticker
-local function OnEvent(_, event, a, b)
+local function OnEvent(_, event, a, b, c)
     if event == "PLAYER_ENTERING_WORLD" then
         if not started then Begin(a == true, b == true) end
         CheckSoon()
@@ -463,6 +512,10 @@ local function OnEvent(_, event, a, b)
         OnMoney()
     elseif event == "CHAT_MSG_LOOT" then
         OnLoot(a)
+    elseif event == "CHAT_MSG_MONEY" then
+        OnLootSaid()
+    elseif event == "QUEST_TURNED_IN" then
+        if type(c) == "number" and c > 0 and JaseQoLDB and DB().lootSaid then lootAt = GetTime() end
     elseif event == "TRADE_SHOW" or event == "TRADE_CLOSED" or event == "TRADE_ACCEPT_UPDATE" then
         tradeAt = GetTime()
     elseif event == "PLAYER_LOGOUT" then
@@ -472,8 +525,8 @@ local function OnEvent(_, event, a, b)
     end
 end
 
-local EVENTS = { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_MONEY", "CHAT_MSG_LOOT", "TRADE_SHOW", "TRADE_CLOSED",
-    "TRADE_ACCEPT_UPDATE", "PLAYER_LOGOUT" }
+local EVENTS = { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_MONEY", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY",
+    "QUEST_TURNED_IN", "TRADE_SHOW", "TRADE_CLOSED", "TRADE_ACCEPT_UPDATE", "PLAYER_LOGOUT" }
 
 local function Enable()
     if not frame then
@@ -582,7 +635,8 @@ local function PanelText()
 end
 
 -- The lines that add up to gold made, then where the rest of the wallet change came from.
-local OTHER = { { "vendor", "Vendors (sales less buying)" }, { "mail", "Mail" }, { "ah", "Auction house" }, { "trade", "Trades" } }
+local OTHER = { { "vendor", "Vendors (sales less buying)" }, { "mail", "Mail" }, { "ah", "Auction house" }, { "trade", "Trades" },
+    { "other", "Other coin (not counted)" } }
 local function TipLines(rec, withOther)
     GameTooltip:AddDoubleLine("Coins", UI.Money(rec.coin or 0), 0.62, 0.62, 0.66, 1, 1, 1)
     GameTooltip:AddDoubleLine("Items (estimated)", UI.Money(G.ItemsWorth(rec)), 0.62, 0.62, 0.66, 1, 1, 1)
@@ -593,6 +647,8 @@ local function TipLines(rec, withOther)
             local v = rec.by and rec.by[src[1]]
             if v and v ~= 0 then GameTooltip:AddDoubleLine(src[2], UI.Money(v), 0.62, 0.62, 0.66, 1, 1, 1) end
         end
+    elseif (rec.other or 0) ~= 0 then
+        GameTooltip:AddDoubleLine("Other coin (not counted)", UI.Money(rec.other), 0.62, 0.62, 0.66, 1, 1, 1)
     end
     GameTooltip:AddDoubleLine("Wallet change", UI.Money(rec.wallet or 0), 0.62, 0.62, 0.66, 1, 1, 1)
 end
@@ -608,7 +664,7 @@ local function PanelTip(self)
         TipLines(s, true)
     end
     GameTooltip:AddLine(" ")
-    GameTooltip:AddLine("Gold made = coins + looted items - expenses. Mail, the auction house and trades are left out.", 0.62, 0.62, 0.66, true)
+    GameTooltip:AddLine("Gold made = looted coins + looted items - vendor spending. Mail, the auction house, trades and coin that moves with no loot line are left out.", 0.62, 0.62, 0.66, true)
     GameTooltip:AddLine("Click: the history. Right-click: a new session. Drag to move.", 0.62, 0.62, 0.66, true)
     GameTooltip:Show()
 end
@@ -1027,8 +1083,14 @@ local function Build()
         end
         if (rec.exp or 0) ~= 0 then
             out[#out + 1] = { name = "Expenses", icon = "Interface\\Icons\\Trade_BlackSmithing", on = true,
-                tip = "Repairs, vendor buying and other coin spent (not mail, the auction house or trades).",
+                tip = "Repairs and buying at a vendor.",
                 text = { name = "Expenses", v = UI.Color(UI.BAD, "-" .. UI.Money(rec.exp)) } }
+        end
+        local other = rec.other or (rec.by and rec.by.other) or 0
+        if other ~= 0 then
+            out[#out + 1] = { name = "Other coin", icon = "Interface\\Icons\\INV_Misc_Coin_02", on = false,
+                tip = "Coin that came or went with no vendor, mail, auction or trade window open and no loot line in chat. Not counted in the gold made.",
+                text = { name = "Other coin (not counted)", v = UI.Money(other) } }
         end
         return out
     end
@@ -1154,7 +1216,7 @@ JQ.AddModule({
     key = KEY,
     label = "Gold tracker",
     description = "Gold per hour for each session and gold per dungeon run, live and kept as history (/jgold).",
-    longDescription = "Counts what you make: looted coin, plus what the items you loot are worth, less what you spend. A session runs from login to logout; a dungeon run is stamped when you zone in and when you zone out, and numbered. An item is worth its auction price less the cut when JaseTools has a scan price and it isn't soulbound, else its vendor price; click an item in the income list to leave it out. Mail, the auction house and trades are kept apart as the wallet change. The Gold per hour page lists every run and session with its income, and the runs added up by dungeon.",
+    longDescription = "Counts what you make: looted coin, plus what the items you loot are worth, less what you spend at vendors. A session runs from login to logout; a dungeon run is stamped when you zone in and when you zone out, and numbered. An item is worth its auction price less the cut when JaseTools has a scan price and it isn't soulbound, else its vendor price; click an item in the income list to leave it out. Mail, the auction house, trades and any coin that moves without a loot line in chat are kept apart as the wallet change. The Gold per hour page lists every run and session with its income, and the runs added up by dungeon.",
     default = true,
     onEnable = Enable,
     onDisable = function()
