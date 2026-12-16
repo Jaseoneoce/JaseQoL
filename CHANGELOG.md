@@ -2,6 +2,11 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.28.1 - 2026-12-16
+
+### Fixed
+- **Auto combat log no longer repeats itself** - with other logging addons installed (Archon Logger, EllesmereUI), "Combat log started." could print five times in a row on entering a dungeon, each one setting off the other addon's warning. The game sometimes won't say whether it is logging; that is no longer read as "off". The chat line now prints only when the game confirms the log is on, and while the game won't answer JaseTools tries again every 30 seconds instead of on every check. A log that really is off is still restarted at once.
+
 ## v1.28.0 - 2026-12-15
 
 ### New

@@ -21,9 +21,11 @@ local KEY, RAID_KEY, PARTY_KEY, NOTIFY_KEY = "autoCombatLog", "autoLogRaids", "a
 local STOP_DELAY = 30            -- seconds after leaving before the log stops
 local RECHECKS = { 0, 2, 5, 10 } -- seconds after a zone event to look again
 local TICK = 15                  -- the slow safety net
+local UNSURE_GAP = 30            -- seconds between tries while the game won't say if it is logging
 
 local mine = false       -- this module started the log that is running
 local stopTimer, ticker
+local lastTry            -- when this module last asked for the log to start
 local frame
 
 local function Want()
@@ -44,10 +46,22 @@ local function CancelStop()
     if stopTimer then stopTimer:Cancel(); stopTimer = nil end
 end
 
+-- The game limits how often LoggingCombat may be called. A limited call does
+-- nothing and returns nil, for a question as much as for a change, so nil
+-- means "don't know", not "off". Reading it as "off" made this module start
+-- the log again on every check and say so each time (Zul'Farrak, 16 Dec 2026,
+-- with two other loggers asking at the same moment).
+-- Returns true (on), false (off) or nil (the game would not say).
+-- Only the game is asked: other loggers (Archon, EllesmereUI) missed logs
+-- before this module existed, so their word is not taken for it.
+local function IsLogging()
+    return LoggingCombat()
+end
+
 local function Stop()
     stopTimer = nil
     if Want() then return end
-    if mine and LoggingCombat() then
+    if mine and IsLogging() ~= false then
         LoggingCombat(false)
         Say("Combat log stopped.")
     end
@@ -58,17 +72,23 @@ local function Check()
     if not LoggingCombat then return end
     if Want() then
         CancelStop()
-        if not LoggingCombat() then
-            -- Log sites need the advanced format; switch it on with the log.
-            if GetCVar and SetCVar and GetCVar("advancedCombatLogging") ~= "1" then
-                pcall(SetCVar, "advancedCombatLogging", "1")
-            end
-            LoggingCombat(true)
+        local state = IsLogging()
+        if state then return end
+        local now = GetTime and GetTime() or 0
+        -- Not sure it is off: still try, but not on every check.
+        if state == nil and lastTry and now - lastTry < UNSURE_GAP then return end
+        lastTry = now
+        -- Log sites need the advanced format; switch it on with the log.
+        if GetCVar and SetCVar and GetCVar("advancedCombatLogging") ~= "1" then
+            pcall(SetCVar, "advancedCombatLogging", "1")
+        end
+        -- Only claim the log, and only say so, when the game confirms it is on.
+        if LoggingCombat(true) then
             mine = true
             Say("Combat log started.")
         end
     elseif mine then
-        if not LoggingCombat() then
+        if IsLogging() == false then
             mine = false           -- something else already stopped it
             CancelStop()
         elseif not stopTimer then
@@ -107,7 +127,7 @@ local function Disable()
     if frame then frame:UnregisterAllEvents() end
     if ticker then ticker:Cancel(); ticker = nil end
     CancelStop()
-    if mine and LoggingCombat and LoggingCombat() then
+    if mine and LoggingCombat and IsLogging() ~= false then
         LoggingCombat(false)
         Say("Combat log stopped.")
     end
