@@ -24,8 +24,7 @@ local _, JQ = ...
 local KEY = "exploreWaypoints"
 local KEY_ZONE, KEY_ALL = "exploreShowZone", "exploreShowAll"
 local WHERE = "explore waypoints"
-
-local GOLD = { 1, 0.82, 0.25 }
+local UI = JQ.UI
 
 -------------------------------------------------------------------------------
 --  The places of a challenge: its ticks, matched to the spots
@@ -146,7 +145,7 @@ local function Go(places, openMap)
         JQ.Print(("%s: %s %s."):format(places[1].name, zone, Coords(places[1])))
     else
         JQ.Print(("%d places to explore in %s:"):format(#places, zone))
-        for _, p in ipairs(places) do print(("   %s  |cffffd040%s|r"):format(p.name, Coords(p))) end
+        for _, p in ipairs(places) do print(("   %s  %s"):format(p.name, UI.Color(UI.ACCENT_HEX, Coords(p)))) end
     end
     if not TomTom then JQ.Print("TomTom isn't loaded, so there's no arrow: the map shows where to go.") end
     if openMap then JQ.Try(WHERE .. " (opening the map)", ShowMap, places[1].map) end
@@ -313,9 +312,8 @@ local function Mark()
     end
     m.glow:SetVertexColor(PINK[1], PINK[2], PINK[3], 0.4)
     m.dot:SetVertexColor(PINK[1], PINK[2], PINK[3], 1)
-    m.label = m:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    m.label = UI.Text(m, 12, nil, nil, nil, "CENTER")
     m.label:SetPoint("BOTTOM", m, "TOP", 0, 4)
-    m.label:SetTextColor(1, 0.84, 0.94)
     m.label:SetShadowColor(0, 0, 0, 1)
     m.label:SetShadowOffset(1, -1)
     -- a slow pulse on the places clicked, so the eye finds them
@@ -510,13 +508,13 @@ local function ButtonEnter(self)
     local p = self.place
     if not p then return end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    GameTooltip:AddLine(p.name, GOLD[1], GOLD[2], GOLD[3])
-    GameTooltip:AddLine(("%s  %s"):format(ZoneName(p.map), Coords(p)), 1, 1, 1)
+    GameTooltip:AddLine(p.name, UI.Accent())
+    GameTooltip:AddLine(("%s  %s"):format(ZoneName(p.map), Coords(p)), UI.RGB(UI.INK))
     GameTooltip:AddLine(" ")
-    GameTooltip:AddLine(TomTom and "Click: TomTom waypoint, and show it on the map" or "Click: show it on the map", 0.7, 0.7, 0.7)
-    GameTooltip:AddLine("Shift-click: every place still missing here", 0.7, 0.7, 0.7)
-    GameTooltip:AddLine("Ctrl-click: waypoint only", 0.7, 0.7, 0.7)
-    GameTooltip:AddLine("Right-click: clear", 0.7, 0.7, 0.7)
+    GameTooltip:AddLine(TomTom and "Click: TomTom waypoint, and show it on the map" or "Click: show it on the map", UI.RGB(UI.MUTED))
+    GameTooltip:AddLine("Shift-click: every place still missing here", UI.RGB(UI.MUTED))
+    GameTooltip:AddLine("Ctrl-click: waypoint only", UI.RGB(UI.MUTED))
+    GameTooltip:AddLine("Right-click: clear", UI.RGB(UI.MUTED))
     GameTooltip:Show()
 end
 
@@ -539,16 +537,14 @@ local function Button()
     used = used + 1
     local b = buttons[used]
     if b then return b end
-    b = CreateFrame("Button", nil, UIParent)
+    b = UI.Button(UIParent, "", 40, 16)
     mine[b] = true
-    b:SetHeight(16)
     b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    b.text = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    -- the button is sized to its text (Attach), so the text is not held to the button
+    b.text:ClearAllPoints()
     b.text:SetPoint("CENTER")
-    b.text:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
-    local hl = b:CreateTexture(nil, "HIGHLIGHT")
-    hl:SetAllPoints()
-    hl:SetColorTexture(1, 1, 1, 0.15)
+    UI.SetFont(b.text, 10)
+    b.text:SetTextColor(UI.Accent())
     b:SetScript("OnEnter", ButtonEnter)
     b:SetScript("OnLeave", GameTooltip_Hide)
     b:SetScript("OnClick", ButtonClick)

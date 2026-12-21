@@ -101,9 +101,8 @@ local function OfferNot(id, title)
     if not (id and host and host.IsShown and host:IsShown() and JQ.UI and JQ.UI.Button) then return end
     if not notBtn then
         notBtn = JQ.UI.Button(host, "Not an escort", 110, 20)
-        local back = notBtn:CreateTexture(nil, "BACKGROUND", nil, -8)
-        back:SetAllPoints()
-        back:SetColorTexture(0.045, 0.045, 0.05, 0.95)
+        -- it sits by itself above the quest window: the Ledger's floating ground
+        JQ.UI.Surface(notBtn, 0.95)
         notBtn:SetFrameStrata("HIGH")
         notBtn:SetScript("OnClick", function(self)
             if self.questID then
@@ -118,8 +117,8 @@ local function OfferNot(id, title)
         end)
         notBtn:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:SetText("Not an escort", 1, 1, 1)
-            GameTooltip:AddLine("JaseTools took this for an escort quest and left it for you to accept. Click if it isn't one: it will be auto-accepted from now on.", 0.85, 0.85, 0.88, true)
+            GameTooltip:SetText("Not an escort", JQ.UI.RGB(JQ.UI.INK))
+            GameTooltip:AddLine("JaseTools took this for an escort quest and left it for you to accept. Click if it isn't one: it will be auto-accepted from now on.", JQ.UI.MUTED[1], JQ.UI.MUTED[2], JQ.UI.MUTED[3], true)
             GameTooltip:Show()
         end)
         notBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -141,7 +140,7 @@ local function Blocked()
     if told ~= id then
         told = id
         if title and title ~= "" then DB().names[id] = title end
-        JQ.Print(("|cffffd25aEscort quest: %s.|r Not auto-accepted (%s). Accept it when your group is ready. Wrong? Click \"Not an escort\" above the quest window.")
+        JQ.Print(("|cff" .. JQ.UI.WARN .. "Escort quest: %s.|r Not auto-accepted (%s). Accept it when your group is ready. Wrong? Click \"Not an escort\" above the quest window.")
             :format(title or ("quest " .. id), why))
     end
     JQ.Try("escort guard: Not an escort button", OfferNot, id, title)
@@ -266,7 +265,7 @@ local function OnAccepted(a1, a2)
     if not escort then return end
     d.marks[questID] = true
     if title and title ~= "" then d.names[questID] = title end
-    JQ.Print(("|cffffd25a%s is an escort.|r Learned: it won't be auto-accepted again. Wrong? Open the quest and click \"Not an escort\" above it (or /jq escort no).")
+    JQ.Print(("|cff" .. JQ.UI.WARN .. "%s is an escort.|r Learned: it won't be auto-accepted again. Wrong? Open the quest and click \"Not an escort\" above it (or /jq escort no).")
         :format(title or ("quest " .. questID)))
     Announce(questID, title)
 end

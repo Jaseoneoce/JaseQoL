@@ -237,13 +237,13 @@ local function OnXP()
     if from then parts[#parts + 1] = from end
     if (restedBonus > 0 or #buffs > 0) and JQ.IsEnabled(BREAKDOWN) then
         local split = { Num(base) .. " normal" }
-        if restedBonus > 0 then split[#split + 1] = "|cff4fa8ff" .. Num(restedBonus) .. " rested|r" end
+        if restedBonus > 0 then split[#split + 1] = "|cff" .. JQ.UI.ACCENT_HEX .. "" .. Num(restedBonus) .. " rested|r" end
         for _, b in ipairs(buffs) do
             split[#split + 1] = "|cff" .. JQ.UI.GOOD .. "" .. Num(b.xp) .. " " .. b.name .. "|r"
         end
         parts[#parts + 1] = table.concat(split, " + ")
     end
-    local line = "|cffb07bffXP +" .. Num(gained) .. "|r"
+    local line = "|cff" .. JQ.UI.GOOD .. "XP +" .. Num(gained) .. "|r"
     if #parts > 0 then line = line .. " (" .. table.concat(parts, ", ") .. ")" end
     local missed = Missed(kind, base, restedBonus, all)
     if missed then

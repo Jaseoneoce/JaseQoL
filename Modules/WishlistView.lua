@@ -36,10 +36,11 @@ local KEY = "wishlist"
 local UI = JQ.UI
 local W = JQ.Wishlist
 
-UI.GOOD, UI.BAD, UI.WARN = UI.GOOD or "59d959", UI.BAD or "ff7070", UI.WARN or "ffb040"
+UI.GOOD, UI.BAD, UI.WARN = UI.GOOD or "9fd08a", UI.BAD or "ff8a65", UI.WARN or "ffb040"
 
 local win, state
 local ROW_H = 38
+local FIG = (UI.FIGURES_H or 44) + 8    -- the figures across the top: everything under them starts this much lower
 local RESULT_MAX = 200
 
 local IMPORT_HELP = "On Wowhead open the best-in-slot gear guide for your spec (wowhead.com/forever/guide/classes, then your class, spec and BiS Gear). Press Ctrl+A to select the whole page, Ctrl+C to copy, then paste here with Ctrl+V. Each slot's list becomes the guide's items in its order, rated BIS, Great, Good or Option. Picks of your own that the guide doesn't mention stay underneath."
@@ -52,8 +53,8 @@ local PLACE_COLS = {
 
 local function Tip(owner, title, text)
     GameTooltip:SetOwner(owner, "ANCHOR_TOP")
-    GameTooltip:SetText(title, 1, 1, 1)
-    if text then GameTooltip:AddLine(text, 0.85, 0.85, 0.88, true) end
+    GameTooltip:SetText(title, UI.RGB(UI.INK))
+    if text then GameTooltip:AddLine(text, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true) end
     GameTooltip:Show()
 end
 
@@ -124,8 +125,7 @@ local function ShowRateMenu(btn, row)
         m:SetSize(96, #RATE_CHOICES * 22 + 6)
         m:EnableMouse(true)
         if m.SetClampedToScreen then m:SetClampedToScreen(true) end
-        UI.Fill(m, 0.07, 0.07, 0.08, 0.98)
-        UI.Border(m)
+        UI.Surface(m, 0.98)     -- a popup over the page
         m.btns = {}
         for i, c in ipairs(RATE_CHOICES) do
             local b = UI.Button(m, c[2], 88, 20)
@@ -176,18 +176,19 @@ end
 local function CreateRow(L)
     local row = CreateFrame("Button", nil, L)
     row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    row.hover = UI.Fill(row, 1, 1, 1, 0.08, "HIGHLIGHT")
-    row.plate = UI.Fill(row, 1, 1, 1, 0.03)
-    row.line = row:CreateTexture(nil, "ARTWORK")
-    row.line:SetColorTexture(1, 1, 1, 0.08)
+    row.hover = UI.Hover(row)
+    row.plate = UI.Fill(row, UI.RGB(UI.INK, 0.03))
+    row.line = UI.Rule(row, "BOTTOM", 1, "ARTWORK")
+    row.line:SetColorTexture(UI.RGB(UI.MUTED, 0.8))     -- (a section's rule: the lines under it only have a faint one)
+    row.line:ClearAllPoints()
     row.line:SetPoint("BOTTOMLEFT", 0, 2); row.line:SetPoint("BOTTOMRIGHT", 0, 2); row.line:SetHeight(1)
 
-    row.head = UI.Text(row, 12)
+    row.head = UI.Text(row, 13)
     row.head:SetPoint("BOTTOMLEFT", 4, 7)
     row.note = UI.Text(row, 12, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "CENTER")
     row.note:SetPoint("LEFT", 8, 0); row.note:SetPoint("RIGHT", -8, 0)
 
-    row.rank = UI.Text(row, 11, 1, 0.82, 0.2, "CENTER")
+    row.rank = UI.Text(row, 11, UI.ACCENT[1], UI.ACCENT[2], UI.ACCENT[3], "CENTER")
     row.rank:SetPoint("LEFT", 2, 0)
     row.rank:SetWidth(44)
     row.iconBorder = row:CreateTexture(nil, "ARTWORK", nil, 0)
@@ -251,8 +252,8 @@ local function CreateRow(L)
     -- two lines about a pick: words at the left, a value at the right
     row.info = {}
     for n = 1, 2 do
-        local l = UI.Text(row, 11, 0.85, 0.85, 0.88)
-        local r = UI.Text(row, 11, 0.9, 0.9, 0.92, "RIGHT")
+        local l = UI.Text(row, 11)
+        local r = UI.Text(row, 11, nil, nil, nil, "RIGHT")
         local y = n == 1 and 9 or -8
         r:SetPoint("RIGHT", -14, y)
         l:SetPoint("LEFT", 86, y)
@@ -274,7 +275,7 @@ local function CreateRow(L)
     local x = -8
     for i = #PLACE_COLS, 2, -1 do
         local c = PLACE_COLS[i]
-        local fs = UI.Text(row, 12, 0.9, 0.9, 0.92, "RIGHT")
+        local fs = UI.Text(row, 12, nil, nil, nil, "RIGHT")
         fs:SetPoint("RIGHT", row, "RIGHT", x, 0)
         fs:SetWidth(c[3])
         row.cols[c[1]] = fs
@@ -285,13 +286,13 @@ local function CreateRow(L)
     row:SetScript("OnEnter", function(self)
         if self.kind == "place" and self.group then
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText(self.group.name, 1, 1, 1)
+            GameTooltip:SetText(self.group.name, UI.RGB(UI.INK))
             for _, p in ipairs(self.group.list) do
                 local r, g, b = UI.QualityColor(p.e.q)
                 GameTooltip:AddDoubleLine(W.Tag(p.e, p.rank) .. " " .. (p.e.name or "?"),
-                    (p.slot or "") .. (p.boss and ("  " .. p.boss) or ""), r, g, b, 0.62, 0.62, 0.66)
+                    (p.slot or "") .. (p.boss and ("  " .. p.boss) or ""), r, g, b, UI.RGB(UI.MUTED))
             end
-            if self.opens then GameTooltip:AddLine("Click: open it in the Dungeon Journal, showing your picks", 0.62, 0.62, 0.66) end
+            if self.opens then GameTooltip:AddLine("Click: open it in the Dungeon Journal, showing your picks", UI.RGB(UI.MUTED)) end
             GameTooltip:Show()
         elseif self.itemID then
             UI.ItemEnter(self)
@@ -299,10 +300,10 @@ local function CreateRow(L)
             local ok, added = JQ.Try("wishlist: crafting cost", W.CraftTip, GameTooltip, self.itemID)
             if ok and added then GameTooltip:Show() end
             if self.kind == "found" then
-                GameTooltip:AddLine(W.Find(self.itemID) and "Click: take it off your wishlist" or "Click: add it to your wishlist", 0.62, 0.62, 0.66)
+                GameTooltip:AddLine(W.Find(self.itemID) and "Click: take it off your wishlist" or "Click: add it to your wishlist", UI.RGB(UI.MUTED))
                 GameTooltip:Show()
             elseif self.kind == "pick" then
-                GameTooltip:AddLine("Right-click: take it off your wishlist (Undo remove puts it back)", 0.62, 0.62, 0.66)
+                GameTooltip:AddLine("Right-click: take it off your wishlist (Undo remove puts it back)", UI.RGB(UI.MUTED))
                 GameTooltip:Show()
             end
         end
@@ -334,7 +335,7 @@ local function UpdateRow(row, d)
     row:EnableMouse(item or place)
     -- (a place lights up under the mouse only when a click opens it)
     row.opens = place and JQ.JournalDungeon ~= nil and JQ.JournalDungeon.Has(d.group.name) or false
-    row.hover:SetVertexColor(1, 1, 1, (place and not row.opens) and 0 or 0.08)
+    row.hover:SetVertexColor(UI.RGB(UI.ACCENT, (place and not row.opens) and 0 or 0.12))
     row.plate:SetShown(item or place)
     -- (the pick Up or Down just moved: lit until the mouse leaves its row)
     local isHeld = pick and held ~= nil and held.e == d.entry
@@ -342,9 +343,15 @@ local function UpdateRow(row, d)
         local ar, ag, ab = UI.Accent()
         row.plate:SetVertexColor(ar, ag, ab, 0.2)
     else
-        row.plate:SetVertexColor(1, 1, 1, 0.03)
+        row.plate:SetVertexColor(UI.RGB(UI.INK, 0.03))
     end
     row.line:SetShown(kind == "head")
+    -- (the list's own rule under a row: faint under a pick or a place, none
+    -- under a heading, which has its own, or between a pick and its lines)
+    if row.rule then
+        row.rule:SetColorTexture(UI.RGB(UI.RULE, 0.35))
+        row.rule:SetShown(item or place)
+    end
     row.head:SetShown(kind == "head")
     row.note:SetShown(kind == "note")
     row.add:SetShown(kind == "head" and d.slot ~= nil)
@@ -361,7 +368,7 @@ local function UpdateRow(row, d)
             pair.l:SetText(line[1] or "")
             pair.r:SetText(line[2] or "")
             local c = line[3]
-            if c then pair.l:SetTextColor(c[1], c[2], c[3]) else pair.l:SetTextColor(0.85, 0.85, 0.88) end
+            if c then pair.l:SetTextColor(c[1], c[2], c[3]) else pair.l:SetTextColor(UI.RGB(UI.INK)) end
             -- (the value's width first, so the words get the rest)
             pair.r:SetWidth(math.max(1, (pair.r:GetStringWidth() or 0) + 2))
         end
@@ -410,7 +417,7 @@ local function UpdateRow(row, d)
         row.sub:SetPoint("BOTTOMLEFT", 8, 6)
         row.sub:SetPoint("RIGHT", row, "RIGHT", row.colsLeft, 0)
         row.name:SetText(g.name)
-        row.name:SetTextColor(1, 1, 1)
+        row.name:SetTextColor(UI.RGB(UI.INK))
         local parts = {}
         for i, p in ipairs(g.list) do
             if i > 6 then parts[#parts + 1] = ("+%d more"):format(#g.list - 6); break end
@@ -420,8 +427,8 @@ local function UpdateRow(row, d)
         row.cols.value:SetText(g.value)
         row.cols.value:SetTextColor(UI.Accent())
         row.cols.items:SetText(g.items)
-        row.cols.bis:SetText(g.bis > 0 and ("|cff" .. UI.GOOD .. g.bis .. "|r") or "|cff9e9ea8-|r")
-        row.cols.great:SetText(g.great > 0 and ("|cff4da6ff" .. g.great .. "|r") or "|cff9e9ea8-|r")
+        row.cols.bis:SetText(g.bis > 0 and ("|cff" .. UI.GOOD .. g.bis .. "|r") or UI.Color(UI.MUTED_HEX, "-"))
+        row.cols.great:SetText(g.great > 0 and UI.Color(UI.ACCENT_HEX, g.great) or UI.Color(UI.MUTED_HEX, "-"))
     end
 end
 
@@ -452,7 +459,7 @@ end
 local function SearchItems()
     local needle, slot = win.search:Needle(), state.add
     local found, total, idNeedle = W.Search(needle, slot, state.usable, RESULT_MAX)
-    local items = { { kind = "head", text = ("Add to %s  (%d found)"):format(slot or "your wishlist", total) } }
+    local items = { { kind = "head", text = ("Add to %s  (%d found)"):format(slot or "your wishlist", total):upper() } }
     for _, e in ipairs(found) do items[#items + 1] = { kind = "found", entry = e } end
     if total > #found then
         items[#items + 1] = { kind = "note", text = ("%d more: type more of the name to narrow it down"):format(total - #found) }
@@ -479,7 +486,6 @@ end
 
 -- What is known about a pick, as lines { words, value, colour }: where it
 -- drops, what it is crafted from and what that costs, whether you have it.
-local MUTED_C = { 0.62, 0.62, 0.66 }
 local function InfoLines(e)
     local lines = {}
     local ar, ag, ab = UI.Accent()
@@ -487,7 +493,7 @@ local function InfoLines(e)
     local craft = W.CraftCost(e.id)
     if drops then
         for i, d in ipairs(drops) do
-            if i > 6 then lines[#lines + 1] = { ("+ %d more places"):format(#drops - 6), "", MUTED_C }; break end
+            if i > 6 then lines[#lines + 1] = { ("+ %d more places"):format(#drops - 6), "", UI.MUTED }; break end
             lines[#lines + 1] = { (i == 1 and "Drops:  " or "            ") .. (d.boss or "?"), d.dn or "" }
         end
     elseif not craft and e.from and e.from ~= "" and e.from ~= W.NO_SOURCE then
@@ -501,23 +507,23 @@ local function InfoLines(e)
             if m.need == 0 then
                 value = "|cff" .. UI.GOOD .. "have it|r"
             else
-                value = m.cost and (W.Coins(m.cost) .. (m.short and " |cff" .. UI.WARN .. "(few listed)|r" or "")) or "|cff9e9ea8no price|r"
-                if m.have > 0 then value = ("|cff9e9ea8have %d|r  "):format(m.have) .. value end
+                value = m.cost and (W.Coins(m.cost) .. (m.short and " |cff" .. UI.WARN .. "(few listed)|r" or "")) or UI.Color(UI.MUTED_HEX, "no price")
+                if m.have > 0 then value = ("|cff" .. UI.MUTED_HEX .. "have %d|r  "):format(m.have) .. value end
             end
             local r, g, b = UI.QualityColor(m.q)
             lines[#lines + 1] = { ("    %dx %s"):format(m.n, m.name), value, { r, g, b } }
         end
         if craft.priced then
             lines[#lines + 1] = { "Materials to buy", W.Coins(craft.total)
-                .. (craft.unpriced > 0 and (" |cff9e9ea8+ %d with no price|r"):format(craft.unpriced) or ""), { 1, 0.82, 0.2 } }
+                .. (craft.unpriced > 0 and (" |cff" .. UI.MUTED_HEX .. "+ %d with no price|r"):format(craft.unpriced) or ""), { ar, ag, ab } }
         elseif craft.unpriced > 0 then
-            lines[#lines + 1] = { "No auction prices yet (they come from an Auctionator or Mastercraft scan)", "", MUTED_C }
+            lines[#lines + 1] = { "No auction prices yet (they come from an Auctionator or Mastercraft scan)", "", UI.MUTED }
         else
-            lines[#lines + 1] = { "You hold every material", "", { 0.35, 0.85, 0.35 } }
+            lines[#lines + 1] = { "You hold every material", "", UI.GOOD_RGB }
         end
     end
-    if #lines == 0 then lines[1] = { "Where it comes from isn't known", "", MUTED_C } end
-    if W.Owned(e.id) then lines[#lines + 1] = { "You have it", "", { 0.35, 0.85, 0.35 } } end
+    if #lines == 0 then lines[1] = { "Where it comes from isn't known", "", UI.MUTED } end
+    if W.Owned(e.id) then lines[#lines + 1] = { "You have it", "", UI.GOOD_RGB } end
     return lines
 end
 
@@ -529,7 +535,7 @@ local function ListItems()
         local only = state.slot == slot
         if (not state.slot and (slot ~= "Other" or #list > 0)) or only then
             items[#items + 1] = { kind = "head", slot = slot,
-                text = slot .. (#list > 0 and ("  (" .. #list .. ")") or "  |cff9e9ea8nothing yet|r") }
+                text = slot:upper() .. (#list > 0 and ("  (" .. #list .. ")") or "  |cff" .. UI.MUTED_HEX .. "nothing yet|r") }
             for i, e in ipairs(ShownOrder(slot, list)) do
                 items[#items + 1] = { kind = "pick", entry = e, rank = i, count = #list }
                 if only then
@@ -565,7 +571,7 @@ local DOLL = {
 }
 local DOLL_MAX, DOLL_GAP, DOLL_PAD, DOLL_ROWS = 36, 4, 8, 8
 local DOLL_W = 240
-local DOLL_TOP = 92     -- where the panel starts, down from the top of the page
+local DOLL_TOP = 92 + FIG     -- where the panel starts, down from the top of the page
 
 local function Worn(slotID)
     if not GetInventoryItemID then return nil end
@@ -606,21 +612,21 @@ end
 local function DollTip(self)
     local d = self.def
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    GameTooltip:SetText(d[1], 1, 1, 1)
+    GameTooltip:SetText(d[1], UI.RGB(UI.INK))
     local id = Held(d[2])
     if id then
         local name, q = UI.ItemNameQuality(id)
         local r, g, b = UI.QualityColor(q)
         local _, rank, _, e = W.Find(id)
-        GameTooltip:AddDoubleLine(name or ("item " .. id), e and W.Tag(e, rank) or "|cff9e9ea8not on your list|r", r, g, b, 1, 1, 1)
+        GameTooltip:AddDoubleLine(name or ("item " .. id), e and W.Tag(e, rank) or UI.Color(UI.MUTED_HEX, "not on your list"), r, g, b, UI.RGB(UI.INK))
     else
-        GameTooltip:AddLine(dollSet and "Nothing in this gear set" or "Nothing worn", 0.62, 0.62, 0.66)
+        GameTooltip:AddLine(dollSet and "Nothing in this gear set" or "Nothing worn", UI.RGB(UI.MUTED))
     end
     if dollSet then GameTooltip:AddLine(("From your gear set %s"):format(dollSet.name), UI.Accent()) end
     local n = #(W.Lists()[d[1]] or {})
-    GameTooltip:AddLine(n == 0 and "No picks on your list" or (n == 1 and "1 pick on your list" or (n .. " picks on your list")), 0.85, 0.85, 0.88)
+    GameTooltip:AddLine(n == 0 and "No picks on your list" or (n == 1 and "1 pick on your list" or (n .. " picks on your list")), UI.RGB(UI.INK))
     GameTooltip:AddLine(state.slot == d[1] and "Click: back to every slot" or "Click: show only this slot, with where each pick comes from",
-        0.62, 0.62, 0.66, true)
+        UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
     GameTooltip:Show()
 end
 
@@ -633,30 +639,28 @@ local function BuildDoll(parent)
     local okModel, model = pcall(CreateFrame, "PlayerModel", nil, doll)
     if okModel and model then doll.model = model end
     -- whose gear the slots show, when it isn't what you're wearing
-    doll.caption = doll:CreateFontString(nil, "OVERLAY")
-    doll.caption:SetFont(STANDARD_TEXT_FONT, 10, "OUTLINE")
+    doll.caption = UI.Text(doll, 10, UI.ACCENT[1], UI.ACCENT[2], UI.ACCENT[3], "CENTER")
+    UI.SetFont(doll.caption, 10, "OUTLINE")
     doll.caption:SetPoint("TOP", 0, -DOLL_PAD)
 
     for i, def in ipairs(DOLL) do
         local b = CreateFrame("Button", nil, doll)
         b.def = def
-        b.edge = UI.Fill(b, 0, 0, 0, 1)
+        b.edge = UI.Fill(b, UI.RGB(UI.BG, 1))
         b.icon = b:CreateTexture(nil, "ARTWORK")
         b.icon:SetPoint("TOPLEFT", 2, -2)
         b.icon:SetPoint("BOTTOMRIGHT", -2, 2)
-        local hl = b:CreateTexture(nil, "HIGHLIGHT")
-        hl:SetColorTexture(1, 1, 1, 0.18)
-        hl:SetAllPoints()
+        UI.Hover(b)
         -- the rating of what you wear (top left), how many picks the slot has (bottom right)
-        b.tag = b:CreateFontString(nil, "OVERLAY")
-        b.tag:SetFont(STANDARD_TEXT_FONT, 9, "OUTLINE")
+        b.tag = UI.Text(b, 9)
+        UI.SetFont(b.tag, 9, "OUTLINE")
         b.tag:SetPoint("TOPLEFT", 1, -1)
-        b.count = b:CreateFontString(nil, "OVERLAY")
-        b.count:SetFont(STANDARD_TEXT_FONT, 10, "OUTLINE")
+        b.count = UI.Text(b, 10)
+        UI.SetFont(b.count, 10, "OUTLINE")
         b.count:SetPoint("BOTTOMRIGHT", -1, 1)
         -- its item level, on the side towards your character (weapons: above)
-        b.level = b:CreateFontString(nil, "OVERLAY")
-        b.level:SetFont(STANDARD_TEXT_FONT, 10, "OUTLINE")
+        b.level = UI.Text(b, 10)
+        UI.SetFont(b.level, 10, "OUTLINE")
         if def[4] == "L" then
             b.level:SetPoint("LEFT", b, "RIGHT", 3, 0)
         elseif def[4] == "R" then
@@ -753,11 +757,41 @@ local function BuildDoll(parent)
             if state.slot == def[1] then
                 b.edge:SetVertexColor(ar, ag, ab, 1)
             else
-                b.edge:SetVertexColor(0, 0, 0, 1)
+                b.edge:SetVertexColor(UI.RGB(UI.BG, 1))
             end
         end
     end
     return doll
+end
+
+-------------------------------------------------------------------------------
+--  The figures across the top, from the list that is open: how many picks it
+--  has, how many are still to get, how many of the BIS ones you have, and how
+--  many gear slots have no pick yet.
+-------------------------------------------------------------------------------
+local function Figures(n)
+    local lists = W.Lists()
+    local have, bis, bisHave, bare = 0, 0, 0, 0
+    for _, slot in ipairs(W.SLOTS) do
+        local list = lists[slot] or {}
+        if #list == 0 and slot ~= "Other" then bare = bare + 1 end
+        for _, e in ipairs(list) do
+            local owned = W.Owned(e.id)
+            if owned then have = have + 1 end
+            if W.Tier(e) == "BiS" then
+                bis = bis + 1
+                if owned then bisHave = bisHave + 1 end
+            end
+        end
+    end
+    n = n or 0
+    local figs = {
+        { tostring(n), n == 1 and "pick on this list" or "picks on this list" },
+        { tostring(math.max(0, n - have)), "still to get" },
+    }
+    if bis > 0 then figs[#figs + 1] = { bisHave .. UI.Color(UI.MUTED_HEX, " / " .. bis), "BIS picks you have" } end
+    figs[#figs + 1] = { tostring(bare), bare == 1 and "slot with no pick" or "slots with no pick" }
+    return figs
 end
 
 -------------------------------------------------------------------------------
@@ -767,7 +801,9 @@ local function ShowImport()
     local f = win.import
     if f and f:IsShown() then f:Hide() return end
     if not f then
-        f = UI.Panel(win)
+        -- a popup over the page: the floating ground
+        f = CreateFrame("Frame", nil, win)
+        UI.Surface(f, 0.98)
         win.import = f
         f:SetFrameStrata("DIALOG")
         f:SetSize(560, 440)
@@ -781,6 +817,7 @@ local function ShowImport()
         f.help:SetWordWrap(true)
         f.help:SetText(IMPORT_HELP)
         local box = UI.Panel(f)
+        UI.Rule(box, "BOTTOM")
         box:SetPoint("TOPLEFT", 10, -100)
         box:SetPoint("BOTTOMRIGHT", -10, 70)
         local scroll = CreateFrame("ScrollFrame", nil, box, "UIPanelScrollFrameTemplate")
@@ -798,7 +835,7 @@ local function ShowImport()
         box:EnableMouse(true)
         box:SetScript("OnMouseDown", function() edit:SetFocus() end)
         f.edit = edit
-        f.status = UI.Text(f, 11, 1, 0.44, 0.44)
+        f.status = UI.Text(f, 11, UI.RGB(UI.BAD_RGB))
         -- (its own line across the box, above the buttons: the whole message shows)
         f.status:SetPoint("BOTTOMLEFT", 12, 38)
         f.status:SetPoint("RIGHT", -12, 0)
@@ -859,8 +896,10 @@ local function Build()
 
     -- top row: a button per spec; Import and Where to go at the right
     win.specs = {}
+    -- the list's figures, large, across the top
+    if UI.Figures then win.figures = UI.Figures(win, 12, -32, 4, 180) end
     win.placesBtn = UI.Button(win, "Where to go", 100, 22)
-    win.placesBtn:SetPoint("TOPRIGHT", -10, -32)
+    win.placesBtn:SetPoint("TOPRIGHT", -10, -32 - FIG)
     win.placesBtn:SetScript("OnClick", function()
         state.view = state.view ~= "places" and "places" or nil
         state.add, state.slot = nil, nil
@@ -889,7 +928,7 @@ local function Build()
 
     -- second row: search, the slot being added to, only what my class can use, back
     win.search = UI.SearchBox(win, "Item name or item ID to add", function() win:Refresh() end)
-    win.search:SetPoint("TOPLEFT", 10, -62)
+    win.search:SetPoint("TOPLEFT", 10, -62 - FIG)
     win.search:SetWidth(240)
     win.slotBtn = UI.Button(win, "Any slot", 110, 22)
     win.slotBtn:SetPoint("LEFT", win.search, "RIGHT", 6, 0)
@@ -916,12 +955,12 @@ local function Build()
         win:Refresh()
     end)
     win.summary = UI.Text(win, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "RIGHT")
-    win.summary:SetPoint("TOPRIGHT", -12, -66)
+    win.summary:SetPoint("TOPRIGHT", -12, -66 - FIG)
     win.summary:SetPoint("LEFT", win.backBtn, "RIGHT", 8, 0)
 
     -- down the left: the character's slots; a click shows that slot only
     win.doll = BuildDoll(win)
-    win.doll:SetPoint("TOPLEFT", 10, -92)
+    win.doll:SetPoint("TOPLEFT", 10, -DOLL_TOP)
     local gear = CreateFrame("Frame", nil, win)
     gear:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
     gear:SetScript("OnEvent", function()
@@ -992,10 +1031,11 @@ local function Build()
             end
             b.spec = s
             local count = W.Count(s)
-            b.text:SetText(s .. (count > 0 and ("  |cff9e9ea8" .. count .. "|r") or ""))
+            -- (the list that is open is an inverted block: its count is not greyed on the amber)
+            b.text:SetText(s .. (count > 0 and ("  " .. (s == spec and count or UI.Color(UI.MUTED_HEX, count))) or ""))
             b:SetOn(s == spec)
             b:ClearAllPoints()
-            if prev then b:SetPoint("LEFT", prev, "RIGHT", 4, 0) else b:SetPoint("TOPLEFT", 10, -32) end
+            if prev then b:SetPoint("LEFT", prev, "RIGHT", 6, 0) else b:SetPoint("TOPLEFT", 10, -32 - FIG) end
             b:SetShown(#specs > 1)
             prev = b
         end
@@ -1026,6 +1066,11 @@ local function Build()
         end
         local n = W.Count()
         self.summary:SetText(adding and "" or ("%s%d item%s"):format(#specs > 1 and (spec .. ": ") or "", n, n == 1 and "" or "s"))
+        if self.figures then
+            local ok, figs = pcall(Figures, n)
+            self.figList = ok and figs or nil
+            self.figures:Set(self.figList)
+        end
 
         self.heads:SetShown(places)
         if places then
@@ -1066,6 +1111,10 @@ local function Build()
         win:Refresh(true)
     end)
 
+    -- (a wider window has room for more of the figures)
+    win:HookScript("OnSizeChanged", function(self)
+        if self.figures and self:IsShown() then self.figures:Set(self.figList) end
+    end)
     win:SetScript("OnShow", function(self) self:Refresh() end)
     win:SetScript("OnHide", function(self)
         held = nil

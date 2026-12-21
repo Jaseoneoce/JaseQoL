@@ -51,7 +51,7 @@ local function Warn(loc, bid, buyout)
         :format(item, Money(price), suggest))
     if RaidNotice_AddMessage and RaidWarningFrame then
         RaidNotice_AddMessage(RaidWarningFrame, "Copper in the price: single items may not post. Use whole silver.",
-            ChatTypeInfo and ChatTypeInfo.RAID_WARNING or { r = 1, g = 0.3, b = 0.2 })
+            ChatTypeInfo and ChatTypeInfo.RAID_WARNING or { r = JQ.UI.BAD_RGB[1], g = JQ.UI.BAD_RGB[2], b = JQ.UI.BAD_RGB[3] })
     end
     if PlaySound and SOUNDKIT and SOUNDKIT.RAID_WARNING then PlaySound(SOUNDKIT.RAID_WARNING) end
 end

@@ -27,7 +27,15 @@
 --  15 minutes) is one run. Leaving alive and coming back is a new run: that is
 --  what a reset run looks like.
 --
+--  The game lets an account into 5 different instances an hour. Each one you
+--  zone into is kept (for every character) and counted until an hour after you
+--  were last inside it. Which instance it is comes from the ID in the GUID of
+--  any creature in it (your target, the mouse, a nameplate): walking back into
+--  the same ID is not counted again. Until a creature has been seen, or where
+--  the game hides GUIDs, each zone-in counts as one.
+--
 --  JaseQoLDB.gold = {
+--    inst     = { { id ("map:zone uid", once seen), map, name, who, class, s, e (last inside), out }, ... }   newest first
 --    runs     = { { who, class, name, n (its number), kind, map, diff, s, e, coin, exp, items, wallet, other }, ... }   newest first
 --    sessions = { { who, class, s, e, coin, exp, items, wallet, by = { loot, vendor, mail, ah, trade, other } }, ... }
 --    items    = { [itemID] = { n = count, v = worth of the lot, t = last looted, src = "ah"|"vendor", off = left out } }
@@ -38,6 +46,9 @@
 local _, JQ = ...
 local KEY, PANEL_KEY, SAY_KEY = "goldTracker", "goldPanel", "goldRunSay"
 local UI = JQ.UI
+local AR, AG, AB = UI.Accent()
+local IR, IG, IB = UI.RGB(UI.INK)
+local MR, MG, MB = UI.RGB(UI.MUTED)
 local G = {}
 JQ.Gold = G
 
@@ -49,6 +60,9 @@ local RECHECKS = { 0, 2, 5, 10 }
 local TICK = 5
 local AH_CUT = 0.05
 local LOOT_WINDOW = 2           -- seconds between coin arriving and the chat line that says it was looted
+local INST_CAP = 5              -- instances the game lets you into...
+local INST_WINDOW = 3600        -- ...in this many seconds, counted from when you were last inside each
+local MAX_INST = 30
 
 G.now = function() return time() end        -- (tests put their own clock here)
 local function Now() return G.now() end
@@ -64,7 +78,7 @@ local function DB()
     JaseQoLDB.gold = JaseQoLDB.gold or {}
     local d = JaseQoLDB.gold
     d.runs, d.sessions, d.live = d.runs or {}, d.sessions or {}, d.live or {}
-    d.sort, d.panel = d.sort or {}, d.panel or {}
+    d.sort, d.panel, d.inst = d.sort or {}, d.panel or {}, d.inst or {}
     if (d.v or 1) < 2 then
         -- Runs kept before "other" coin was told apart: what they hold as expenses
         -- was coin that left with no window open (a vendor's is rare in a dungeon).
@@ -270,11 +284,99 @@ local function Resume(L, me)
     return false
 end
 
+-------------------------------------------------------------------------------
+--  Instances this hour (the game's cap of 5)
+-------------------------------------------------------------------------------
+local curInst, instOut      -- the instance you are in now; first seen outside of it
+
+local function TrackInstance(here, me)
+    local t = Now()
+    if here then
+        instOut = nil
+        if curInst and curInst.map ~= here.map then curInst.out, curInst = true, nil end
+        if not curInst then
+            local list = DB().inst
+            -- (a /reload inside: carry on with the one last seen a moment ago)
+            for _, e in ipairs(list) do
+                if not e.out and e.who == me and e.map == here.map and t - (e.e or e.s) <= RELOAD_GAP then curInst = e break end
+            end
+            if not curInst then
+                curInst = { map = here.map, name = here.name, who = me, class = Class(), s = t, e = t }
+                table.insert(list, 1, curInst)
+                Trim(list, MAX_INST)
+                Changed()
+            end
+        end
+        curInst.e = t
+    elseif curInst then
+        if not instOut then
+            instOut = t
+        elseif t - instOut >= LEAVE_CONFIRM then
+            curInst.out, curInst, instOut = true, nil, nil
+            Changed()
+        end
+    end
+end
+
+-- A creature here tells which copy of the instance this is. One already
+-- counted this hour (you walked back in) is the same one, not another.
+local function SeeUnit(unit)
+    if not curInst or curInst.id or not UnitGUID then return end
+    local ok, guid = pcall(UnitGUID, unit)
+    if not ok or type(guid) ~= "string" or Secret(guid) then return end
+    local kind, map, uid = guid:match("^(%a+)%-%d+%-%d+%-(%d+)%-(%d+)%-")
+    if kind ~= "Creature" and kind ~= "Vehicle" then return end
+    if type(curInst.map) == "number" and tonumber(map) ~= curInst.map then return end
+    local id = map .. ":" .. uid
+    local list = DB().inst
+    for i, e in ipairs(list) do
+        if e ~= curInst and e.id == id then
+            for j, c in ipairs(list) do
+                if c == curInst then table.remove(list, j) break end
+            end
+            e.e, e.out = Now(), nil
+            curInst = e
+            Changed()
+            return
+        end
+    end
+    curInst.id = id
+    Changed()
+end
+
+-- How many instances count against the cap now, the cap, the seconds until the
+-- next one drops off (nil while none will), and the list of them.
+function G.Instances()
+    local t, out, free = Now(), {}, nil
+    if not JaseQoLDB then return 0, INST_CAP, nil, out end
+    for _, e in ipairs(DB().inst) do
+        local inside = e == curInst
+        local left = INST_WINDOW - (t - (e.e or e.s))
+        if inside or left > 0 then
+            out[#out + 1] = { rec = e, inside = inside, left = left }
+            if not inside and (not free or left < free) then free = left end
+        end
+    end
+    return #out, INST_CAP, free, out
+end
+
+-- "Instances 4/5 this hour  •  next frees in 12m"
+local function InstText(short)
+    local n, cap, free = G.Instances()
+    local hex = n >= cap and UI.BAD or (n == cap - 1 and UI.WARN or UI.GOOD)
+    local count = UI.Color(hex, n .. "/" .. cap)
+    if short then
+        return ("Instances %s%s"):format(count, free and ("  •  next in " .. G.Duration(free)) or " this hour")
+    end
+    return ("Instances %s this hour"):format(count), free and ("next frees in " .. G.Duration(free)) or nil
+end
+
 local function CheckZone()
     if not JQ.IsEnabled(KEY) then return end
     local L, me = Live()
     if not L then return end
     local here = Inside()
+    TrackInstance(here, me)
     local r = L.run
     if here then
         outSince, outGhost = nil, nil
@@ -499,6 +601,7 @@ local function Tick()
     if L.session then L.session.e = Now() end
     OnMoney()          -- (a change no event told us about)
     CheckZone()
+    SeeUnit("target")
 end
 
 local frame, ticker
@@ -518,6 +621,12 @@ local function OnEvent(_, event, a, b, c)
         if type(c) == "number" and c > 0 and JaseQoLDB and DB().lootSaid then lootAt = GetTime() end
     elseif event == "TRADE_SHOW" or event == "TRADE_CLOSED" or event == "TRADE_ACCEPT_UPDATE" then
         tradeAt = GetTime()
+    elseif event == "PLAYER_TARGET_CHANGED" then
+        SeeUnit("target")
+    elseif event == "UPDATE_MOUSEOVER_UNIT" then
+        SeeUnit("mouseover")
+    elseif event == "NAME_PLATE_UNIT_ADDED" then
+        if type(a) == "string" then SeeUnit(a) end
     elseif event == "PLAYER_LOGOUT" then
         local L = Live()
         if L and L.session then L.session.e = Now() end
@@ -526,7 +635,8 @@ local function OnEvent(_, event, a, b, c)
 end
 
 local EVENTS = { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_MONEY", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY",
-    "QUEST_TURNED_IN", "TRADE_SHOW", "TRADE_CLOSED", "TRADE_ACCEPT_UPDATE", "PLAYER_LOGOUT" }
+    "QUEST_TURNED_IN", "TRADE_SHOW", "TRADE_CLOSED", "TRADE_ACCEPT_UPDATE", "PLAYER_LOGOUT",
+    "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "NAME_PLATE_UNIT_ADDED" }
 
 local function Enable()
     if not frame then
@@ -555,6 +665,8 @@ local function Disable()
         L.paused = nil
     end
     started, lastMoney, outSince = false, nil, nil
+    if curInst then curInst.out = true end
+    curInst, instOut = nil, nil
     if G.UpdatePanel then G.UpdatePanel() end
     Changed()
 end
@@ -631,48 +743,57 @@ local function PanelText()
         line3 = ("%s  %s  %s%s"):format(G.RunName(r), G.Duration(rsecs), UI.Money(rmade),
             rrate and ("  (" .. UI.Money(rrate) .. " an hour)") or "")
     end
-    return line1, line2, line3
+    return line1, line2, line3, InstText(true)
 end
 
 -- The lines that add up to gold made, then where the rest of the wallet change came from.
 local OTHER = { { "vendor", "Vendors (sales less buying)" }, { "mail", "Mail" }, { "ah", "Auction house" }, { "trade", "Trades" },
     { "other", "Other coin (not counted)" } }
 local function TipLines(rec, withOther)
-    GameTooltip:AddDoubleLine("Coins", UI.Money(rec.coin or 0), 0.62, 0.62, 0.66, 1, 1, 1)
-    GameTooltip:AddDoubleLine("Items (estimated)", UI.Money(G.ItemsWorth(rec)), 0.62, 0.62, 0.66, 1, 1, 1)
-    GameTooltip:AddDoubleLine("Expenses", UI.Money(rec.exp or 0), 0.62, 0.62, 0.66, 1, 1, 1)
-    GameTooltip:AddDoubleLine("Gold made", UI.Money(G.Made(rec)), 1, 0.82, 0.2, 1, 1, 1)
+    GameTooltip:AddDoubleLine("Coins", UI.Money(rec.coin or 0), MR, MG, MB, IR, IG, IB)
+    GameTooltip:AddDoubleLine("Items (estimated)", UI.Money(G.ItemsWorth(rec)), MR, MG, MB, IR, IG, IB)
+    GameTooltip:AddDoubleLine("Expenses", UI.Money(rec.exp or 0), MR, MG, MB, IR, IG, IB)
+    GameTooltip:AddDoubleLine("Gold made", UI.Money(G.Made(rec)), AR, AG, AB, IR, IG, IB)
     if withOther then
         for _, src in ipairs(OTHER) do
             local v = rec.by and rec.by[src[1]]
-            if v and v ~= 0 then GameTooltip:AddDoubleLine(src[2], UI.Money(v), 0.62, 0.62, 0.66, 1, 1, 1) end
+            if v and v ~= 0 then GameTooltip:AddDoubleLine(src[2], UI.Money(v), MR, MG, MB, IR, IG, IB) end
         end
     elseif (rec.other or 0) ~= 0 then
-        GameTooltip:AddDoubleLine("Other coin (not counted)", UI.Money(rec.other), 0.62, 0.62, 0.66, 1, 1, 1)
+        GameTooltip:AddDoubleLine("Other coin (not counted)", UI.Money(rec.other), MR, MG, MB, IR, IG, IB)
     end
-    GameTooltip:AddDoubleLine("Wallet change", UI.Money(rec.wallet or 0), 0.62, 0.62, 0.66, 1, 1, 1)
+    GameTooltip:AddDoubleLine("Wallet change", UI.Money(rec.wallet or 0), MR, MG, MB, IR, IG, IB)
 end
 
 local function PanelTip(self)
     GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT")
-    GameTooltip:SetText("Gold tracker", 1, 1, 1)
+    GameTooltip:SetText("Gold tracker", IR, IG, IB)
     local s, secs = G.Session()
     if s then
         local rate = G.PerHour(G.Made(s), secs)
-        GameTooltip:AddDoubleLine("Rate", rate and (UI.Money(rate) .. " an hour") or "counting...", 0.62, 0.62, 0.66, 1, 1, 1)
-        GameTooltip:AddDoubleLine("Measured", G.Duration(secs), 0.62, 0.62, 0.66, 1, 1, 1)
+        GameTooltip:AddDoubleLine("Rate", rate and (UI.Money(rate) .. " an hour") or "counting...", MR, MG, MB, IR, IG, IB)
+        GameTooltip:AddDoubleLine("Measured", G.Duration(secs), MR, MG, MB, IR, IG, IB)
         TipLines(s, true)
     end
+    local n, cap, _, list = G.Instances()
     GameTooltip:AddLine(" ")
-    GameTooltip:AddLine("Gold made = looted coins + looted items - vendor spending. Mail, the auction house, trades and coin that moves with no loot line are left out.", 0.62, 0.62, 0.66, true)
-    GameTooltip:AddLine("Click: the history. Right-click: a new session. Drag to move.", 0.62, 0.62, 0.66, true)
+    GameTooltip:AddDoubleLine("Instances this hour", n .. " of " .. cap, AR, AG, AB, IR, IG, IB)
+    for _, it in ipairs(list) do
+        local e = it.rec
+        GameTooltip:AddDoubleLine(("%s  %s  %s"):format(tostring(e.name or "Dungeon"), (Who(e)), Clock(e.s)),
+            it.inside and UI.Color(UI.GOOD, "inside now") or ("frees in " .. G.Duration(it.left)), MR, MG, MB, IR, IG, IB)
+    end
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine("An instance counts until an hour after you were last inside it. Walking back into the same one is not counted again.", MR, MG, MB, true)
+    GameTooltip:AddLine("Gold made = looted coins + looted items - vendor spending. Mail, the auction house, trades and coin that moves with no loot line are left out.", MR, MG, MB, true)
+    GameTooltip:AddLine("Click: the history. Right-click: a new session. Drag to move.", MR, MG, MB, true)
     GameTooltip:Show()
 end
 
 local function BuildPanel()
     local d = DB().panel
     panel = CreateFrame("Button", "JaseQoLGoldPanel", UIParent)
-    panel:SetSize(230, 40)
+    panel:SetSize(230, 55)
     if d.pos then
         panel:SetPoint(d.pos[1], UIParent, d.pos[2], d.pos[3], d.pos[4])
     else
@@ -683,17 +804,17 @@ local function BuildPanel()
     panel:SetMovable(true)
     panel:RegisterForDrag("LeftButton")
     panel:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    UI.Fill(panel, 0.045, 0.045, 0.05, 0.85)
-    UI.Border(panel)
+    UI.Surface(panel, 0.85)
     panel.l1 = UI.Text(panel, 12)
     panel.l1:SetPoint("TOPLEFT", 8, -6)
     panel.l1:SetPoint("RIGHT", -8, 0)
-    panel.l2 = UI.Text(panel, 10, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
+    panel.l2 = UI.Text(panel, 10, MR, MG, MB)
     panel.l2:SetPoint("TOPLEFT", 8, -22)
     panel.l2:SetPoint("RIGHT", -8, 0)
-    panel.l3 = UI.Text(panel, 10, 0.9, 0.9, 0.9)
+    panel.l3 = UI.Text(panel, 10, IR, IG, IB)
     panel.l3:SetPoint("TOPLEFT", 8, -37)
     panel.l3:SetPoint("RIGHT", -8, 0)
+    panel.l4 = UI.Text(panel, 10, MR, MG, MB)
     panel:SetScript("OnDragStart", panel.StartMoving)
     panel:SetScript("OnDragStop", function(self)
         self:StopMovingOrSizing()
@@ -711,12 +832,16 @@ local function BuildPanel()
     panel:SetScript("OnEnter", PanelTip)
     panel:SetScript("OnLeave", UI.HideTip)
     function panel:Redraw()
-        local a, b, c = PanelText()
+        local a, b, c, inst = PanelText()
         self.l1:SetText(a)
         self.l2:SetText(b)
         self.l3:SetText(c or "")
         self.l3:SetShown(c ~= nil)
-        self:SetHeight(c and 55 or 40)
+        self.l4:ClearAllPoints()
+        self.l4:SetPoint("TOPLEFT", 8, c and -52 or -37)
+        self.l4:SetPoint("RIGHT", -8, 0)
+        self.l4:SetText(inst)
+        self:SetHeight(c and 70 or 55)
         if GameTooltip:IsOwned(self) then PanelTip(self) end
     end
     local wait = 0
@@ -826,16 +951,29 @@ local function Build()
     if not VIEW[d.view or ""] then d.view = "runs" end
     win = JQ.Hub.Page("gold", "JaseQoLGold")
 
-    -- what is running now
+    -- the session, the instances and the run, large, across the top
+    win.figures = UI.Figures(win, 12, -34, 4, 180)
+    for _, c in ipairs(win.figures.cells) do
+        -- (a long dungeon name is cut short, never run into the next figure)
+        c.num:SetWidth(170); c.label:SetWidth(170)
+    end
+
+    -- what is running now: a heading with a rule beneath, then its lines
     win.now = UI.Text(win, 13)
-    win.now:SetPoint("TOPLEFT", 12, -34)
+    win.now:SetPoint("TOPLEFT", 12, -82)
     win.now:SetPoint("RIGHT", -150, 0)
-    win.now2 = UI.Text(win, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
-    win.now2:SetPoint("TOPLEFT", 12, -54)
+    local nowRule = win:CreateTexture(nil, "ARTWORK")
+    nowRule:SetColorTexture(UI.RGB(UI.MUTED, 0.8))
+    nowRule:SetPoint("TOPLEFT", 12, -99); nowRule:SetPoint("TOPRIGHT", -12, -99); nowRule:SetHeight(1)
+    win.now2 = UI.Text(win, 11, MR, MG, MB)
+    win.now2:SetPoint("TOPLEFT", 12, -106)
     win.now2:SetPoint("RIGHT", -150, 0)
     win.run = UI.Text(win, 12)
-    win.run:SetPoint("TOPLEFT", 12, -72)
-    win.run:SetPoint("RIGHT", -12, 0)
+    win.run:SetPoint("TOPLEFT", 12, -122)
+    win.run:SetPoint("RIGHT", -156, 0)
+    win.inst = UI.Text(win, 11, IR, IG, IB, "RIGHT")
+    win.inst:SetPoint("TOPRIGHT", -12, -106)
+    win.inst:SetWidth(140)
 
     local fresh = UI.Button(win, "New session", 110, 22)
     fresh:SetPoint("TOPRIGHT", -12, -34)
@@ -845,8 +983,8 @@ local function Build()
     end)
     fresh:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("New session", 1, 1, 1)
-        GameTooltip:AddLine("Starts the gold per hour counter again from now. The session so far goes to the history.", 0.62, 0.62, 0.66, true)
+        GameTooltip:SetText("New session", IR, IG, IB)
+        GameTooltip:AddLine("Starts the gold per hour counter again from now. The session so far goes to the history.", MR, MG, MB, true)
         GameTooltip:Show()
     end)
     fresh:SetScript("OnLeave", UI.HideTip)
@@ -856,7 +994,7 @@ local function Build()
     local prev
     for _, v in ipairs(VIEWS) do
         local b = UI.Button(win, v.label, 110, 22)
-        if prev then b:SetPoint("LEFT", prev, "RIGHT", 6, 0) else b:SetPoint("TOPLEFT", 12, -96) end
+        if prev then b:SetPoint("LEFT", prev, "RIGHT", 6, 0) else b:SetPoint("TOPLEFT", 12, -144) end
         b:SetScript("OnClick", function()
             DB().view = v.key
             win.list.offset = 0
@@ -865,16 +1003,16 @@ local function Build()
         win.viewBtns[v.key] = b
         prev = b
     end
-    win.summary = UI.Text(win, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "RIGHT")
-    win.summary:SetPoint("TOPRIGHT", -12, -100)
+    win.summary = UI.Text(win, 11, MR, MG, MB, "RIGHT")
+    win.summary:SetPoint("TOPRIGHT", -12, -148)
     win.summary:SetPoint("LEFT", prev, "RIGHT", 10, 0)
 
     -- column headings, a set per list: each sorts on click
     win.heads = {}
     for _, v in ipairs(VIEWS) do
         local head = CreateFrame("Frame", nil, win)
-        head:SetPoint("TOPLEFT", 12, -126)
-        head:SetPoint("TOPRIGHT", -12, -126)
+        head:SetPoint("TOPLEFT", 12, -174)
+        head:SetPoint("TOPRIGHT", -12, -174)
         head:SetHeight(16)
         head.hs = {}
         d.sort[v.key] = d.sort[v.key] or {}
@@ -897,9 +1035,9 @@ local function Build()
     end
 
     local box = UI.Panel(win)
-    box:SetPoint("TOPLEFT", 10, -144)
-    box:SetPoint("BOTTOMRIGHT", -10, 236)
-    win.empty = UI.Text(box, 12, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "CENTER")
+    box:SetPoint("TOPLEFT", 10, -192)
+    box:SetPoint("BOTTOMRIGHT", -10, 204)
+    win.empty = UI.Text(box, 12, MR, MG, MB, "CENTER")
     win.empty:SetPoint("LEFT", 40, 0)
     win.empty:SetPoint("RIGHT", -40, 0)
     win.empty:SetWordWrap(true)
@@ -908,11 +1046,9 @@ local function Build()
     win.list = UI.List(box, ROW_H, function(L)
         local row = CreateFrame("Button", nil, L)
         row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-        UI.Fill(row, 1, 1, 1, 0.08, "HIGHLIGHT")
-        row.stripe = UI.Fill(row, 1, 1, 1, 0.03)
-        row.picked = UI.Fill(row, 1, 1, 1, 0.10)
-        row.picked:SetVertexColor(UI.Accent())
-        row.picked:SetAlpha(0.16)
+        UI.Hover(row)
+        row.stripe = UI.Fill(row, IR, IG, IB, 0.03)
+        row.picked = UI.Fill(row, AR, AG, AB, 1)   -- picked: the inverted block
         row.cells = {}
         for i = 1, 7 do row.cells[i] = UI.Text(row, 11) end
         row:SetScript("OnEnter", function(self)
@@ -920,14 +1056,14 @@ local function Build()
             if not it or it.kind == "dungeon" then return end
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             local r = it.rec
-            GameTooltip:SetText(it.kind == "run" and G.RunName(r) or "Session", 1, 1, 1)
-            GameTooltip:AddDoubleLine(it.kind == "run" and "Zoned in" or "Started", date("%d %b %Y %H:%M:%S", r.s), 0.62, 0.62, 0.66, 1, 1, 1)
+            GameTooltip:SetText(it.kind == "run" and G.RunName(r) or "Session", IR, IG, IB)
+            GameTooltip:AddDoubleLine(it.kind == "run" and "Zoned in" or "Started", date("%d %b %Y %H:%M:%S", r.s), MR, MG, MB, IR, IG, IB)
             if not it.live then
-                GameTooltip:AddDoubleLine(it.kind == "run" and "Zoned out" or "Ended", date("%d %b %Y %H:%M:%S", r.e or r.s), 0.62, 0.62, 0.66, 1, 1, 1)
+                GameTooltip:AddDoubleLine(it.kind == "run" and "Zoned out" or "Ended", date("%d %b %Y %H:%M:%S", r.e or r.s), MR, MG, MB, IR, IG, IB)
             end
             TipLines(r, it.kind == "session")
-            GameTooltip:AddLine("Click: its income below.", 0.62, 0.62, 0.66, true)
-            if not it.live then GameTooltip:AddLine("Right-click: remove it from the history.", 0.62, 0.62, 0.66, true) end
+            GameTooltip:AddLine("Click: its income below.", MR, MG, MB, true)
+            if not it.live then GameTooltip:AddLine("Right-click: remove it from the history.", MR, MG, MB, true) end
             GameTooltip:Show()
         end)
         row:SetScript("OnLeave", UI.HideTip)
@@ -950,8 +1086,10 @@ local function Build()
         return row
     end, function(row, it, i)
         row.data = it
-        row.stripe:SetShown(i % 2 == 0)
-        row.picked:SetShown(it.rec ~= nil and it.rec == win.shown)
+        if row.rule then row.rule:SetColorTexture(UI.RGB(UI.RULE, 0.35)) end
+        local on = it.rec ~= nil and it.rec == win.shown
+        row.stripe:SetShown(i % 2 == 0 and not on)
+        row.picked:SetShown(on)
         local cols = VIEW[DB().view].cols
         local x = 8
         for n, cell in ipairs(row.cells) do
@@ -962,6 +1100,7 @@ local function Build()
                 cell:SetWidth(c[3])
                 cell:SetJustifyH(c[4] and "RIGHT" or "LEFT")
                 cell:SetText(it.text[c[1]] or "")
+                UI.InvertText(cell, on)
                 cell:Show()
                 x = x + c[3] + GAP
             else
@@ -973,12 +1112,16 @@ local function Build()
     win.list:SetPoint("BOTTOMRIGHT", -4, 4)
 
     -- the income of the run or session picked above (the one running, when none is)
-    win.incTitle = UI.Text(win, 12)
-    win.incTitle:SetPoint("BOTTOMLEFT", 12, 214)
+    -- (a section of its own: the heading line, a rule beneath, then its columns)
+    win.incTitle = UI.Text(win, 13)
+    win.incTitle:SetPoint("BOTTOMLEFT", 12, 180)
     win.incTitle:SetPoint("RIGHT", -12, 0)
+    local incRule = win:CreateTexture(nil, "ARTWORK")
+    incRule:SetColorTexture(UI.RGB(UI.MUTED, 0.8))
+    incRule:SetPoint("BOTTOMLEFT", 12, 175); incRule:SetPoint("BOTTOMRIGHT", -12, 175); incRule:SetHeight(1)
     local ihead = CreateFrame("Frame", nil, win)
-    ihead:SetPoint("BOTTOMLEFT", 12, 194)
-    ihead:SetPoint("BOTTOMRIGHT", -12, 194)
+    ihead:SetPoint("BOTTOMLEFT", 12, 154)
+    ihead:SetPoint("BOTTOMRIGHT", -12, 154)
     ihead:SetHeight(16)
     d.sort.income = d.sort.income or {}
     local ICOLS = { { "t", "Last", 62 }, { "name", "Item", 250 }, { "n", "Count", 50, true }, { "each", "Each", 90, true },
@@ -998,24 +1141,24 @@ local function Build()
         ix = ix + c[3] + GAP
     end
     local ibox = UI.Panel(win)
-    ibox:SetPoint("TOPLEFT", win, "BOTTOMLEFT", 10, 192)
+    ibox:SetPoint("TOPLEFT", win, "BOTTOMLEFT", 10, 152)
     ibox:SetPoint("BOTTOMRIGHT", -10, 10)
-    win.incEmpty = UI.Text(ibox, 12, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "CENTER")
+    win.incEmpty = UI.Text(ibox, 12, MR, MG, MB, "CENTER")
     win.incEmpty:SetPoint("LEFT", 40, 0)
     win.incEmpty:SetPoint("RIGHT", -40, 0)
     win.incEmpty:SetText("Nothing looted yet.")
     win.incEmpty:Hide()
     win.income = UI.List(ibox, ROW_H, function(L)
         local row = CreateFrame("Button", nil, L)
-        UI.Fill(row, 1, 1, 1, 0.08, "HIGHLIGHT")
-        row.stripe = UI.Fill(row, 1, 1, 1, 0.03)
+        UI.Hover(row)
+        row.stripe = UI.Fill(row, IR, IG, IB, 0.03)
         row.icon = row:CreateTexture(nil, "ARTWORK")
-        row.icon:SetSize(18, 18)
+        row.icon:SetSize(20, 20)
         row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
         row.cells = {}
         local x = 8
         for n, c in ipairs(ICOLS) do
-            local cell = UI.Text(row, 11, 1, 1, 1, c[4] and "RIGHT" or "LEFT")
+            local cell = UI.Text(row, 11, IR, IG, IB, c[4] and "RIGHT" or "LEFT")
             cell:SetPoint("LEFT", x + (c[1] == "name" and 26 or 0), 0)
             cell:SetWidth(c[3] - (c[1] == "name" and 26 or 0))
             if c[1] == "name" then row.icon:SetPoint("LEFT", x, 0) end
@@ -1031,9 +1174,9 @@ local function Build()
                 GameTooltip:AddLine(" ")
             else
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                GameTooltip:SetText(it.name, 1, 1, 1)
+                GameTooltip:SetText(it.name, IR, IG, IB)
             end
-            GameTooltip:AddLine(it.tip or (it.on and "Click: leave it out of the gold made." or "Click: count it in the gold made."), 0.62, 0.62, 0.66, true)
+            GameTooltip:AddLine(it.tip or (it.on and "Click: leave it out of the gold made." or "Click: count it in the gold made."), MR, MG, MB, true)
             GameTooltip:Show()
         end)
         row:SetScript("OnLeave", UI.HideTip)
@@ -1048,6 +1191,7 @@ local function Build()
         return row
     end, function(row, it, i)
         row.data, row.itemID = it, it.id
+        if row.rule then row.rule:SetColorTexture(UI.RGB(UI.RULE, 0.35)) end
         row.stripe:SetShown(i % 2 == 0)
         row.icon:SetTexture(it.icon)
         row:SetAlpha(it.on and 1 or 0.45)
@@ -1096,15 +1240,24 @@ local function Build()
     end
     win.IncomeRows = IncomeRows
 
+    -- (the figure that matters in ink, the words round it muted)
+    local function Ink(t) return UI.Color(UI.INK_HEX, t) end
+    local function Mute(t) return UI.Color(UI.MUTED_HEX, t) end
+
     function win:DrawNow()
+        local inst, free = InstText()
+        self.inst:SetText(inst .. (free and ("\n" .. UI.Color(UI.MUTED_HEX, free)) or ""))
+        local figures = {}
         local s, secs = G.Session()
         if s then
             local made = G.Made(s)
             local rate = G.PerHour(made, secs)
-            self.now:SetText(("|cff%sThis session|r  %s"):format(UI.AccentHex(),
+            self.now:SetText(("|cff%sTHIS SESSION|r  %s"):format(UI.AccentHex(),
                 rate and (UI.Money(rate) .. " an hour") or "counting..."))
-            self.now2:SetText(("%s made in %s  •  coins %s  •  items %s  •  expenses %s  •  started %s"):format(UI.Money(made),
-                G.Duration(secs), UI.Money(s.coin or 0), UI.Money(G.ItemsWorth(s)), UI.Money(s.exp or 0), Clock(s.s)))
+            self.now2:SetText(("%s made in %s  •  coins %s  •  items %s  •  expenses %s  •  started %s"):format(Ink(UI.Money(made)),
+                Ink(G.Duration(secs)), Ink(UI.Money(s.coin or 0)), Ink(UI.Money(G.ItemsWorth(s))), Ink(UI.Money(s.exp or 0)), Ink(Clock(s.s))))
+            figures[#figures + 1] = { rate and UI.Money(rate) or "counting...", "an hour this session" }
+            figures[#figures + 1] = { UI.Money(made), "made in " .. G.Duration(secs) }
         else
             self.now:SetText("No session is running.")
             self.now2:SetText("")
@@ -1113,11 +1266,22 @@ local function Build()
         if r then
             local made = G.Made(r)
             local rate = G.PerHour(made, rsecs)
-            self.run:SetText(("|cff%s%s|r  zoned in %s  •  %s  •  %s%s"):format(UI.AccentHex(), G.RunName(r), Clock(r.s),
+            self.run:SetText(("|cff%s%s|r  " .. Mute("zoned in") .. " %s  •  %s  •  %s%s"):format(UI.AccentHex(), G.RunName(r), Clock(r.s),
                 G.Duration(rsecs), UI.Money(made), rate and ("  •  " .. UI.Money(rate) .. " an hour") or ""))
         else
             self.run:SetText(UI.Color(UI.MUTED_HEX, "Not in a dungeon. A run is timed from zoning in to zoning out."))
         end
+        -- the figures: the instances this hour, then the run you are in (else the last one kept)
+        local n, cap, nextFree = G.Instances()
+        figures[#figures + 1] = { UI.Color(n >= cap and UI.BAD or (n == cap - 1 and UI.WARN or UI.GOOD), n .. "/" .. cap),
+            nextFree and ("instances, next in " .. G.Duration(nextFree)) or "instances this hour" }
+        local last = not r and JaseQoLDB and DB().runs[1] or nil
+        if r then
+            figures[#figures + 1] = { UI.Money(G.Made(r)), G.RunName(r) .. ", " .. G.Duration(rsecs) }
+        elseif last then
+            figures[#figures + 1] = { UI.Money(G.Made(last)), "last run, " .. G.RunName(last) }
+        end
+        self.figures:Set(figures)
     end
 
     function win:Refresh()
@@ -1141,7 +1305,8 @@ local function Build()
         self.shown = rec
         if rec then
             local isRun = rec.map ~= nil
-            self.incTitle:SetText(("|cff%sIncome|r  %s, %s  •  coins %s  •  items %s  •  expenses %s  •  |cffffd133%s made|r"):format(
+            self.incTitle:SetText(("|cff%sINCOME|r  %s" .. Mute(", %s  •  coins ") .. "%s" .. Mute("  •  items ") .. "%s"
+                .. Mute("  •  expenses ") .. "%s" .. Mute("  •  ") .. "|cff" .. UI.ACCENT_HEX .. "%s made|r"):format(
                 UI.AccentHex(), isRun and G.RunName(rec) or "Session", Stamp(rec.s), UI.Money(rec.coin or 0),
                 UI.Money(G.ItemsWorth(rec)), UI.Money(rec.exp or 0), UI.Money(G.Made(rec))))
         else
@@ -1216,7 +1381,7 @@ JQ.AddModule({
     key = KEY,
     label = "Gold tracker",
     description = "Gold per hour for each session and gold per dungeon run, live and kept as history (/jgold).",
-    longDescription = "Counts what you make: looted coin, plus what the items you loot are worth, less what you spend at vendors. A session runs from login to logout; a dungeon run is stamped when you zone in and when you zone out, and numbered. An item is worth its auction price less the cut when JaseTools has a scan price and it isn't soulbound, else its vendor price; click an item in the income list to leave it out. Mail, the auction house, trades and any coin that moves without a loot line in chat are kept apart as the wallet change. The Gold per hour page lists every run and session with its income, and the runs added up by dungeon.",
+    longDescription = "Counts what you make: looted coin, plus what the items you loot are worth, less what you spend at vendors. A session runs from login to logout; a dungeon run is stamped when you zone in and when you zone out, and numbered. The panel and the page also count the instances you have been into this hour against the game's cap of 5, by instance ID, so walking back into the same one is not counted twice. An item is worth its auction price less the cut when JaseTools has a scan price and it isn't soulbound, else its vendor price; click an item in the income list to leave it out. Mail, the auction house, trades and any coin that moves without a loot line in chat are kept apart as the wallet change. The Gold per hour page lists every run and session with its income, and the runs added up by dungeon.",
     default = true,
     onEnable = Enable,
     onDisable = function()
@@ -1272,5 +1437,8 @@ JQ.Hub.Register({
 })
 
 -- for tests
-JQ._Gold = { CheckZone = CheckZone, OnMoney = OnMoney, Begin = Begin, Tick = Tick, Live = Live,
-    Reset = function() started, lastMoney, outSince, outGhost, tradeAt = false, nil, nil, nil, nil end }
+JQ._Gold = { CheckZone = CheckZone, OnMoney = OnMoney, Begin = Begin, Tick = Tick, Live = Live, SeeUnit = SeeUnit,
+    Reset = function()
+        started, lastMoney, outSince, outGhost, tradeAt = false, nil, nil, nil, nil
+        curInst, instOut = nil, nil
+    end }

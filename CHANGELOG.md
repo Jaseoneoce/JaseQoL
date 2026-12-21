@@ -2,6 +2,24 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.29.0 - 2026-12-21
+
+### New
+- **The Ledger look** - JaseTools has its own look now instead of borrowing EllesmereUI's: amber on black, lines instead of boxes, one set of colours on every page, panel, popup and tooltip. It still uses the game font EllesmereUI is set to when that is installed.
+- **Figures at the top of every page** - the numbers you open a page for are across its top in large type: things to do and gold to post on Today, gold made today, this week and this month on Market, what a plan still needs on Plans, picks still to get on Wishlist, quests done in the Dungeon Journal, skill and what you can make now in Professions, and so on.
+- **Window opacity** - choose how see-through JaseTools windows are (Settings > Look).
+- **Fade while moving** - JaseTools windows fade right down while your character moves and come back when you stop, so an open window never hides the road. Pick how far it fades, or switch it off (Settings > Look).
+- **Keyboard shortcuts** - with the mouse over the JaseTools window, Alt+1 to Alt+9 open its pages (each page shows its number in the menu) and Esc closes it. Off in combat (Settings > Look).
+
+### Changed
+- **Clearer pages** - sections have a gap above them, a larger heading and a stronger line beneath; the figure that matters on each line is brighter than the words around it; item lines show the item's icon.
+- **Buttons** - every button is a solid block that brightens under the mouse and turns amber when it is switched on. Buttons down the side of a list are one width.
+- **One way of showing what is picked** - the open page, tab, dungeon, recipe, spec or settings group is an amber block with dark text everywhere.
+- **Today page** - click a section's heading to open its page (the separate Open buttons are gone), and each heading says how many lines it has.
+- **Skins** - the Mastercraft, GuildOS and Dungeon Journal skins now give those addons the Ledger look, and the Mastercraft and GuildOS skins no longer need EllesmereUI.
+- **XP in chat** - "XP +N" is green and the rested part amber, to match the rest of JaseTools.
+- **Scrolling** - the Errors page and the hand-in picker scroll with the mouse wheel and show a thin marker instead of the game's scroll bar.
+
 ## v1.28.2 - 2026-12-16
 
 ### Fixed

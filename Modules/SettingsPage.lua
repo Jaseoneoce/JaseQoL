@@ -14,6 +14,9 @@
 -------------------------------------------------------------------------------
 local _, JQ = ...
 local UI = JQ.UI
+local AR, AG, AB = UI.Accent()
+local IR, IG, IB = UI.RGB(UI.INK)
+local MR, MG, MB = UI.RGB(UI.MUTED)
 
 -- Groups of switches. An entry is a module key, or { key, { child keys } }:
 -- children only work while their parent is on.
@@ -32,6 +35,8 @@ local GROUPS = {
         { "handInCounter", { "handInRepBar" } }, "specSwap",
         { "hubButton", { "hubMenuDown", "hubButtonSize" } }, "minimapButton" } },
     { "JaseTools", "Error log and debug tools", { "errorNotify", "ahDebug" } },
+    { "Look", "Window opacity, fading while you move and keyboard shortcuts", {
+        "windowOpacity", { "fadeMoving", { "fadeMovingLevel" } }, "hubKeys" } },
     { "Quests", "Quest items and escorts", {
         "questItemGuard", "questBagCategory", { "escortGuard", { "escortAnnounce" } } } },
     { "Experience", "XP in chat and XP colours", {
@@ -41,7 +46,7 @@ local GROUPS = {
         { "autoCombatLog", { "autoLogRaids", "autoLogDungeons", "autoLogNotify" } } } },
     { "Exploring", "Legacy Challenges and the map", {
         { "exploreWaypoints", { "exploreShowZone", "exploreShowAll" } } } },
-    { "Skins", "EllesmereUI look for other addons", { "mcSkin", "gosSkin" } },
+    { "Skins", "The Ledger look for other addons", { "mcSkin", "gosSkin" } },
 }
 local SLASH = {
     home = "/jt", salesLedger = "/jmarket", altRequest = "/jplan",
@@ -174,29 +179,26 @@ local function Matches(spec, needle)
 end
 
 -------------------------------------------------------------------------------
---  An on/off switch: a track that fills with the accent colour, and a knob
+--  An on/off switch: a block with a knob in it. On is amber with the knob at
+--  the right, off is greyed with the knob at the left. No outline.
 -------------------------------------------------------------------------------
 local function Switch(parent)
     local s = CreateFrame("Button", nil, parent)
     s:SetSize(40, 20)
     s.track = s:CreateTexture(nil, "BACKGROUND")
     s.track:SetAllPoints()
-    s.track:SetColorTexture(1, 1, 1, 0.12)
-    UI.Border(s, 0.9)
+    s.track:SetColorTexture(UI.RGB(UI.DIM, 1))
     s.knob = s:CreateTexture(nil, "ARTWORK")
     s.knob:SetSize(14, 14)
-    s.knob:SetColorTexture(0.92, 0.92, 0.94, 1)
-    local hl = s:CreateTexture(nil, "HIGHLIGHT")
-    hl:SetAllPoints()
-    hl:SetColorTexture(1, 1, 1, 0.08)
+    s.knob:SetColorTexture(UI.RGB(UI.BG, 1))
+    UI.Hover(s)
     function s:SetState(on, blocked)
         self.knob:ClearAllPoints()
         if on then
-            local r, g, b = UI.Accent()
-            self.track:SetColorTexture(r, g, b, blocked and 0.25 or 0.75)
+            self.track:SetColorTexture(AR, AG, AB, blocked and 0.35 or 1)
             self.knob:SetPoint("RIGHT", -3, 0)
         else
-            self.track:SetColorTexture(1, 1, 1, 0.12)
+            self.track:SetColorTexture(UI.RGB(UI.DIM, 1))
             self.knob:SetPoint("LEFT", 3, 0)
         end
         self.knob:SetAlpha(blocked and 0.4 or 1)
@@ -212,17 +214,17 @@ local function RowTooltip(row)
     local spec = row.spec
     if not spec then return end
     GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
-    GameTooltip:SetText(spec.label, 1, 1, 1)
+    GameTooltip:SetText(spec.label, IR, IG, IB)
     -- the row shows the short text; the tooltip has the whole story
-    GameTooltip:AddLine(spec.longDescription or spec.description or "", 0.85, 0.85, 0.88, true)
+    GameTooltip:AddLine(spec.longDescription or spec.description or "", IR, IG, IB, true)
     local unmet = Blocked(row)
     if unmet then
         local p = JQ.byKey[unmet]
-        GameTooltip:AddLine("Needs " .. (p and p.label or unmet) .. " switched on.", 1, 0.45, 0.4, true)
+        GameTooltip:AddLine("Needs " .. (p and p.label or unmet) .. " switched on.", UI.BAD_RGB[1], UI.BAD_RGB[2], UI.BAD_RGB[3], true)
     end
-    if SLASH[spec.key] then GameTooltip:AddLine("Open with " .. SLASH[spec.key], 0.62, 0.62, 0.66) end
-    if spec.needsReload then GameTooltip:AddLine("Changes after /reload.", 1, 0.82, 0.2) end
-    GameTooltip:AddLine((spec.choice and "Next value: /jq " or "Toggle: /jq ") .. spec.key, 0.5, 0.5, 0.55)
+    if SLASH[spec.key] then GameTooltip:AddLine("Open with " .. SLASH[spec.key], MR, MG, MB) end
+    if spec.needsReload then GameTooltip:AddLine("Changes after /reload.", UI.RGB(UI.WARN_RGB)) end
+    GameTooltip:AddLine((spec.choice and "Next value: /jq " or "Toggle: /jq ") .. spec.key, UI.RGB(UI.DIM))
     GameTooltip:Show()
 end
 
@@ -264,8 +266,8 @@ local function Build()
     win.reload:SetScript("OnClick", function() ReloadUI() end)
     win.reload:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Reload UI", 1, 1, 1)
-        GameTooltip:AddLine("Some of the switches you changed only take effect after a reload.", 1, 1, 1, true)
+        GameTooltip:SetText("Reload UI", IR, IG, IB)
+        GameTooltip:AddLine("Some of the switches you changed only take effect after a reload.", IR, IG, IB, true)
         GameTooltip:Show()
     end)
     win.reload:SetScript("OnLeave", UI.HideTip)
@@ -276,18 +278,23 @@ local function Build()
     win.reset:SetScript("OnClick", function() UI.ResetPositions() end)
     win.reset:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Reset panel positions", 1, 1, 1)
-        GameTooltip:AddLine("Puts every JaseTools button and panel you can drag back where a new install has it.", 0.85, 0.85, 0.88, true)
+        GameTooltip:SetText("Reset panel positions", IR, IG, IB)
+        GameTooltip:AddLine("Puts every JaseTools button and panel you can drag back where a new install has it.", IR, IG, IB, true)
         GameTooltip:Show()
     end)
     win.reset:SetScript("OnLeave", UI.HideTip)
 
-    win.summary = UI.Text(win, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "RIGHT")
+    win.summary = UI.Text(win, 11, MR, MG, MB, "RIGHT")
     win.summary:SetPoint("RIGHT", win.reload, "LEFT", -12, 0)
+    -- (how many are on is the first of the figures now)
+    win.summary:Hide()
+
+    -- how many switches are on, off and waiting, large, across the top
+    win.figures = UI.Figures(win, 12, -62, 4, 180)
 
     -- left: the groups
     local side = UI.Panel(win)
-    side:SetPoint("TOPLEFT", 10, -60)
+    side:SetPoint("TOPLEFT", 10, -60 - UI.FIGURES_H - 8)
     side:SetPoint("BOTTOMLEFT", 10, 10)
     side:SetWidth(SIDE_W)
     win.groupButtons = {}
@@ -295,13 +302,11 @@ local function Build()
         local b = win.groupButtons[i]
         if b then return b end
         b = CreateFrame("Button", nil, side)
-        b.bg = UI.Fill(b, 1, 1, 1, 0)
-        UI.Fill(b, 1, 1, 1, 0.05, "HIGHLIGHT")
-        b.bar = b:CreateTexture(nil, "ARTWORK")
-        b.bar:SetPoint("TOPLEFT"); b.bar:SetPoint("BOTTOMLEFT"); b.bar:SetWidth(3)
+        b.bg = UI.Fill(b, AR, AG, AB, 0)   -- the group picked is the inverted block
+        UI.Hover(b)
         b.name = UI.Text(b, 12)
         b.name:SetPoint("LEFT", 12, 0)
-        b.count = UI.Text(b, 10, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "RIGHT")
+        b.count = UI.Text(b, 10, MR, MG, MB, "RIGHT")
         b.count:SetPoint("RIGHT", -10, 0)
         b.name:SetPoint("RIGHT", b.count, "LEFT", -6, 0)
         b:SetScript("OnClick", function(self)
@@ -312,8 +317,8 @@ local function Build()
         end)
         b:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText(self.groupName, 1, 1, 1)
-            if self.blurb then GameTooltip:AddLine(self.blurb, 0.85, 0.85, 0.88, true) end
+            GameTooltip:SetText(self.groupName, IR, IG, IB)
+            if self.blurb then GameTooltip:AddLine(self.blurb, IR, IG, IB, true) end
             GameTooltip:Show()
         end)
         b:SetScript("OnLeave", UI.HideTip)
@@ -328,13 +333,13 @@ local function Build()
     local main = UI.Panel(win)
     main:SetPoint("TOPLEFT", side, "TOPRIGHT", 8, 0)
     main:SetPoint("BOTTOMRIGHT", -10, 10)
-    win.heading = UI.Text(main, 14)
+    win.heading = UI.Heading(main, nil, 14)
     win.heading:SetPoint("TOPLEFT", 12, -10)
-    win.blurb = UI.Text(main, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
+    win.blurb = UI.Text(main, 11, MR, MG, MB)
     win.blurb:SetPoint("LEFT", win.heading, "RIGHT", 10, 0)
     win.blurb:SetPoint("RIGHT", main, "RIGHT", -12, 0)
     local rule = main:CreateTexture(nil, "ARTWORK")
-    rule:SetColorTexture(1, 1, 1, 0.08)
+    rule:SetColorTexture(UI.RGB(UI.MUTED, 0.8))
     rule:SetPoint("TOPLEFT", 8, -32); rule:SetPoint("TOPRIGHT", -8, -32); rule:SetHeight(1)
 
     win.list = UI.List(main, ROW_H, function(L)
@@ -344,17 +349,17 @@ local function Build()
         local row = CreateFrame("Frame", nil, L)
         row:EnableMouse(true)
         row.hit = CreateFrame("Button", nil, row)
-        UI.Fill(row.hit, 1, 1, 1, 0.07, "HIGHLIGHT")
+        UI.Hover(row.hit)
         row.hit.row = row
         row.hit:SetScript("OnClick", function(self) Toggle(self.row) end)
         row.hit:SetScript("OnEnter", function(self) RowTooltip(self.row) end)
         row.hit:SetScript("OnLeave", UI.HideTip)
         -- group heading (search results)
-        row.head = UI.Text(row, 11)
+        row.head = UI.Text(row, 13)
         row.head:SetPoint("BOTTOMLEFT", 10, 8)
         -- a switch
         row.guide = row:CreateTexture(nil, "ARTWORK")
-        row.guide:SetColorTexture(1, 1, 1, 0.14)
+        row.guide:SetColorTexture(UI.RGB(UI.RULE, 1))
         row.guide:SetWidth(2)
         row.guide:SetPoint("TOPLEFT", 20, 0)
         row.guide:SetPoint("BOTTOMLEFT", 20, 0)
@@ -383,32 +388,36 @@ local function Build()
             local spec = self.row.spec
             if not spec then return end
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:SetText("Open " .. spec.label, 1, 1, 1)
+            GameTooltip:SetText("Open " .. spec.label, IR, IG, IB)
             GameTooltip:Show()
         end)
         row.open:SetScript("OnLeave", UI.HideTip)
-        row.tag = UI.Text(row, 10, 0.62, 0.62, 0.66, "RIGHT")
+        row.tag = UI.Text(row, 10, MR, MG, MB, "RIGHT")
         row.label = UI.Text(row, 13)
-        row.desc = UI.Text(row, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
+        row.desc = UI.Text(row, 11, MR, MG, MB)
         row.desc:SetWordWrap(true)
         if row.desc.SetMaxLines then row.desc:SetMaxLines(2) end
         row.desc:SetJustifyV("TOP")
-        row.sep = row:CreateTexture(nil, "ARTWORK")
-        row.sep:SetColorTexture(1, 1, 1, 0.05)
-        row.sep:SetPoint("BOTTOMLEFT", 10, 0); row.sep:SetPoint("BOTTOMRIGHT", -10, 0); row.sep:SetHeight(1)
+        -- (the list draws the rule under each row)
         row:SetScript("OnEnter", RowTooltip)
         row:SetScript("OnLeave", UI.HideTip)
         return row
     end, function(row, d)
         row.spec, row.parent = d.spec, d.parent
+        -- a heading carries the strong line, the switches under it a faint one
+        if row.rule then
+            if d.header then row.rule:SetColorTexture(UI.RGB(UI.MUTED, 0.8))
+            else row.rule:SetColorTexture(UI.RGB(UI.RULE, 0.35)) end
+        end
         if d.header or d.note then
-            row.head:SetText(d.note and ("|cffffd133" .. d.note .. "|r")
+            UI.SetFont(row.head, d.note and 11 or 13)
+            row.head:SetText(d.note and UI.Color(UI.WARN, d.note)
                 or ("|cff%s%s|r"):format(UI.AccentHex(), d.header:upper()))
-            row.head:Show(); row.hit:Hide(); row.open:Hide(); row.guide:Hide(); row.sep:Hide()
+            row.head:Show(); row.hit:Hide(); row.open:Hide(); row.guide:Hide()
             row.switch:Hide(); row.value:Hide(); row.tag:Hide(); row.label:Hide(); row.desc:Hide()
             return
         end
-        row.head:Hide(); row.hit:Show(); row.sep:Show()
+        row.head:Hide(); row.hit:Show()
         local choice = d.spec.choice
         row.switch:SetShown(not choice); row.value:SetShown(choice ~= nil)
         row.label:Show(); row.desc:Show(); row.tag:Show()
@@ -441,7 +450,7 @@ local function Build()
         row.hit:ClearAllPoints()
         row.hit:SetPoint("TOPLEFT", x - 6, -4)
         row.hit:SetSize(math.max(40, (row.label:GetStringWidth() or 0) + 12), 22)
-        row.label:SetTextColor(lit and 1 or 0.55, lit and 1 or 0.55, lit and 1 or 0.58)
+        row.label:SetTextColor(UI.RGB(lit and UI.INK or UI.DIM))
         row.desc:SetText(d.spec.description or "")
         row.desc:SetAlpha(blocked and 0.45 or 1)
         row.switch:SetState(on, blocked)
@@ -449,10 +458,10 @@ local function Build()
             -- what has to be switched on first
             local p = JQ.byKey[blocked]
             row.tag:SetText("needs " .. (p and p.label or blocked))
-            row.tag:SetTextColor(1, 0.45, 0.4)
+            row.tag:SetTextColor(UI.RGB(UI.BAD_RGB))
         else
             row.tag:SetText(d.spec.needsReload and "reload" or (SLASH[d.spec.key] or ""))
-            row.tag:SetTextColor(d.spec.needsReload and 1 or 0.62, d.spec.needsReload and 0.82 or 0.62, d.spec.needsReload and 0.2 or 0.66)
+            row.tag:SetTextColor(UI.RGB(d.spec.needsReload and UI.WARN_RGB or UI.MUTED))
         end
     end)
     win.list:SetPoint("TOPLEFT", 4, -38)
@@ -471,6 +480,13 @@ local function Build()
             on, total = on + a, total + b
         end
         self.summary:SetText(("%d of %d switched on"):format(on, total))
+        -- (switched on itself, but the switch it needs is off)
+        local waiting = 0
+        for _, g in ipairs(groups) do
+            for _, r in ipairs(g.rows) do
+                if not r.spec.choice and JQ.IsEnabled(r.spec.key) and Blocked(r) then waiting = waiting + 1 end
+            end
+        end
 
         -- the selected group (first one by default)
         local current
@@ -495,16 +511,16 @@ local function Build()
             local a, n = CountOn(g.rows)
             b.count:SetText(a .. "/" .. n)
             local sel = needle == "" and g == current
-            local r, gg, bb = UI.Accent()
-            b.bar:SetColorTexture(r, gg, bb, sel and 1 or 0)
-            b.bg:SetVertexColor(1, 1, 1, sel and 0.07 or 0)
-            b.name:SetTextColor(sel and 1 or 0.85, sel and 1 or 0.85, sel and 1 or 0.88)
+            b.bg:SetVertexColor(AR, AG, AB, sel and 1 or 0)
+            UI.InvertText(b.name, sel)
+            UI.InvertText(b.count, sel, MR, MG, MB)
             b:Show()
         end
         for i = #groups + 1, #self.groupButtons do self.groupButtons[i]:Hide() end
 
         -- main list: the group, or search results across every group
         local items = {}
+        local last      -- the last figure: the group shown, or what the search found
         if needle ~= "" then
             local hits = 0
             for _, g in ipairs(groups) do
@@ -520,6 +536,7 @@ local function Build()
             end
             self.heading:SetText("Search")
             self.blurb:SetText(hits == 0 and "Nothing matches." or (hits .. " found"))
+            last = { tostring(hits), "found by the search" }
         elseif current then
             for _, r in ipairs(current.rows) do items[#items + 1] = r end
             if #items == 0 then
@@ -527,7 +544,13 @@ local function Build()
             end
             self.heading:SetText(current.name)
             self.blurb:SetText(current.blurb or "")
+            local a, n = CountOn(current.rows)
+            if n > 0 then last = { a .. "/" .. n, "on in " .. tostring(current.name) } end
         end
+        local figures = { { tostring(on), "switched on" }, { tostring(total - on), "switched off" },
+            { waiting > 0 and UI.Color(UI.WARN, waiting) or "0", "waiting on another switch" } }
+        figures[#figures + 1] = last
+        self.figures:Set(figures)
         self.list:SetItems(items, true)
     end
     win:SetScript("OnShow", function(self) self:Refresh() end)
@@ -551,35 +574,49 @@ function JQ.OpenSettings() JQ.Hub.Show("settings") end
 local help
 local function BuildHelp()
     help = JQ.Hub.Page("help", "JaseQoLHelp", "Help")
-    local panel = UI.Panel(help)
-    panel:SetPoint("TOPLEFT", 10, -32)
+    -- the version, the commands and the switches, large, across the top
+    help.figures = UI.Figures(help, 12, -34, 3, 180)
+    -- (no rule of its own along the top: each section's heading has one)
+    local panel = CreateFrame("Frame", nil, help)
+    panel:SetPoint("TOPLEFT", 10, -32 - UI.FIGURES_H - 8)
     panel:SetPoint("BOTTOMRIGHT", -10, 10)
-    local head = UI.Text(panel, 13)
+    -- a section: its heading in amber capitals, a rule beneath
+    local function Section(text, w)
+        local h = UI.Heading(panel, text, 13)
+        local line = panel:CreateTexture(nil, "ARTWORK")
+        line:SetColorTexture(UI.RGB(UI.MUTED, 0.8))
+        line:SetHeight(1)
+        line:SetPoint("TOPLEFT", h, "BOTTOMLEFT", 0, -5)
+        if w then line:SetWidth(w) else line:SetPoint("RIGHT", panel, "RIGHT", -12, 0) end
+        h.line = line
+        return h
+    end
+    local head = Section("Slash commands", 418)
     head:SetPoint("TOPLEFT", 12, -10)
-    head:SetText("Slash commands")
-    help.cmds = UI.Text(panel, 12, 1, 0.82, 0.2)
-    help.cmds:SetPoint("TOPLEFT", 12, -32)
+    help.cmds = UI.Text(panel, 12, AR, AG, AB)
+    help.cmds:SetPoint("TOPLEFT", 12, -38)
     help.cmds:SetWidth(110)
     help.cmds:SetJustifyV("TOP")
-    help.what = UI.Text(panel, 12, 0.85, 0.85, 0.88)
-    help.what:SetPoint("TOPLEFT", 130, -32)
+    help.what = UI.Text(panel, 12)
+    help.what:SetPoint("TOPLEFT", 130, -38)
     help.what:SetWidth(300)
     help.what:SetJustifyV("TOP")
     if help.cmds.SetSpacing then help.cmds:SetSpacing(3); help.what:SetSpacing(3) end
 
+    local phead = Section("Panels", 418)
+    phead:SetPoint("TOPLEFT", help.cmds, "BOTTOMLEFT", 0, -24)
     help.reset = UI.Button(panel, "Reset panel positions", 170, 24)
-    help.reset:SetPoint("TOPLEFT", help.cmds, "BOTTOMLEFT", 0, -18)
+    help.reset:SetPoint("TOPLEFT", phead, "BOTTOMLEFT", 0, -16)
     help.reset:SetScript("OnClick", function() UI.ResetPositions() end)
-    help.resetNote = UI.Text(panel, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
+    help.resetNote = UI.Text(panel, 11, MR, MG, MB)
     help.resetNote:SetPoint("LEFT", help.reset, "RIGHT", 10, 0)
     help.resetNote:SetText("Puts every button and panel you can drag back where it started.")
 
     -- what's new: on the right, so a long list of commands never pushes it off
-    help.newHead = UI.Text(panel, 13)
+    help.newHead = Section("What's new")
     help.newHead:SetPoint("TOPLEFT", 460, -10)
-    help.newHead:SetText("What's new")
-    help.news = UI.Text(panel, 12, 0.85, 0.85, 0.88)
-    help.news:SetPoint("TOPLEFT", help.newHead, "BOTTOMLEFT", 0, -8)
+    help.news = UI.Text(panel, 12)
+    help.news:SetPoint("TOPLEFT", help.newHead, "BOTTOMLEFT", 0, -15)
     help.news:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -12, 10)
     help.news:SetWordWrap(true)
     help.news:SetJustifyV("TOP")
@@ -595,8 +632,23 @@ local function BuildHelp()
         self.what:SetText(table.concat(what, "\n"))
         local news = type(JQ.WHATS_NEW) == "string" and JQ.WHATS_NEW or ""
         self.newHead:SetShown(news ~= "")
+        self.newHead.line:SetShown(news ~= "")
         self.news:SetShown(news ~= "")
         self.news:SetText(news)
+        -- the figures: the version installed, how many commands, how many switches are on
+        local figures = {}
+        local okv, version = pcall(function()
+            return C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("JaseQoL", "Version")
+        end)
+        if okv and type(version) == "string" and version ~= "" then figures[#figures + 1] = { version, "version installed" } end
+        figures[#figures + 1] = { tostring(#cmds), #cmds == 1 and "slash command" or "slash commands" }
+        local on, total = 0, 0
+        for _, g in ipairs(AllGroups()) do
+            local a, b = CountOn(g.rows)
+            on, total = on + a, total + b
+        end
+        if total > 0 then figures[#figures + 1] = { on .. "/" .. total, "switches on" } end
+        self.figures:Set(figures)
     end
     help:SetScript("OnShow", function(self) self:Refresh() end)
     JQ.Hub.Attach(help, "help")

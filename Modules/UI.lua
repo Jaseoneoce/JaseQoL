@@ -1,5 +1,6 @@
 -------------------------------------------------------------------------------
---  JaseTools: shared UI helpers (flat EllesmereUI-style widgets)
+--  JaseTools: shared UI helpers (the Ledger look: amber on black, rules
+--  instead of boxes, the game font EllesmereUI is set to when it is there)
 --
 --  JQ.UI.Window(name, title, w, h)  draggable, resizable window with title + close
 --  JQ.UI.Button(parent, label, w, h) flat button with :SetOn(bool)
@@ -17,16 +18,75 @@ local UI = {}
 JQ.UI = UI
 
 local WHITE = "Interface\\Buttons\\WHITE8X8"
-local S    -- EllesmereUI skin facade, if present
+local S    -- EllesmereUI skin facade, if present (only its font is used)
+
+-- The Ledger palette. Everything JaseTools draws takes its colours from here.
+UI.BG   = { 0.043, 0.043, 0.039 }   -- the window
+UI.INK  = { 0.910, 0.890, 0.835 }   -- text
+UI.RULE = { 0.180, 0.172, 0.149 }   -- lines
 
 if EllesmereUI and EllesmereUI.RegisterSkin then
     EllesmereUI.RegisterSkin("JaseTools Windows", function(facade) S = facade end)
 end
 
 function UI.Accent()
-    local c = EllesmereUI and EllesmereUI.ELLESMERE_GREEN
-    if c and c.r then return c.r, c.g, c.b end
-    return 0.047, 0.824, 0.616
+    return 1, 0.69, 0
+end
+
+-- The rest of the palette, as { r, g, b } (UI.RGB(UI.MUTED) gives the three
+-- numbers, UI.RGB(UI.RULE, 0.5) with an alpha) and as hex for coloured text.
+-- Nothing JaseTools draws uses a colour that is not in this list, except the
+-- game's own item quality and class colours.
+UI.ACCENT   = { 1, 0.69, 0 }
+UI.DIM      = { 0.42, 0.40, 0.36 }    -- switched off, greyed out
+UI.GOOD_RGB = { 0.624, 0.816, 0.541 }
+UI.BAD_RGB  = { 1, 0.541, 0.396 }
+UI.WARN_RGB = { 1, 0.69, 0.251 }
+UI.INK_HEX, UI.DIM_HEX, UI.ACCENT_HEX = "e8e3d5", "6b665c", "ffb000"
+
+function UI.RGB(c, a)
+    return c[1], c[2], c[3], a
+end
+
+-- One 1px line along an edge of a frame ("TOP", "BOTTOM", "LEFT", "RIGHT"):
+-- the Ledger separates things with rules, never with boxes.
+function UI.Rule(parent, edge, alpha, layer)
+    local t = parent:CreateTexture(nil, layer or "BORDER")
+    t:SetColorTexture(UI.RULE[1], UI.RULE[2], UI.RULE[3], alpha or 1)
+    edge = edge or "BOTTOM"
+    if edge == "TOP" or edge == "BOTTOM" then
+        t:SetPoint(edge .. "LEFT"); t:SetPoint(edge .. "RIGHT"); t:SetHeight(1)
+    else
+        t:SetPoint("TOP" .. edge); t:SetPoint("BOTTOM" .. edge); t:SetWidth(1)
+    end
+    return t
+end
+
+-- The ground of anything that floats on the game world by itself (a small
+-- panel, a card, a popup): the window colour and one rule round it. Things
+-- inside a window never get this: they get UI.Rule.
+function UI.Surface(frame, alpha)
+    local bg = UI.Fill(frame, UI.BG[1], UI.BG[2], UI.BG[3], alpha or 0.96)
+    UI.Border(frame)
+    return bg
+end
+
+-- The amber wash a row or a button shows under the mouse.
+function UI.Hover(frame)
+    return UI.Fill(frame, 1, 0.69, 0, 0.12, "HIGHLIGHT")
+end
+
+-- The picked / open / switched-on state of a row or a tab is an inverted
+-- block: an amber fill (fill:SetVertexColor(UI.RGB(UI.ACCENT, on and 1 or 0)))
+-- with its text in the window colour. This sets the text for either state.
+function UI.InvertText(fs, on, r, g, b)
+    if on then
+        fs:SetTextColor(UI.BG[1], UI.BG[2], UI.BG[3])
+        fs:SetShadowColor(0, 0, 0, 0)
+    else
+        fs:SetTextColor(r or UI.INK[1], g or UI.INK[2], b or UI.INK[3])
+        fs:SetShadowColor(0, 0, 0, 0.8)
+    end
 end
 
 function UI.AccentHex()
@@ -34,11 +94,11 @@ function UI.AccentHex()
     return ("%02x%02x%02x"):format(r * 255, g * 255, b * 255)
 end
 
-UI.MUTED = { 0.62, 0.62, 0.66 }
+UI.MUTED = { 0.604, 0.580, 0.518 }
 -- The shades every page shares, as hex for coloured text: UI.Color(UI.GOOD, "ready")
-UI.MUTED_HEX = "9e9ea8"
-UI.GOOD = "59d959"
-UI.BAD = "ff7070"
+UI.MUTED_HEX = "9a9484"
+UI.GOOD = "9fd08a"
+UI.BAD = "ff8a65"
 UI.WARN = "ffb040"
 function UI.Color(hex, text)
     return "|cff" .. hex .. tostring(text) .. "|r"
@@ -73,6 +133,9 @@ function UI.SetFont(fs, size, flags)
     if S and S.GetFont then
         local p, f = S.GetFont()
         if p then path, fl = p, f or "" end
+    elseif EllesmereUI and EllesmereUI.GetFontPath then
+        local ok, p = pcall(EllesmereUI.GetFontPath)
+        if ok and type(p) == "string" then path = p end
     end
     fs:SetFont(path, size or 12, flags or fl)
     fs:SetShadowOffset(1, -1)
@@ -82,9 +145,21 @@ end
 function UI.Text(parent, size, r, g, b, justify)
     local fs = parent:CreateFontString(nil, "OVERLAY")
     UI.SetFont(fs, size)
-    fs:SetTextColor(r or 1, g or 1, b or 1)
+    fs:SetTextColor(r or UI.INK[1], g or UI.INK[2], b or UI.INK[3])
     fs:SetJustifyH(justify or "LEFT")
     fs:SetWordWrap(false)
+    return fs
+end
+
+-- A section heading: amber, in capitals. h:SetText() capitalises for you.
+function UI.Heading(parent, text, size)
+    local fs = UI.Text(parent, size or 11, UI.Accent())
+    local set = fs.SetText
+    fs.SetText = function(self, t)
+        if type(t) == "string" and not t:find("|", 1, true) then t = t:upper() end
+        return set(self, t)
+    end
+    if text then fs:SetText(text) end
     return fs
 end
 
@@ -99,7 +174,7 @@ end
 function UI.Border(frame, a)
     local function edge()
         local t = frame:CreateTexture(nil, "BORDER", nil, 7)
-        t:SetColorTexture(0, 0, 0, a or 1)
+        t:SetColorTexture(UI.RULE[1], UI.RULE[2], UI.RULE[3], a or 1)
         return t
     end
     local t, b, l, r = edge(), edge(), edge(), edge()
@@ -114,21 +189,26 @@ function UI.Button(parent, label, w, h)
     b:SetSize(w or 90, h or 22)
     -- a greyed button still shows its tooltip (it can say why it is greyed)
     if b.SetMotionScriptsWhileDisabled then b:SetMotionScriptsWhileDisabled(true) end
-    b.bg = UI.Fill(b, 1, 1, 1, 0.06)
-    UI.Fill(b, 1, 1, 1, 0.08, "HIGHLIGHT")
-    UI.Border(b)
-    b.text = UI.Text(b, 11, 0.9, 0.9, 0.9, "CENTER")
+    -- a solid block a shade up from the window, so it reads as something to
+    -- press; brighter under the mouse, amber when it is switched on
+    b.bg = UI.Fill(b, 1, 1, 1, 1)
+    b.bg:SetVertexColor(UI.RGB(UI.RULE, 1))
+    UI.Fill(b, 1, 0.69, 0, 0.28, "HIGHLIGHT")
+    b.text = UI.Text(b, 11, UI.INK[1], UI.INK[2], UI.INK[3], "CENTER")
     b.text:SetPoint("LEFT", 6, 0); b.text:SetPoint("RIGHT", -6, 0)
     b.text:SetText(label or "")
     function b:SetOn(on)
         self.on = on
+        -- on: the Ledger's inverted block, black on amber (no text shadow on it)
         if on then
             local r, g, bb = UI.Accent()
-            self.bg:SetVertexColor(r, g, bb, 0.22)
-            self.text:SetTextColor(r, g, bb)
+            self.bg:SetVertexColor(r, g, bb, 1)
+            self.text:SetTextColor(UI.BG[1], UI.BG[2], UI.BG[3])
+            self.text:SetShadowColor(0, 0, 0, 0)
         else
-            self.bg:SetVertexColor(1, 1, 1, 0.06)
-            self.text:SetTextColor(0.9, 0.9, 0.9)
+            self.bg:SetVertexColor(UI.RGB(UI.RULE, 1))
+            self.text:SetTextColor(UI.INK[1], UI.INK[2], UI.INK[3])
+            self.text:SetShadowColor(0, 0, 0, 0.8)
         end
     end
     function b:SetEnabledLook(on)
@@ -137,6 +217,120 @@ function UI.Button(parent, label, w, h)
     end
     return b
 end
+
+-- The figures across the top of a page: each a large number over a small
+-- label in capitals. F:Set({ { "12", "to do here" }, ... }) fills them (text
+-- may carry colour codes); ones the page has no room for are left off.
+UI.FIGURES_H = 44
+function UI.Figures(parent, x, y, n, cellW)
+    local F = { cells = {}, w = cellW or 210 }
+    for i = 1, n or 5 do
+        local c = { x = (x or 12) + (i - 1) * F.w }
+        c.num = UI.Text(parent, 20)
+        c.num:SetPoint("TOPLEFT", c.x, y or -54)
+        c.label = UI.Text(parent, 10, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
+        c.label:SetPoint("TOPLEFT", c.x, (y or -54) - 26)
+        F.cells[i] = c
+    end
+    function F:Set(list)
+        local w = parent:GetWidth() or 0
+        for i, c in ipairs(self.cells) do
+            local f = list and list[i]
+            local show = f ~= nil and (w <= 0 or c.x + self.w <= w)
+            c.num:SetShown(show); c.label:SetShown(show)
+            if f then
+                c.num:SetText(tostring(f[1] or ""))
+                c.label:SetText(tostring(f[2] or ""):upper())
+            end
+        end
+    end
+    return F
+end
+
+-------------------------------------------------------------------------------
+--  Window opacity: every UI.Window is as see-through as Settings > Look says,
+--  and fades further while the character is moving (so the world shows).
+--  JaseQoLDB.look = { alpha = 0.6..1, moveAlpha = 0.1..0.4 }
+-------------------------------------------------------------------------------
+local ALPHAS = { 1, 0.9, 0.8, 0.7, 0.6 }
+local FADES = { 0.25, 0.4, 0.1 }
+local FADE_KEY = "fadeMoving"
+local tracked, moving = {}, false
+
+local function Look()
+    if not JaseQoLDB then return {} end
+    JaseQoLDB.look = JaseQoLDB.look or {}
+    return JaseQoLDB.look
+end
+
+function UI.WindowAlpha()
+    local d = Look()
+    local a = d.alpha or 1
+    if moving and JQ.IsEnabled(FADE_KEY) then a = math.min(a, d.moveAlpha or FADES[1]) end
+    return a
+end
+
+function UI.ApplyAlpha()
+    local a = UI.WindowAlpha()
+    for _, f in ipairs(tracked) do f:SetAlpha(a) end
+end
+
+function UI.TrackAlpha(f)
+    tracked[#tracked + 1] = f
+    f:SetAlpha(UI.WindowAlpha())
+end
+
+local function NextOf(list, now)
+    local at = 1
+    for i, v in ipairs(list) do if math.abs(v - now) < 0.01 then at = i end end
+    return list[at % #list + 1]
+end
+
+JQ.AddModule({
+    key = "windowOpacity",
+    label = "Window opacity",
+    description = "How solid JaseTools windows are: 100%, 90%, 80%, 70% or 60%. Click for the next value.",
+    default = true,
+    choice = {
+        get = function() return ("%d%%"):format((Look().alpha or 1) * 100 + 0.5) end,
+        next = function()
+            local d = Look()
+            d.alpha = NextOf(ALPHAS, d.alpha or 1)
+            UI.ApplyAlpha()
+        end,
+    },
+})
+JQ.AddModule({
+    key = FADE_KEY,
+    label = "Fade windows while moving",
+    description = "JaseTools windows go see-through while your character is moving, and come back when you stop.",
+    default = true,
+    onEnable = function() UI.ApplyAlpha() end,
+    onDisable = function() UI.ApplyAlpha() end,
+})
+JQ.AddModule({
+    key = "fadeMovingLevel",
+    label = "Opacity while moving",
+    description = "How solid the windows stay while you move: 25%, 40% or 10%. Click for the next value.",
+    default = true,
+    choice = {
+        get = function() return ("%d%%"):format((Look().moveAlpha or FADES[1]) * 100 + 0.5) end,
+        next = function()
+            local d = Look()
+            d.moveAlpha = NextOf(FADES, d.moveAlpha or FADES[1])
+            UI.ApplyAlpha()
+        end,
+    },
+})
+
+local mover = CreateFrame("Frame")
+mover:RegisterEvent("PLAYER_STARTED_MOVING")
+mover:RegisterEvent("PLAYER_STOPPED_MOVING")
+mover:RegisterEvent("PLAYER_ENTERING_WORLD")
+mover:SetScript("OnEvent", function(_, event)
+    moving = event == "PLAYER_STARTED_MOVING"
+    UI.ApplyAlpha()
+end)
 
 function UI.Window(name, title, w, h, db)
     local f = CreateFrame("Frame", name, UIParent)
@@ -168,21 +362,22 @@ function UI.Window(name, title, w, h, db)
     local back = CreateFrame("Frame", nil, f)
     back:SetAllPoints()
     back:SetFrameLevel(f:GetFrameLevel())
-    if S and S.Shell then
-        S.Shell(f)
-    else
-        UI.Fill(back, 0.045, 0.045, 0.05, 0.96)
-        UI.Border(back)
-    end
+    UI.Fill(back, UI.BG[1], UI.BG[2], UI.BG[3], 1)
+    UI.Border(back)
 
-    f.title = UI.Text(f, 13)
+    f.title = UI.Text(f, 13, UI.Accent())
     f.title:SetPoint("TOPLEFT", 12, -6)
     f.title:SetText(title)
 
-    local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
-    close:SetPoint("TOPRIGHT", 2, 2)
+    local close = CreateFrame("Button", nil, f)
+    close:SetSize(24, 22)
+    close:SetPoint("TOPRIGHT", -4, -2)
+    close.text = UI.Text(close, 13, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "CENTER")
+    close.text:SetAllPoints()
+    close.text:SetText("x")
+    close:SetScript("OnEnter", function(self) self.text:SetTextColor(UI.Accent()) end)
+    close:SetScript("OnLeave", function(self) self.text:SetTextColor(UI.MUTED[1], UI.MUTED[2], UI.MUTED[3]) end)
     close:SetScript("OnClick", function() f:Hide() end)
-    if S and S.CloseButton then S.CloseButton(close) end
     f.close = close
 
     local grip = CreateFrame("Button", nil, f)
@@ -193,13 +388,16 @@ function UI.Window(name, title, w, h, db)
     grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
     grip:SetScript("OnMouseDown", function() f:StartSizing("BOTTOMRIGHT") end)
     grip:SetScript("OnMouseUp", function() f:StopMovingOrSizing(); save() end)
+    UI.TrackAlpha(f)
     return f
 end
 
 function UI.Panel(parent)
     local p = CreateFrame("Frame", nil, parent)
-    UI.Fill(p, 0.075, 0.075, 0.08, 0.95)
-    UI.Border(p)
+    -- no box inside the window's box: one rule along the top
+    local top = p:CreateTexture(nil, "BORDER")
+    top:SetColorTexture(UI.RULE[1], UI.RULE[2], UI.RULE[3], 1)
+    top:SetPoint("TOPLEFT"); top:SetPoint("TOPRIGHT"); top:SetHeight(1)
     return p
 end
 
@@ -209,14 +407,13 @@ function UI.SearchBox(parent, hintText, onChange)
     e:SetAutoFocus(false)
     e:SetTextInsets(22, 8, 0, 0)
     UI.SetFont(e, 12)
-    UI.Fill(e, 0, 0, 0, 0.5)
-    UI.Border(e)
-    local glass = e:CreateTexture(nil, "OVERLAY")
-    glass:SetTexture("Interface\\Common\\UI-Searchbox-Icon")
-    glass:SetSize(13, 13)
-    glass:SetPoint("LEFT", 6, -1)
-    glass:SetVertexColor(0.7, 0.7, 0.7)
-    local hint = UI.Text(e, 12, 0.45, 0.45, 0.5)
+    local line = e:CreateTexture(nil, "BORDER")
+    line:SetColorTexture(UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], 0.7)
+    line:SetPoint("BOTTOMLEFT"); line:SetPoint("BOTTOMRIGHT"); line:SetHeight(1)
+    local glass = UI.Text(e, 12, UI.Accent())
+    glass:SetPoint("LEFT", 6, 0)
+    glass:SetText("/")
+    local hint = UI.Text(e, 12, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
     hint:SetPoint("LEFT", 22, 0)
     hint:SetPoint("RIGHT", -8, 0)   -- (a hint longer than the box is cut short, never drawn over what is beside it)
     hint:SetText(hintText or "Search")
@@ -265,7 +462,8 @@ function UI.SortHeading(parent, label, key, state, onSort, justify)
     h.label, h.key = label, key
     function h:Update()
         local on = state.key == key
-        self.text:SetText(on and ("|cff%s%s|r"):format(UI.AccentHex(), self.label) or self.label)
+        local shown = self.label:upper()
+        self.text:SetText(on and ("|cff%s%s|r"):format(UI.AccentHex(), shown) or shown)
         self.arrow:SetShown(on)
         if not on then return end
         self.arrow:SetText(("|cff%s%s|r"):format(UI.AccentHex(), state.rev and "^" or "v"))
@@ -293,7 +491,7 @@ function UI.SortHeading(parent, label, key, state, onSort, justify)
     h:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:SetText("Sort by " .. self.label, 1, 1, 1)
-        GameTooltip:AddLine("Click again to reverse, a third time for the usual order.", 0.62, 0.62, 0.66, true)
+        GameTooltip:AddLine("Click again to reverse, a third time for the usual order.", 0.604, 0.580, 0.518, true)
         GameTooltip:Show()
     end)
     h:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -345,10 +543,10 @@ function UI.AskNumber(text, default, onAccept, max)
         ask:SetPoint("CENTER", 0, 120)
         ask:SetFrameStrata("DIALOG")
         ask:EnableMouse(true)
-        UI.Fill(ask, 0.045, 0.045, 0.05, 0.97)
+        UI.Fill(ask, UI.BG[1], UI.BG[2], UI.BG[3], 0.97)
         UI.Border(ask)
         tinsert(UISpecialFrames, "JaseQoLAskNumber")
-        ask.text = UI.Text(ask, 12, 1, 1, 1, "CENTER")
+        ask.text = UI.Text(ask, 12, nil, nil, nil, "CENTER")
         ask.text:SetPoint("TOPLEFT", 10, -12)
         ask.text:SetPoint("TOPRIGHT", -10, -12)
         ask.text:SetWordWrap(true)
@@ -361,7 +559,6 @@ function UI.AskNumber(text, default, onAccept, max)
         ask.box:SetMaxLetters(5)
         ask.box:SetJustifyH("CENTER")
         UI.SetFont(ask.box, 12)
-        UI.Fill(ask.box, 0, 0, 0, 0.5)
         UI.Border(ask.box)
         local function Accept()
             local n = math.floor(tonumber(ask.box:GetText()) or 0)
@@ -398,7 +595,7 @@ function UI.List(parent, rowH, create, update)
     bar:SetPoint("TOPRIGHT", 0, -2)
     bar:SetPoint("BOTTOMRIGHT", 0, 2)
     local thumb = bar:CreateTexture(nil, "OVERLAY")
-    thumb:SetColorTexture(1, 1, 1, 0.3)
+    thumb:SetColorTexture(UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], 0.6)
     thumb:SetSize(4, 30)
     bar:SetThumbTexture(thumb)
     bar:SetValueStep(1)
@@ -425,6 +622,11 @@ function UI.List(parent, rowH, create, update)
                 if not row then
                     row = create(self)
                     row:SetHeight(rowH)
+                    -- a rule under every row, so the eye can follow it across
+                    local rule = row:CreateTexture(nil, "BACKGROUND")
+                    rule:SetColorTexture(UI.RULE[1], UI.RULE[2], UI.RULE[3], 0.7)
+                    rule:SetPoint("BOTTOMLEFT"); rule:SetPoint("BOTTOMRIGHT"); rule:SetHeight(1)
+                    row.rule = rule
                     self.rows[i] = row
                 end
                 row:ClearAllPoints()
@@ -474,8 +676,9 @@ end
 
 function UI.QualityColor(q)
     local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q or 1]
-    if c then return c.r, c.g, c.b end
-    return 1, 1, 1
+    -- (ordinary items are the Ledger's ink, not the game's pure white)
+    if c and (q or 1) ~= 1 then return c.r, c.g, c.b end
+    return UI.INK[1], UI.INK[2], UI.INK[3]
 end
 
 local GetItemInfoFn = (C_Item and C_Item.GetItemInfo) or GetItemInfo

@@ -81,9 +81,13 @@ local function Build()
 
     win = JQ.Hub.Page("inventory", "JaseQoLAltInventory", "Inventory")
 
+    -- the figures for what is listed, large, across the top
+    win.figures = UI.Figures(win, 12, -34, 4)
+    local top = -34 - UI.FIGURES_H - 8
+
     win.search = UI.SearchBox(win, "Search items", function() win:Refresh() end)
-    win.search:SetPoint("TOPLEFT", 10, -32)
-    win.search:SetPoint("TOPRIGHT", -10, -32)
+    win.search:SetPoint("TOPLEFT", 10, top)
+    win.search:SetPoint("TOPRIGHT", -10, top)
 
     -- Character chips (multi-select; none selected = everyone)
     win.chipBar = CreateFrame("Frame", nil, win)
@@ -143,6 +147,8 @@ local function Build()
     local panel = UI.Panel(win)
     panel:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -2)
     panel:SetPoint("BOTTOMRIGHT", -10, 10)
+    -- (the line under the column headings is the strong one, the lines between rows faint)
+    UI.Rule(panel, "TOP", 1, "ARTWORK"):SetColorTexture(UI.RGB(UI.MUTED, 0.8))
 
     -- shown when the list is empty: what to do about it
     win.empty = UI.Text(panel, 12, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "CENTER")
@@ -154,22 +160,22 @@ local function Build()
     win.list = UI.List(panel, ROW_H, function(L)
         local row = CreateFrame("Button", nil, L)
         row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-        UI.Fill(row, 1, 1, 1, 0.08, "HIGHLIGHT")
-        row.stripe = UI.Fill(row, 1, 1, 1, 0.03)
+        UI.Hover(row)
+        row.stripe = UI.Fill(row, UI.INK[1], UI.INK[2], UI.INK[3], 0.03)
         row.icon = row:CreateTexture(nil, "ARTWORK")
-        row.icon:SetSize(22, 22)
+        row.icon:SetSize(20, 20)
         row.icon:SetPoint("LEFT", 6, 0)
         row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-        row.total = UI.Text(row, 13, 1, 1, 1, "RIGHT")
+        row.total = UI.Text(row, 13, nil, nil, nil, "RIGHT")
         row.total:SetPoint("RIGHT", -10, 0)
         row.total:SetWidth(60)
         row.name = UI.Text(row, 12)
         row.name:SetPoint("LEFT", row.icon, "RIGHT", 8, 0)
         row.name:SetWidth(220)
-        row.worth = UI.Text(row, 11, 0.85, 0.85, 0.88, "RIGHT")
+        row.worth = UI.Text(row, 11, nil, nil, nil, "RIGHT")
         row.worth:SetPoint("RIGHT", row.total, "LEFT", -10, 0)
         row.worth:SetWidth(90)
-        row.who = UI.Text(row, 11, 0.85, 0.85, 0.88)
+        row.who = UI.Text(row, 11)
         row.who:SetPoint("LEFT", row.name, "RIGHT", 10, 0)
         row.who:SetPoint("RIGHT", row.total, "LEFT", -10, 0)
         row:SetScript("OnEnter", function(self)
@@ -180,17 +186,17 @@ local function Build()
             -- twice when Alt counts on item tooltips already lists them
             if not (JQ.IsEnabled("altTracker") and JQ.IsEnabled("altTooltip")) then
                 GameTooltip:AddLine(" ")
-                GameTooltip:AddLine("Who has it", 1, 0.82, 0.2)
+                GameTooltip:AddLine("Who has it", UI.Accent())
                 for _, w in ipairs(d.holders or {}) do
-                    GameTooltip:AddDoubleLine(("|cff%s%s|r"):format(w.hex, w.display), tostring(w.n), 1, 1, 1, 1, 1, 1)
+                    GameTooltip:AddDoubleLine(("|cff%s%s|r"):format(w.hex, w.display), tostring(w.n), UI.INK[1], UI.INK[2], UI.INK[3], UI.INK[1], UI.INK[2], UI.INK[3])
                 end
             end
             if d.worth then
                 GameTooltip:AddLine(" ")
-                GameTooltip:AddDoubleLine("Worth, by the last auction scan", Money(d.worth), 0.62, 0.62, 0.66, 1, 1, 1)
+                GameTooltip:AddDoubleLine("Worth, by the last auction scan", Money(d.worth), UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], UI.INK[1], UI.INK[2], UI.INK[3])
             end
             if CanAsk() then
-                GameTooltip:AddLine("Right-click: send some to this character.", 0.62, 0.62, 0.66, true)
+                GameTooltip:AddLine("Right-click: send some to this character.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
             end
             GameTooltip:Show()
         end)
@@ -206,6 +212,7 @@ local function Build()
     end, function(row, d, i)
         row.itemID, row.data = d.id, d
         row.stripe:SetShown(i % 2 == 0)
+        if row.rule then row.rule:SetColorTexture(UI.RGB(UI.RULE, 0.35)) end
         -- the Worth column is there only while something has a price
         local showWorth = win.showWorth
         row.worth:SetShown(showWorth)
@@ -219,6 +226,14 @@ local function Build()
     end)
     win.list:SetPoint("TOPLEFT", 4, -4)
     win.list:SetPoint("BOTTOMRIGHT", -4, 4)
+
+    -- a picked chip is the inverted block, its name in the window colour (a
+    -- class colour does not read on amber); unpicked, the name is class-coloured
+    local function ChipOn(c)
+        local on = state.only[c.alt] == true
+        c:SetOn(on)
+        c.text:SetText(on and (c.plain or "") or (c.coloured or ""))
+    end
 
     function win:BuildChips()
         for _, c in ipairs(self.chips) do c:Hide() end
@@ -237,7 +252,9 @@ local function Build()
                 self.chips[i] = c
             end
             c.alt = e.name
-            c.text:SetText(("|cff%s%s|r"):format(UI.ClassHex(e.data.class), e.display))
+            c.plain = tostring(e.display or e.name or "")
+            c.coloured = ("|cff%s%s|r"):format(UI.ClassHex(e.data.class), c.plain)
+            c.text:SetText(c.coloured)
             local w = c.text:GetStringWidth() + 20
             c:SetWidth(w)
             if x > 0 and x + w > barW then x, line = 0, line + 1 end
@@ -254,7 +271,7 @@ local function Build()
         if win:IsShown() and math.abs((win.chipW or 0) - (w or 0)) > 1 then
             win.chipW = w
             win:BuildChips()
-            for _, c in ipairs(win.chips) do c:SetOn(state.only[c.alt] == true) end
+            for _, c in ipairs(win.chips) do ChipOn(c) end
         end
     end)
 
@@ -262,7 +279,7 @@ local function Build()
         if not self:IsShown() then return end
         self:BuildChips()
         local anyOnly = next(state.only) ~= nil
-        for _, c in ipairs(self.chips) do c:SetOn(state.only[c.alt] == true) end
+        for _, c in ipairs(self.chips) do ChipOn(c) end
         for _, k in ipairs({ "bags", "bank", "mail" }) do self["place_" .. k]:SetOn(state.places[k]) end
 
         local needle = self.search:Needle()
@@ -287,7 +304,10 @@ local function Build()
             end
         end
         local items = {}
-        local anyWorth, worthAll = false, 0
+        local anyWorth, worthAll, countAll, shownAlts = false, 0, 0, 0
+        for _, e in ipairs(alts) do
+            if not anyOnly or state.only[e.name] then shownAlts = shownAlts + 1 end
+        end
         local classOf = {}
         local displayOf = {}
         for _, e in ipairs(alts) do classOf[e.name] = e.data.class; displayOf[e.name] = e.display end
@@ -306,6 +326,7 @@ local function Build()
                 local each = PriceOf(it.id)
                 it.worth = each and each * it.total or nil
                 if it.worth then anyWorth, worthAll = true, worthAll + it.worth end
+                countAll = countAll + (it.total or 0)
                 it.who = table.concat(parts, "   ")
                 it.whoSort = names[1] and (displayOf[names[1]] or names[1]) or ""
                 items[#items + 1] = it
@@ -322,6 +343,11 @@ local function Build()
             if key == "who" then return it.whoSort end
             return it.name
         end)
+        local f = { { tostring(#items), #items == 1 and "kind of item" or "kinds of item" },
+                    { tostring(countAll), "items in all" },
+                    { tostring(shownAlts), shownAlts == 1 and "character counted" or "characters counted" } }
+        if anyWorth then f[#f + 1] = { Money(worthAll), "worth, by the last scan" } end
+        self.figures:Set(f)
         self.showWorth = anyWorth
         self.worthHead:SetShown(anyWorth)
         self.summary:SetText(("%d item%s  •  %d character%s%s"):format(#items, #items == 1 and "" or "s", #alts, #alts == 1 and "" or "s",

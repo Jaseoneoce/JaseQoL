@@ -768,13 +768,17 @@ function M.SellRows(add)
     for _, e in ipairs(left) do
         local name, q = M.MatName(e.id)
         local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q or 1]
-        local note = e.skip and ("|cffffb040skipped until the next full scan: " .. e.skip .. "|r")
-            or (e.hold and ("|cffffb040waiting: " .. e.hold .. "|r"))
-            or (e.bags >= e.left and "|cff59d959in your bags|r")
-            or ("|cff9e9ea8%d in your bags, the rest by bank run or mail|r"):format(e.bags)
+        local U = JQ.UI
+        local note = e.skip and U.Color(U.WARN, "skipped until the next full scan: " .. e.skip)
+            or (e.hold and U.Color(U.WARN, "waiting: " .. e.hold))
+            or (e.bags >= e.left and U.Color(U.GOOD, "in your bags"))
+            or U.Color(U.MUTED_HEX, ("%d in your bags, the rest by bank run or mail"):format(e.bags))
+        -- (ordinary items are ink, the rest keep the game's quality colour)
+        local hex = (c and (q or 1) ~= 1 and c.hex) or ("|cff" .. U.INK_HEX)
         add({ icon = e.id, indent = true,
-              text = ("%d %s%s|r  |cff9e9ea8at %s each|r  %s%s"):format(e.left, (c and c.hex) or "|cffffffff", name,
-                  e.unit and Money(e.unit) or "?", note, (nextUp and nextUp.id == e.id) and "  |cff59d959(next)|r" or "") })
+              text = ("%d %s%s|r  %s  %s%s"):format(e.left, hex, name,
+                  U.Color(U.MUTED_HEX, ("at %s each"):format(e.unit and Money(e.unit) or "?")), note,
+                  (nextUp and nextUp.id == e.id) and ("  " .. U.Color(U.GOOD, "(next)")) or "") })
     end
     local fresh = M.ScanFresh()
     local step

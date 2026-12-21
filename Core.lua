@@ -30,7 +30,7 @@ function JQ.IsEnabled(key)
 end
 
 function JQ.Print(msg)
-    print("|cff0cd29fJaseTools|r: " .. tostring(msg))
+    print("|cffffb000JaseTools|r: " .. tostring(msg))
 end
 
 -- The one line said when something is asked of a feature that is switched off.
@@ -131,7 +131,7 @@ function JQ.Error(where, err)
     if not seenThisSession[key] then
         seenThisSession[key] = true
         if JQ.IsEnabled("errorNotify") then
-            JQ.Print("|cffff7070Error in " .. where .. "|r (logged; type /jq errors to see it).")
+            JQ.Print("|cffff8a65Error in " .. where .. "|r (logged; type /jq errors to see it).")
         end
     end
 end

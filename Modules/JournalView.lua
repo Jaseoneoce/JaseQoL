@@ -28,99 +28,33 @@ JQ.AddModule({
 })
 
 local UI = JQ.UI
--- (the shared colours; set here too in case UI.lua is an older one)
-UI.GOOD, UI.BAD, UI.WARN = UI.GOOD or "59d959", UI.BAD or "ff7070", UI.WARN or "ffb040"
 
 local FDJ                       -- ForeverDungeonJournal namespace
-local S                         -- EllesmereUI skin facade (optional)
 local win                       -- main window, built on first open
 local state                     -- JaseQoLDB.journal
 local allowClassic = false      -- true while the user asked for the old window
 
-local WHITE = "Interface\\Buttons\\WHITE8X8"
 local BOSS_ICON = "Interface\\Icons\\INV_Misc_Bone_HumanSkull_01"
 local TRASH_ICON = "Interface\\Icons\\INV_Misc_Bag_10"
 local QUEST_ICON = "Interface\\GossipFrame\\AvailableQuestIcon"
 local MISSING_ICON = 134400
 
 -------------------------------------------------------------------------------
---  Look
+--  Look: all of it is JQ.UI's (the Ledger). Its colours, by name.
 -------------------------------------------------------------------------------
-local function Accent()
-    local c = EllesmereUI and EllesmereUI.ELLESMERE_GREEN
-    if c and c.r then return c.r, c.g, c.b end
-    return 0.047, 0.824, 0.616
+local INK, MUTED, ACCENT = UI.INK, UI.MUTED, UI.ACCENT
+local INK_HEX, MUTED_HEX, ACCENT_HEX = UI.INK_HEX, UI.MUTED_HEX, UI.ACCENT_HEX
+
+-- Text without its colour codes: on an inverted (amber) block every word is
+-- the window colour.
+local function Plain(s)
+    return (tostring(s or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
 end
 
-local C_BG      = { 0.045, 0.045, 0.05, 0.96 }
-local C_PANEL   = { 0.075, 0.075, 0.08, 0.95 }
-local C_ROW     = { 1, 1, 1, 0.035 }
-local C_HOVER   = { 1, 1, 1, 0.08 }
-local C_MUTED   = { 0.62, 0.62, 0.66 }
-
-local function SetF(fs, size, flags)
-    local path, fl = STANDARD_TEXT_FONT, ""
-    if S and S.GetFont then
-        local p, f = S.GetFont()
-        if p then path, fl = p, f or "" end
-    end
-    fs:SetFont(path, size or 12, flags or fl)
-    fs:SetShadowOffset(1, -1)
-    fs:SetShadowColor(0, 0, 0, 0.8)
-end
-
-local function Text(parent, size, r, g, b, justify, layer)
-    local fs = parent:CreateFontString(nil, layer or "OVERLAY")
-    SetF(fs, size)
-    fs:SetTextColor(r or 1, g or 1, b or 1)
-    fs:SetJustifyH(justify or "LEFT")
-    fs:SetWordWrap(false)
-    return fs
-end
-
-local function Fill(parent, c, layer, sub)
-    local t = parent:CreateTexture(nil, layer or "BACKGROUND", nil, sub or 0)
-    t:SetTexture(WHITE)
-    t:SetVertexColor(c[1], c[2], c[3], c[4] or 1)
-    t:SetAllPoints()
-    return t
-end
-
-local function Border(frame, a)
-    local function edge()
-        local t = frame:CreateTexture(nil, "BORDER", nil, 7)
-        t:SetColorTexture(0, 0, 0, a or 1)
-        return t
-    end
-    local t, b, l, r = edge(), edge(), edge(), edge()
-    t:SetPoint("TOPLEFT"); t:SetPoint("TOPRIGHT"); t:SetHeight(1)
-    b:SetPoint("BOTTOMLEFT"); b:SetPoint("BOTTOMRIGHT"); b:SetHeight(1)
-    l:SetPoint("TOPLEFT"); l:SetPoint("BOTTOMLEFT"); l:SetWidth(1)
-    r:SetPoint("TOPRIGHT"); r:SetPoint("BOTTOMRIGHT"); r:SetWidth(1)
-end
-
--- Flat button: dark plate, white hover, optional "on" state in the accent.
-local function FlatButton(parent, label, w, h)
-    local b = CreateFrame("Button", nil, parent)
-    b:SetSize(w or 90, h or 22)
-    b.bg = Fill(b, { 1, 1, 1, 0.06 })
-    b.hl = Fill(b, C_HOVER, "HIGHLIGHT")
-    Border(b)
-    b.text = Text(b, 11, 0.9, 0.9, 0.9, "CENTER")
-    b.text:SetPoint("LEFT", 6, 0); b.text:SetPoint("RIGHT", -6, 0)
-    b.text:SetText(label or "")
-    function b:SetOn(on)
-        self.on = on
-        if on then
-            local r, g, bb = Accent()
-            self.bg:SetVertexColor(r, g, bb, 0.22)
-            self.text:SetTextColor(r, g, bb)
-        else
-            self.bg:SetVertexColor(1, 1, 1, 0.06)
-            self.text:SetTextColor(0.9, 0.9, 0.9)
-        end
-    end
-    return b
+-- A heading in capitals, its colour codes left as they were.
+local function Caps(s)
+    s = tostring(s or ""):upper()
+    return (s:gsub("|C(%x%x%x%x%x%x%x%x)", function(h) return "|c" .. h:lower() end):gsub("|R", "|r"))
 end
 
 -------------------------------------------------------------------------------
@@ -142,17 +76,6 @@ local function ItemIcon(id)
     return MISSING_ICON
 end
 
-local function QualityColor(q)
-    q = q or 1
-    local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
-    if c then return c.r, c.g, c.b end
-    if C_Item and C_Item.GetItemQualityColor then
-        local r, g, b = C_Item.GetItemQualityColor(q)
-        if r then return r, g, b end
-    end
-    return 1, 1, 1
-end
-
 local function Owned(id)
     if not GetItemCountFn then return false end
     local ok, n = pcall(GetItemCountFn, id, true)
@@ -168,7 +91,7 @@ local function LevelColor(lvl)
         local c = GetQuestDifficultyColor(lvl)
         if c and c.r then return c.r, c.g, c.b end
     end
-    return 1, 0.82, 0
+    return UI.Accent()
 end
 
 local function ParseRange(s)
@@ -267,7 +190,7 @@ local function QuestProgress(id)
     local parts = {}
     for _, o in ipairs(objs) do
         if type(o.text) == "string" and o.text ~= "" then
-            parts[#parts + 1] = (o.finished and "|cff" .. UI.GOOD or "|cffd8d8dc") .. o.text .. "|r"
+            parts[#parts + 1] = (o.finished and "|cff" .. UI.GOOD or "|cff" .. INK_HEX) .. o.text .. "|r"
         end
     end
     return #parts > 0 and table.concat(parts, "  •  ") or nil
@@ -431,13 +354,13 @@ local function QuestState(q)
 end
 
 local STATE_LABEL = {
-    done = { "Done", 0.35, 0.85, 0.35 },
-    log = { "In log", 1.00, 0.82, 0.20 },
-    locked = { "Chain", 1.00, 0.60, 0.25 },
-    faction = { "Other faction", 0.55, 0.55, 0.58 },
-    available = { "Available", 0.90, 0.90, 0.90 },
-    low = { "Too low", 0.55, 0.55, 0.58 },
-    unavailable = { "Not available", 0.55, 0.55, 0.58 },
+    done = { "Done", UI.RGB(UI.GOOD_RGB) },
+    log = { "In log", UI.RGB(UI.WARN_RGB) },
+    locked = { "Chain", UI.RGB(UI.BAD_RGB) },
+    faction = { "Other faction", UI.RGB(UI.DIM) },
+    available = { "Available", UI.RGB(INK) },
+    low = { "Too low", UI.RGB(UI.DIM) },
+    unavailable = { "Not available", UI.RGB(UI.DIM) },
 }
 
 -- Side-chain pages the journal adds (e.g. "Mallet of Zul'Farrak", which
@@ -563,13 +486,13 @@ partyEv:SetScript("OnEvent", function(_, _, prefix, msg, _, sender)
     end
 end)
 
-local STATE_HEX = { d = UI.GOOD, l = UI.WARN, n = "9e9ea8" }
+local STATE_HEX = { d = UI.GOOD, l = UI.WARN, n = MUTED_HEX }
 -- "Bob Sue Tim" coloured by state for one quest
 local function PartyNames(id)
     local parts = {}
     for _, m in ipairs(PartyMembers()) do
         local st = PartyState(m, id)
-        parts[#parts + 1] = ("|cff%s%s|r"):format(st and STATE_HEX[st] or "ffffff", m.name)
+        parts[#parts + 1] = ("|cff%s%s|r"):format(st and STATE_HEX[st] or INK_HEX, m.name)
     end
     return table.concat(parts, " ")
 end
@@ -633,38 +556,38 @@ local function ItemEnter(self)
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:SetItemByID(self.itemID)
     if self.source then
-        GameTooltip:AddLine("Drops from: " .. self.source, 0.62, 0.62, 0.66)
+        GameTooltip:AddLine("Drops from: " .. self.source, MUTED[1], MUTED[2], MUTED[3])
     end
     -- a loot card carries the journal's item: its notes go under the tooltip
     local it = self.item
     if type(it) == "table" then
         if type(it[6]) == "string" and it[6] ~= "" then
-            GameTooltip:AddLine(FL(it[6]), 0.35, 0.85, 0.35)   -- "<Random enchantment>"
+            GameTooltip:AddLine(FL(it[6]), UI.RGB(UI.GOOD_RGB))   -- "<Random enchantment>"
         end
-        if it.dropNote then GameTooltip:AddLine(FL(it.dropNote), 1, 0.6, 0.25) end   -- "Extremely rare drop"
+        if it.dropNote then GameTooltip:AddLine(FL(it.dropNote), UI.RGB(UI.WARN_RGB)) end   -- "Extremely rare drop"
         local from = (it.sourceTip and (Call("LocalizeSourceTip", it.sourceTip) or it.sourceTip))
             or (it.allTrash and FL("ALL_TRASH", "ALL Trash"))
             or (type(it[5]) == "string" and it[5] ~= "" and it[5]) or nil
-        if from then GameTooltip:AddLine("From: " .. from, 0.62, 0.62, 0.66, true) end
+        if from then GameTooltip:AddLine("From: " .. from, MUTED[1], MUTED[2], MUTED[3], true) end
         if type(it.makes) == "table" then
             local halves = {}
             for _, h in ipairs(it.makes.from or {}) do
                 halves[#halves + 1] = (h[2] or "?") .. (h[3] and (" (" .. h[3] .. ")") or "")
             end
             GameTooltip:AddLine(("Makes %s%s"):format(it.makes[2] or "?",
-                #halves > 0 and (": combine " .. table.concat(halves, " and ")) or ""), 1, 0.82, 0.35, true)
+                #halves > 0 and (": combine " .. table.concat(halves, " and ")) or ""), UI.WARN_RGB[1], UI.WARN_RGB[2], UI.WARN_RGB[3], true)
         end
         for _, line in ipairs(type(it.tip) == "table" and it.tip or {}) do
             if type(line) == "table" then
-                GameTooltip:AddDoubleLine(tostring(line[1] or ""), tostring(line[2] or ""), 0.9, 0.9, 0.9, 0.9, 0.9, 0.9)
+                GameTooltip:AddDoubleLine(tostring(line[1] or ""), tostring(line[2] or ""), INK[1], INK[2], INK[3], INK[1], INK[2], INK[3])
             elseif type(line) == "string" then
-                GameTooltip:AddLine(line, 0.9, 0.9, 0.9, true)
+                GameTooltip:AddLine(line, INK[1], INK[2], INK[3], true)
             end
         end
         if self.removed then
-            GameTooltip:AddLine(FL("LOOT_NOTE_LOOT_REMOVED", "This boss's loot has been removed for now."), 1, 0.35, 0.3, true)
+            GameTooltip:AddLine(FL("LOOT_NOTE_LOOT_REMOVED", "This boss's loot has been removed for now."), UI.BAD_RGB[1], UI.BAD_RGB[2], UI.BAD_RGB[3], true)
         elseif self.probable then
-            GameTooltip:AddLine("Not confirmed, but a probable drop", 0.62, 0.62, 0.66, true)
+            GameTooltip:AddLine("Not confirmed, but a probable drop", MUTED[1], MUTED[2], MUTED[3], true)
         end
         -- loot wishlist: where it sits, or how to add it
         local wl = JQ.Wishlist
@@ -673,9 +596,9 @@ local function ItemEnter(self)
             if slot then
                 local tier = wl.Tier(we)
                 GameTooltip:AddLine(("On your wishlist: pick #%d of %d for %s%s. Right-click to remove."):format(rank, count, slot,
-                    tier and (", rated " .. wl.Label(we)) or ""), 1, 0.82, 0.2, true)
+                    tier and (", rated " .. wl.Label(we)) or ""), ACCENT[1], ACCENT[2], ACCENT[3], true)
             else
-                GameTooltip:AddLine("Right-click: add to your wishlist (alerts you when it drops)", 0.62, 0.62, 0.66, true)
+                GameTooltip:AddLine("Right-click: add to your wishlist (alerts you when it drops)", MUTED[1], MUTED[2], MUTED[3], true)
             end
         end
     end
@@ -722,7 +645,7 @@ local function NewList(parent, kinds)
     bar:SetPoint("TOPRIGHT", 0, -2)
     bar:SetPoint("BOTTOMRIGHT", 0, 2)
     local thumb = bar:CreateTexture(nil, "OVERLAY")
-    thumb:SetColorTexture(1, 1, 1, 0.3)
+    thumb:SetColorTexture(UI.RGB(MUTED, 0.6))
     thumb:SetSize(4, 40)
     bar:SetThumbTexture(thumb)
     bar:SetMinMaxValues(0, 0)
@@ -859,11 +782,14 @@ local function PicksOnly()
     return state.picks and Wish() ~= nil
 end
 
+-- A list row: no plate of its own. A rule under it, the amber wash under the
+-- mouse, and row.bg for the picked / open state (amber, see-through until then).
 local function RowBase(L, height)
     local row = CreateFrame("Button", nil, L)
     row:SetHeight(height)
-    row.bg = Fill(row, C_ROW)
-    row.hl = Fill(row, C_HOVER, "HIGHLIGHT")
+    row.bg = UI.Fill(row, UI.RGB(ACCENT, 0))
+    row.hl = UI.Hover(row)
+    UI.Rule(row, "BOTTOM", 0.35)    -- (faint: the section headings carry the strong rule)
     return row
 end
 
@@ -873,35 +799,32 @@ local DungeonRow = {
     -- "3 in log"), and a thin bar along the bottom filled by quests done.
     create = function(L)
         local row = RowBase(L, 40)
-        row.bar = row:CreateTexture(nil, "ARTWORK")
-        row.bar:SetColorTexture(Accent())
-        row.bar:SetPoint("TOPLEFT"); row.bar:SetPoint("BOTTOMLEFT"); row.bar:SetWidth(2)
         row.icon = row:CreateTexture(nil, "ARTWORK")
         row.icon:SetSize(24, 24)
         row.icon:SetPoint("LEFT", 8, 0)
         row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-        row.right = Text(row, 10, 0.7, 0.7, 0.7, "RIGHT")
+        row.right = UI.Text(row, 10, MUTED[1], MUTED[2], MUTED[3], "RIGHT")
         row.right:SetPoint("TOPRIGHT", -8, -6)
-        row.name = Text(row, 12)
+        row.name = UI.Text(row, 12)
         row.name:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 8, 1)
         row.name:SetPoint("RIGHT", row.right, "LEFT", -6, 0)
         -- wishlist picks still to get here (the Loot wishlist module), at the right of the quest line
-        row.picks = Text(row, 10, 1, 0.82, 0.2, "RIGHT")
+        row.picks = UI.Text(row, 10, ACCENT[1], ACCENT[2], ACCENT[3], "RIGHT")
         row.picks:SetPoint("BOTTOMRIGHT", -8, 7)
-        row.prog = Text(row, 10, C_MUTED[1], C_MUTED[2], C_MUTED[3])
+        row.prog = UI.Text(row, 10, MUTED[1], MUTED[2], MUTED[3])
         row.prog:SetPoint("BOTTOMLEFT", row.icon, "BOTTOMRIGHT", 8, -1)
         row.prog:SetPoint("RIGHT", row.picks, "LEFT", -4, 0)
         row:SetScript("OnEnter", function(self)
             if not (self.wishN and self.wishN > 0) then return end
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText(self.dungeon or "", 1, 1, 1)
+            GameTooltip:SetText(self.dungeon or "", INK[1], INK[2], INK[3])
             GameTooltip:AddLine(("%d wishlist pick%s still to get here. The Loot tab's My picks button shows them."):format(
-                self.wishN, self.wishN == 1 and "" or "s"), 0.85, 0.85, 0.88, true)
+                self.wishN, self.wishN == 1 and "" or "s"), INK[1], INK[2], INK[3], true)
             GameTooltip:Show()
         end)
         row:SetScript("OnLeave", HideTip)
         row.track = row:CreateTexture(nil, "ARTWORK")
-        row.track:SetColorTexture(1, 1, 1, 0.06)
+        row.track:SetColorTexture(UI.RGB(UI.RULE, 1))
         row.track:SetPoint("BOTTOMLEFT", 40, 3)
         row.track:SetPoint("BOTTOMRIGHT", -8, 3)
         row.track:SetHeight(2)
@@ -913,30 +836,29 @@ local DungeonRow = {
     end,
     update = function(row, data, L)
         row.dungeon = data.name
+        -- the open dungeon is the inverted block: amber, its text in the window colour
         local sel = data.name == state.dungeon
-        row.bar:SetShown(sel)
-        row.bar:SetColorTexture(Accent())
-        row.bg:SetVertexColor(1, 1, 1, sel and 0.10 or 0.0)
+        row.bg:SetVertexColor(UI.RGB(ACCENT, sel and 1 or 0))
         row.icon:SetTexture(data.d.icon or BOSS_ICON)
         row.name:SetText(data.name)
-        row.name:SetTextColor(sel and 1 or 0.88, sel and 1 or 0.88, sel and 1 or 0.88)
+        UI.InvertText(row.name, sel)
         if data.hits and data.hits > 0 then
-            local r, g, b = Accent()
             row.right:SetText(data.hits .. " match" .. (data.hits > 1 and "es" or ""))
-            row.right:SetTextColor(r, g, b)
+            UI.InvertText(row.right, sel, UI.Accent())
         else
             local lo, hi = ParseRange(data.d.level)
             row.right:SetText(data.d.level or "")
             if lo and hi then
-                row.right:SetTextColor(LevelColor(math.floor((lo + hi) / 2)))
+                UI.InvertText(row.right, sel, LevelColor(math.floor((lo + hi) / 2)))
             else
-                row.right:SetTextColor(0.7, 0.7, 0.7)
+                UI.InvertText(row.right, sel, UI.RGB(MUTED))
             end
         end
 
         local picks = WishCount(data.name)
         row.wishN = picks
         row.picks:SetText(picks > 0 and (picks .. (picks == 1 and " pick" or " picks")) or "")
+        UI.InvertText(row.picks, sel, UI.Accent())
         -- (an empty count takes no room from the quest line)
         row.picks:SetWidth(picks > 0 and math.max(1, math.ceil(row.picks:GetStringWidth() or 0) + 2) or 1)
 
@@ -952,7 +874,7 @@ local DungeonRow = {
             sideCount[data.name] = count
         end
         local done, total, inLog = count[1], count[2], count[3]
-        local r, g, b = Accent()
+        UI.InvertText(row.prog, sel, UI.RGB(MUTED))
         if total == 0 then
             row.prog:SetText("No quests")
             row.track:Hide(); row.fill:Hide()
@@ -964,13 +886,15 @@ local DungeonRow = {
                 txt = done .. "/" .. total .. " quests"
                 if inLog > 0 then txt = txt .. "  •  |cff" .. UI.WARN .. inLog .. " in log|r" end
             end
-            row.prog:SetText(txt)
+            row.prog:SetText(sel and Plain(txt) or txt)
+            row.track:SetColorTexture(UI.RGB(sel and UI.BG or UI.RULE, sel and 0.3 or 1))
             row.track:Show()
             local w = (L:GetWidth() - (L.bar:IsShown() and 10 or 0)) - 48
             if done > 0 and w > 0 then
                 row.fill:SetWidth(math.max(1, w * done / total))
-                if done == total then row.fill:SetColorTexture(0.35, 0.85, 0.35, 0.9)
-                else row.fill:SetColorTexture(r, g, b, 0.9) end
+                if sel then row.fill:SetColorTexture(UI.RGB(UI.BG, 0.9))
+                elseif done == total then row.fill:SetColorTexture(UI.RGB(UI.GOOD_RGB, 0.9))
+                else row.fill:SetColorTexture(UI.RGB(ACCENT, 0.9)) end
                 row.fill:Show()
             else
                 row.fill:Hide()
@@ -987,19 +911,19 @@ local BossRow = {
         row.icon:SetSize(34, 34)
         row.icon:SetPoint("LEFT", 8, 0)
         row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-        row.name = Text(row, 13)
+        row.name = UI.Text(row, 13)
         row.name:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 10, -2)
-        row.sub = Text(row, 11, C_MUTED[1], C_MUTED[2], C_MUTED[3])
+        row.sub = UI.Text(row, 11, MUTED[1], MUTED[2], MUTED[3])
         row.sub:SetPoint("BOTTOMLEFT", row.icon, "BOTTOMRIGHT", 10, 2)
         row.sub:SetPoint("RIGHT", -170, 0)
-        row.right = Text(row, 11, 0.8, 0.8, 0.8, "RIGHT")
+        row.right = UI.Text(row, 11, MUTED[1], MUTED[2], MUTED[3], "RIGHT")
         row.right:SetPoint("RIGHT", -12, 0)
         row.right:SetWidth(150)
         -- (the name stops short of the count at the right, or of the Summon button)
         row.name:SetPoint("RIGHT", row.right, "LEFT", -8, 0)
         -- "Summon with" item (e.g. Gahz'rilla's Mallet of Zul'Farrak): tooltip,
         -- and a click opens the quest chain that gets it.
-        row.summon = FlatButton(row, "", 170, 22)
+        row.summon = UI.Button(row, "", 170, 22)
         row.summon:SetPoint("RIGHT", row.right, "LEFT", -12, 0)
         row.summon:SetScript("OnEnter", ItemEnter)
         row.summon:SetScript("OnLeave", HideTip)
@@ -1035,8 +959,8 @@ local BossRow = {
             local cut = (self.name.IsTruncated and self.name:IsTruncated()) or (self.sub.IsTruncated and self.sub:IsTruncated())
             if not cut then return end
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:SetText(self.fullName or "", 1, 1, 1)
-            if self.fullSub and self.fullSub ~= "" then GameTooltip:AddLine(self.fullSub, 0.85, 0.85, 0.88, true) end
+            GameTooltip:SetText(self.fullName or "", INK[1], INK[2], INK[3])
+            if self.fullSub and self.fullSub ~= "" then GameTooltip:AddLine(self.fullSub, INK[1], INK[2], INK[3], true) end
             GameTooltip:Show()
         end)
         row:SetScript("OnLeave", HideTip)
@@ -1050,10 +974,10 @@ local BossRow = {
         if b.rare then
             -- the journal's own label where it has one ("Paladin Mount Quest Boss", "0.5 Quest Event")
             local label = b.rareLabel and (Call("RareLabelText", b.rareLabel) or b.rareLabel) or "RARE"
-            tags = tags .. "  |cffc0a0ff" .. tostring(label):upper() .. "|r"
+            tags = tags .. "  |cff" .. ACCENT_HEX .. tostring(label):upper() .. "|r"
         end
-        if b.optional then tags = tags .. "  |cff9e9ea8OPTIONAL|r" end
-        if b.childOf then tags = tags .. "  |cff9e9ea8" .. tostring(b.childOf):upper() .. "|r" end
+        if b.optional then tags = tags .. "  |cff" .. MUTED_HEX .. "OPTIONAL|r" end
+        if b.childOf then tags = tags .. "  |cff" .. MUTED_HEX .. tostring(b.childOf):upper() .. "|r" end
         if b.factionOnly then tags = tags .. "  |cff" .. UI.BAD .. b.factionOnly:upper() .. " ONLY|r" end
         row.name:SetText((b.name or "?") .. tags)
         row.fullName = (b.name or "?") .. tags
@@ -1130,17 +1054,16 @@ local BossRow = {
 local HeaderRow = {
     create = function(L)
         local row = CreateFrame("Frame", nil, L)
-        row.text = Text(row, 12, 1, 1, 1)
+        row.text = UI.Text(row, 13, UI.Accent())
         row.text:SetPoint("BOTTOMLEFT", 4, 6)
         row.line = row:CreateTexture(nil, "ARTWORK")
-        row.line:SetColorTexture(1, 1, 1, 0.08)
+        row.line:SetColorTexture(UI.RGB(MUTED, 0.8))
         row.line:SetPoint("BOTTOMLEFT", 0, 2); row.line:SetPoint("BOTTOMRIGHT", 0, 2); row.line:SetHeight(1)
         return row
     end,
     update = function(row, data)
-        local r, g, b = Accent()
-        row.text:SetText(data.text)
-        row.text:SetTextColor(r, g, b)
+        -- (a section heading: amber capitals)
+        row.text:SetText(Caps(data.text))
     end,
 }
 
@@ -1148,8 +1071,9 @@ local HeaderRow = {
 local CARD_W, CARD_GAP = 230, 6
 local function MakeCard(row)
     local c = CreateFrame("Button", nil, row)
-    c.bg = Fill(c, C_ROW)
-    c.hl = Fill(c, C_HOVER, "HIGHLIGHT")
+    -- (no plate: a rule under the card, the amber wash under the mouse)
+    c.hl = UI.Hover(c)
+    UI.Rule(c, "BOTTOM", 0.35)
     c.iconBorder = c:CreateTexture(nil, "ARTWORK", nil, 0)
     c.iconBorder:SetSize(34, 34)
     c.iconBorder:SetPoint("LEFT", 5, 0)
@@ -1161,10 +1085,10 @@ local function MakeCard(row)
     c.check:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
     c.check:SetSize(14, 14)
     c.check:SetPoint("BOTTOMRIGHT", c.iconBorder, 4, -4)
-    c.name = Text(c, 12)
+    c.name = UI.Text(c, 12)
     c.name:SetPoint("TOPLEFT", c.iconBorder, "TOPRIGHT", 8, -2)
     c.name:SetPoint("RIGHT", -6, 0)
-    c.sub = Text(c, 10, C_MUTED[1], C_MUTED[2], C_MUTED[3])
+    c.sub = UI.Text(c, 10, MUTED[1], MUTED[2], MUTED[3])
     c.sub:SetPoint("BOTTOMLEFT", c.iconBorder, "BOTTOMRIGHT", 8, 2)
     c.sub:SetPoint("RIGHT", -6, 0)
     c:SetScript("OnEnter", ItemEnter)
@@ -1196,7 +1120,7 @@ local CardRow = {
                 c.item = it
                 c.source = entry.boss
                 c.removed, c.probable = entry.removed, entry.probable
-                local r, g, b = QualityColor(it[4])
+                local r, g, b = UI.QualityColor(it[4])
                 c.iconBorder:SetColorTexture(r * 0.8, g * 0.8, b * 0.8, 1)
                 c.icon:SetTexture(ItemIcon(it[1]))
                 -- on the wishlist: its rank in front of the name
@@ -1216,7 +1140,7 @@ local CardRow = {
                 if type(it[6]) == "string" and it[6] ~= "" then parts[#parts + 1] = "|cff" .. UI.GOOD .. FL(it[6]) .. "|r" end
                 if it.dropNote then parts[#parts + 1] = "|cff" .. UI.WARN .. FL(it.dropNote) .. "|r" end
                 if type(it.makes) == "table" then parts[#parts + 1] = "|cff" .. UI.WARN .. "makes " .. (it.makes[2] or "?") .. "|r" end
-                if entry.probable then parts[#parts + 1] = "|cff9e9ea8not confirmed|r" end
+                if entry.probable then parts[#parts + 1] = "|cff" .. MUTED_HEX .. "not confirmed|r" end
                 c.sub:SetText(table.concat(parts, "  •  "))
                 c.check:SetShown(entry.owned)
                 c.icon:SetDesaturated(entry.removed and true or false)
@@ -1253,29 +1177,24 @@ end
 
 local function Measure(text, width, size)
     if not measure then
-        measure = UIParent:CreateFontString(nil, "BACKGROUND")
+        measure = UI.Text(UIParent, size or 12)
         measure:Hide()
         measure:SetWordWrap(true)
-        measure:SetJustifyH("LEFT")
     end
-    SetF(measure, size or 12)
+    UI.SetFont(measure, size or 12)
     measure:SetWidth(width)
     measure:SetText(text)
     return math.ceil(measure:GetStringHeight())
 end
 
--- Colours by kind of line: label colour, and the colour of its plain text.
+-- Colours by kind of line: its label's (a label not listed here is muted),
+-- and the colour of an item's description.
 local LABEL_HEX = {
     ["You need"] = UI.WARN, ["Starts from"] = UI.WARN, ["Given"] = UI.GOOD, ["Gives"] = UI.GOOD,
-    ["Note"] = UI.WARN, ["Rewards"] = UI.GOOD, ["Start"] = "8fc8ff", ["Turn in"] = "8fc8ff",
-    ["Optional"] = "c0a0ff", ["Summon"] = UI.BAD, ["Party"] = "8fb8ff", ["Progress"] = "0bd29d",
-    ["Requires"] = UI.WARN, ["Leads to"] = "8fc8ff", ["Later"] = UI.GOOD,
+    ["Note"] = UI.WARN, ["Rewards"] = UI.GOOD, ["Summon"] = UI.BAD, ["Progress"] = ACCENT_HEX,
+    ["Requires"] = UI.WARN, ["Later"] = UI.GOOD,
 }
-local TEXT_RGB = {
-    ["Note"] = { 1, 0.92, 0.66 }, ["Start"] = { 0.74, 0.86, 1 }, ["Turn in"] = { 0.74, 0.86, 1 },
-    ["Rewards"] = { 0.68, 0.92, 0.68 }, ["Optional"] = { 0.86, 0.8, 1 },
-}
-local DESC_HEX = { ["You need"] = "ffcc88", ["Starts from"] = "ffe0a0", ["Given"] = "a8e6a8", ["Gives"] = "a8e6a8" }
+local DESC_HEX = { ["You need"] = UI.WARN, ["Starts from"] = UI.WARN, ["Given"] = UI.GOOD, ["Gives"] = UI.GOOD }
 
 -- Reward item names in a rewards line become item links (quality coloured),
 -- so hovering one shows its tooltip and shift-click links it in chat.
@@ -1284,7 +1203,7 @@ local function RewardLinks(text, items)
     for _, it in ipairs(items) do
         local id, name = it[1], it[2]
         if id and type(name) == "string" and name ~= "" then
-            local r, g, b = QualityColor(it[3])
+            local r, g, b = UI.QualityColor(it[3])
             local link = ("|cff%02x%02x%02x|Hitem:%d|h%s|h|r"):format(r * 255, g * 255, b * 255, id, name)
             local s, e = text:find(name, 1, true)
             if s then text = text:sub(1, s - 1) .. link .. text:sub(e + 1) end
@@ -1295,7 +1214,7 @@ end
 
 -- A reward item ({id, name, quality, count}) as a link with its colour.
 local function RewardItemText(it)
-    local r, g, b = QualityColor(it[3])
+    local r, g, b = UI.QualityColor(it[3])
     local text = ("|cff%02x%02x%02x|Hitem:%d|h%s|h|r"):format(r * 255, g * 255, b * 255, it[1] or 0, it[2] or "?")
     if type(it[4]) == "number" and it[4] > 1 then text = text .. " x" .. it[4] end
     return text
@@ -1378,7 +1297,7 @@ local function RepLines(q, add)
         local function label(n) return _G["FACTION_STANDING_LABEL" .. tostring(n)] or ("standing " .. tostring(n)) end
         local mine = standing and (label(standing) .. ((cur and max and max > 0) and (" %d/%d"):format(cur, max) or ""))
             or "not met them yet"
-        add({ label = "Requires", text = ("|cff%s%s with %s|r  |cff9e9ea8(you: %s)|r"):format(
+        add({ label = "Requires", text = ("|cff%s%s with %s|r  |cff" .. MUTED_HEX .. "(you: %s)|r"):format(
             (standing and standing >= want) and UI.GOOD or UI.BAD, label(want), name or "?", mine) })
     end
 end
@@ -1407,10 +1326,10 @@ local function LineText(line)
     end
     if line.item then
         local it = line.item
-        local r, g, b = QualityColor(it[3])
+        local r, g, b = UI.QualityColor(it[3])
         local s = ("|cff%02x%02x%02x%s|r"):format(r * 255, g * 255, b * 255, it[2] or "?")
         local desc = ItemDesc(it)
-        if desc then s = s .. "  |cff" .. (DESC_HEX[line.label] or "9e9ea8") .. desc .. "|r" end
+        if desc then s = s .. "  |cff" .. (DESC_HEX[line.label] or MUTED_HEX) .. desc .. "|r" end
         return s
     end
     return line.text or ""
@@ -1433,7 +1352,7 @@ local function QuestLines(q, dungeonName, d, rowWidth)
     local why = Unavailable(q)
     if why then add({ text = "|cff" .. UI.BAD .. why .. "|r" }) end
     if q.warning and q.warning ~= "" then add({ text = "|cff" .. UI.WARN .. q.warning .. "|r" }) end
-    if IsRepeatable(q) then add({ text = "|cff6fb8ffRepeatable: you can do this one again and again.|r" }) end
+    if IsRepeatable(q) then add({ text = "|cff" .. ACCENT_HEX .. "Repeatable: you can do this one again and again.|r" }) end
     RepLines(q, add)
     local prog = QuestInLog(q.id) and QuestProgress(q.id)
     if prog then add({ label = "Progress", text = prog }) end
@@ -1442,7 +1361,7 @@ local function QuestLines(q, dungeonName, d, rowWidth)
             add({ label = "Party", text = "Share this quest with your group", mapText = "Share",
                   action = function() FDJ.ShareQuestByID(q.id) end })
         else
-            add({ label = "Party", text = "|cff9e9ea8Shareable once it's in your quest log|r" })
+            add({ label = "Party", text = "|cff" .. MUTED_HEX .. "Shareable once it's in your quest log|r" })
         end
     end
     if q.objective and q.objective ~= "" then add({ text = q.objective }) end
@@ -1452,7 +1371,7 @@ local function QuestLines(q, dungeonName, d, rowWidth)
     end
     if q.startObject then
         local o = q.startObject
-        add({ label = "Starts from", icon = o[2], text = (o[1] or "") .. (o[3] and ("  |cff9e9ea8" .. o[3] .. "|r") or "") })
+        add({ label = "Starts from", icon = o[2], text = (o[1] or "") .. (o[3] and ("  |cff" .. MUTED_HEX .. o[3] .. "|r") or "") })
     end
     if q.startItem then add({ label = "Starts from", item = q.startItem, map = q.startItem.map, mapText = "Show on map" }) end
     if q.noteItem then add({ label = "You need", item = q.noteItem, map = q.noteItemMap or q.noteItem.map, mapText = "Show on map" }) end
@@ -1472,7 +1391,7 @@ local function QuestLines(q, dungeonName, d, rowWidth)
         local lq = FindQuest(d, dungeonName, link.id)
         add({ label = "Optional", step = true, done = QuestDone(link.id),
               text = (link.name or (lq and lq.name) or "?") ..
-                  (lq and lq.pickup and ("  |cff9e9ea8" .. lq.pickup .. "|r") or ""),
+                  (lq and lq.pickup and ("  |cff" .. MUTED_HEX .. lq.pickup .. "|r") or ""),
               map = starts[link.id], mapText = "Show on map", qid = link.id, title = link.name })
     end
 
@@ -1486,7 +1405,7 @@ local function QuestLines(q, dungeonName, d, rowWidth)
         ids[#ids + 1] = q.id
         local parts = {}
         for _, m in ipairs(members) do
-            local where, col = nil, "ffffff"
+            local where, col = nil, INK_HEX
             local allKnown = true
             for i, id in ipairs(ids) do
                 local st, known = PartyState(m, id)
@@ -1507,7 +1426,7 @@ local function QuestLines(q, dungeonName, d, rowWidth)
                 elseif allKnown then where, col = "done", STATE_HEX.d
                 else where = "unknown (no JaseTools)" end
             end
-            parts[#parts + 1] = ("|cff%s%s|r |cff9e9ea8%s|r"):format(col, m.name, where)
+            parts[#parts + 1] = ("|cff%s%s|r |cff" .. MUTED_HEX .. "%s|r"):format(col, m.name, where)
         end
         add({ label = "Party", text = table.concat(parts, "  •  ") })
     end
@@ -1519,30 +1438,29 @@ local function QuestLines(q, dungeonName, d, rowWidth)
         for i, step in ipairs(chain) do
             if QuestDone(step.id) then nDone = nDone + 1 elseif not nextIdx then nextIdx = i end
         end
-        local r, g, b = Accent()
-        local accentHex = ("%02x%02x%02x"):format(r * 255, g * 255, b * 255)
-        add({ header = true, text = ("|cff%sQuest chain|r  |cff9e9ea8%d of %d steps done|r"):format(accentHex, nDone, #chain) })
+        local accentHex = UI.AccentHex()
+        add({ header = true, text = ("|cff%sQUEST CHAIN|r  |cff" .. MUTED_HEX .. "%d of %d steps done|r"):format(accentHex, nDone, #chain) })
         for i, step in ipairs(chain) do
             local det = step.det
             local isNext = i == nextIdx
             local done = QuestDone(step.id)
             local inLog = not done and QuestInLog(step.id)
             local txt = i .. ". " .. (step.name or "?")
-            if step.summon then txt = txt .. "  |cff8fb8ff(to summon the boss)|r" end
-            if not step.summon and IsDungeonStep(det, dungeonName) then txt = txt .. "  |cff40c8c8(done inside the dungeon)|r" end
-            if at[i] then txt = txt .. "  |cff8fb8ff<- " .. table.concat(at[i], ", ") .. "|r" end
+            if step.summon then txt = txt .. "  |cff" .. MUTED_HEX .. "(to summon the boss)|r" end
+            if not step.summon and IsDungeonStep(det, dungeonName) then txt = txt .. "  |cff" .. MUTED_HEX .. "(done inside the dungeon)|r" end
+            if at[i] then txt = txt .. "  |cff" .. ACCENT_HEX .. "<- " .. table.concat(at[i], ", ") .. "|r" end
             if isNext then
                 txt = ("|cff%s%s  (%s)|r"):format(accentHex, txt, inLog and "in your log" or "next")
                 local prog = inLog and QuestProgress(step.id)
                 if prog then txt = txt .. "\n" .. prog end
             elseif done then
-                txt = "|cff9e9ea8" .. txt .. "|r"
+                txt = "|cff" .. MUTED_HEX .. txt .. "|r"
             end
             if isNext and det then
                 if det.warning and det.warning ~= "" then txt = txt .. "\n|cff" .. UI.WARN .. det.warning .. "|r" end
-                if det.objective then txt = txt .. "\n|cffd8d8dc" .. det.objective .. "|r" end
-                if det.pickup then txt = txt .. "\n|cff9e9ea8Start:|r " .. det.pickup end
-                if det.turnin then txt = txt .. "\n|cff9e9ea8Turn in:|r " .. det.turnin end
+                if det.objective then txt = txt .. "\n|cff" .. INK_HEX .. det.objective .. "|r" end
+                if det.pickup then txt = txt .. "\n|cff" .. MUTED_HEX .. "Start:|r " .. det.pickup end
+                if det.turnin then txt = txt .. "\n|cff" .. MUTED_HEX .. "Turn in:|r " .. det.turnin end
                 if det.note then txt = txt .. "\n|cff" .. UI.WARN .. "Note:|r " .. det.note end
             end
             add({ step = true, done = done, inLog = inLog, text = txt,
@@ -1562,8 +1480,8 @@ local function QuestLines(q, dungeonName, d, rowWidth)
                 end
             end
         end
-        add({ step = true, done = QuestDone(q.id), inLog = QuestInLog(q.id), text = (#chain + 1) .. ". " .. (q.name or "?") .. "  |cff9e9ea8(this quest)|r"
-            .. (at[#chain + 1] and ("  |cff8fb8ff<- " .. table.concat(at[#chain + 1], ", ") .. "|r") or "") })
+        add({ step = true, done = QuestDone(q.id), inLog = QuestInLog(q.id), text = (#chain + 1) .. ". " .. (q.name or "?") .. "  |cff" .. MUTED_HEX .. "(this quest)|r"
+            .. (at[#chain + 1] and ("  |cff" .. ACCENT_HEX .. "<- " .. table.concat(at[#chain + 1], ", ") .. "|r") or "") })
     end
 
     local rewardText = RewardText(q)
@@ -1579,7 +1497,7 @@ local function QuestLines(q, dungeonName, d, rowWidth)
     -- the quest this one leads to, on its own dungeon's page
     local lead = type(q.leadsToQuestLink) == "table" and q.leadsToQuestLink
     if lead and lead.id and not (q.noteQuestLink and q.noteQuestLink.id) then
-        add({ label = "Leads to", text = (lead.name or "the next quest") .. (lead.dungeon and ("  |cff9e9ea8" .. lead.dungeon .. "|r") or ""),
+        add({ label = "Leads to", text = (lead.name or "the next quest") .. (lead.dungeon and ("  |cff" .. MUTED_HEX .. lead.dungeon .. "|r") or ""),
               mapText = "Open quest", action = function() OpenQuest(lead.id, lead.dungeon) end })
     end
 
@@ -1596,16 +1514,15 @@ end
 
 local function MakeLine(row)
     local f = CreateFrame("Button", nil, row)
-    f.label = Text(f, 11, C_MUTED[1], C_MUTED[2], C_MUTED[3])
+    f.label = UI.Text(f, 11, MUTED[1], MUTED[2], MUTED[3])
     f.label:SetPoint("TOPLEFT", 0, -2)
     f.label:SetWidth(LABEL_W - 6)
     f.icon = f:CreateTexture(nil, "ARTWORK")
     f.icon:SetSize(16, 16)
-    f.text = f:CreateFontString(nil, "OVERLAY")
+    f.text = UI.Text(f, 12)
     f.text:SetWordWrap(true)
-    f.text:SetJustifyH("LEFT")
     f.text:SetJustifyV("TOP")
-    f.map = FlatButton(f, "Show on map", MAPBTN_W - 8, 20)
+    f.map = UI.Button(f, "Show on map", MAPBTN_W - 8, 20)
     f.map:SetPoint("TOPRIGHT", 0, 0)
     f.map:SetScript("OnClick", function(self)
         local l = self:GetParent().line
@@ -1650,19 +1567,22 @@ end
 local QuestRow = {
     create = function(L)
         local row = RowBase(L, QUEST_H)
+        -- (an open quest's inverted block is its heading only: the lines under it stay readable)
+        row.bg:ClearAllPoints()
+        row.bg:SetPoint("TOPLEFT"); row.bg:SetPoint("TOPRIGHT"); row.bg:SetHeight(QUEST_H)
         row.dot = row:CreateTexture(nil, "ARTWORK")
         row.dot:SetSize(4, 30)
         row.dot:SetPoint("TOPLEFT", 0, -9)
         row.icon = row:CreateTexture(nil, "ARTWORK")
         row.icon:SetSize(18, 18)
         row.icon:SetPoint("TOPLEFT", 12, -15)
-        row.name = Text(row, 13)
+        row.name = UI.Text(row, 13)
         row.name:SetPoint("TOPLEFT", LINE_LEFT, -8)
         row.name:SetPoint("RIGHT", -230, 0)
-        row.sub = Text(row, 11, C_MUTED[1], C_MUTED[2], C_MUTED[3])
+        row.sub = UI.Text(row, 11, MUTED[1], MUTED[2], MUTED[3])
         row.sub:SetPoint("TOPLEFT", LINE_LEFT, -27)
         row.sub:SetPoint("RIGHT", -230, 0)
-        row.status = Text(row, 11, 1, 1, 1, "RIGHT")
+        row.status = UI.Text(row, 11, nil, nil, nil, "RIGHT")
         row.status:SetPoint("TOPRIGHT", -12, -17)
         row.status:SetWidth(90)
         row.rewards = {}
@@ -1691,29 +1611,33 @@ local QuestRow = {
     end,
     update = function(row, data)
         local q, st = data.q, data.state
+        local open = data.open and true or false
         row.questID = q.id
         local lbl = STATE_LABEL[st]
         row.dot:SetColorTexture(lbl[2], lbl[3], lbl[4], st == "available" and 0.35 or 0.9)
         row.icon:SetTexture(QUEST_ICON)
         row.icon:SetDesaturated(st == "done" or st == "low" or st == "unavailable")
         local tags = ""
-        if FullChain(q) then tags = tags .. "  |cff8fb8ffCHAIN|r" end
+        if FullChain(q) then tags = tags .. "  |cff" .. ACCENT_HEX .. "CHAIN|r" end
         if q.requiredItem or q.requiredItems or q.noteItem then tags = tags .. "  |cff" .. UI.WARN .. "ITEM NEEDED|r" end
         if q.startItem or q.startObject then tags = tags .. "  |cff" .. UI.WARN .. "STARTS FROM ITEM|r" end
-        if q.classOnly then tags = tags .. "  |cffc0a0ff" .. tostring(q.classOnly):upper() .. "|r" end
+        if q.classOnly then tags = tags .. "  |cff" .. ACCENT_HEX .. tostring(q.classOnly):upper() .. "|r" end
         if q.profession and not q.classOnly then
-            tags = tags .. "  |cffc0a0ff" .. FL("PROF_" .. tostring(q.profession), tostring(q.profession)):upper() .. "|r"
+            tags = tags .. "  |cff" .. ACCENT_HEX .. FL("PROF_" .. tostring(q.profession), tostring(q.profession)):upper() .. "|r"
         end
         if q.attunement and not q.classOnly and not q.profession then
-            tags = tags .. "  |cffc0a0ff" .. FL("ATTUNE_" .. tostring(q.attunement), tostring(q.attunement) .. " attunement"):upper() .. "|r"
+            tags = tags .. "  |cff" .. ACCENT_HEX .. FL("ATTUNE_" .. tostring(q.attunement), tostring(q.attunement) .. " attunement"):upper() .. "|r"
         end
-        if IsRepeatable(q) then tags = tags .. "  |cff6fb8ffREPEATABLE|r" end
+        if IsRepeatable(q) then tags = tags .. "  |cff" .. ACCENT_HEX .. "REPEATABLE|r" end
         if type(q.repNeeds) == "table" and q.repNeeds[1] then tags = tags .. "  |cff" .. UI.WARN .. "REPUTATION|r" end
-        row.name:SetText((q.name or "?") .. tags)
+        -- open: the heading is the inverted block (amber, every word in the window colour)
+        row.bg:SetVertexColor(UI.RGB(ACCENT, open and 1 or 0))
+        local name = (q.name or "?") .. tags
+        row.name:SetText(open and Plain(name) or name)
         if st == "unavailable" then
-            row.name:SetTextColor(0.5, 0.5, 0.52)
+            UI.InvertText(row.name, open, UI.RGB(UI.DIM))
         else
-            row.name:SetTextColor(LevelColor(q.level))
+            UI.InvertText(row.name, open, LevelColor(q.level))
         end
         -- The line under the name is one line that can be cut short at the right,
         -- so what to do comes first: the chain step to do first, or the live
@@ -1732,7 +1656,7 @@ local QuestRow = {
             local prog = QuestProgress(q.id)
             if prog then parts[#parts + 1] = prog end
         elseif nextStep and nextStep.summon then
-            parts[#parts + 1] = ("|cff8fb8ffNeeds %s to summon|r"):format(nextStep.page or nextStep.name or "?")
+            parts[#parts + 1] = ("|cff" .. UI.WARN .. "Needs %s to summon|r"):format(nextStep.page or nextStep.name or "?")
         end
         if q.id and #PartyMembers() > 0 then parts[#parts + 1] = "Party: " .. PartyNames(q.id) end
         if q.level then parts[#parts + 1] = "Level " .. tostring(q.level) end
@@ -1741,9 +1665,11 @@ local QuestRow = {
             parts[#parts + 1] = "|cff" .. UI.BAD .. "Requires level " .. q.requires .. "|r"
         end
         if q.faction and q.faction ~= "Both" then parts[#parts + 1] = q.faction end
-        if data.side then parts[#parts + 1] = "|cff8fb8ff" .. data.side .. "|r" end
+        if data.side then parts[#parts + 1] = "|cff" .. MUTED_HEX .. data.side .. "|r" end
         if q.startsInDungeon then parts[#parts + 1] = "starts inside" end
-        row.sub:SetText(table.concat(parts, "  •  "))
+        local sub = table.concat(parts, "  •  ")
+        row.sub:SetText(open and Plain(sub) or sub)
+        UI.InvertText(row.sub, open, UI.RGB(MUTED))
         local statusText = lbl[1]
         if st == "low" then
             statusText = "Level " .. (q.requires or "?")
@@ -1753,7 +1679,7 @@ local QuestRow = {
             statusText = ("Step %d/%d"):format(nextIdx, total + 1)
         end
         row.status:SetText(statusText)
-        row.status:SetTextColor(lbl[2], lbl[3], lbl[4])
+        UI.InvertText(row.status, open, lbl[2], lbl[3], lbl[4])
         local items = q.rewardItems or {}
         for i, r in ipairs(row.rewards) do
             local it = items[i]
@@ -1761,7 +1687,7 @@ local QuestRow = {
                 r.itemID = it[1]
                 r.source = nil
                 r.icon:SetTexture(ItemIcon(it[1]))
-                local cr, cg, cb = QualityColor(it[3])
+                local cr, cg, cb = UI.QualityColor(it[3])
                 r.border:SetColorTexture(cr * 0.8, cg * 0.8, cb * 0.8, 1)
                 r:Show()
             else
@@ -1782,10 +1708,6 @@ local QuestRow = {
                 f:SetPoint("RIGHT", row, "RIGHT", -12, 0)
                 f:SetHeight(l.height)
                 local lh = l.label and LABEL_HEX[l.label]
-                if l.label == "Progress" then
-                    local ar, ag, ab = Accent()
-                    lh = ("%02x%02x%02x"):format(ar * 255, ag * 255, ab * 255)
-                end
                 f.label:SetText(l.label and (lh and ("|cff" .. lh .. l.label .. "|r") or l.label) or "")
                 f.label:SetShown(l.label ~= nil)
                 local x = l.label and LABEL_W or 0
@@ -1811,9 +1733,8 @@ local QuestRow = {
                 else
                     f.icon:Hide()
                 end
-                SetF(f.text, 12)
-                local tc = l.label and TEXT_RGB[l.label]
-                if tc then f.text:SetTextColor(tc[1], tc[2], tc[3]) else f.text:SetTextColor(0.86, 0.86, 0.88) end
+                UI.SetFont(f.text, 12)
+                f.text:SetTextColor(UI.RGB(INK))
                 f.text:ClearAllPoints()
                 f.text:SetPoint("TOPLEFT", x, -2)
                 f.text:SetWidth(TextWidth(l, data.width))
@@ -1832,18 +1753,13 @@ local QuestRow = {
                 f:Hide()
             end
         end
-        if data.open then
-            row.bg:SetVertexColor(1, 1, 1, 0.07)
-        else
-            row.bg:SetVertexColor(C_ROW[1], C_ROW[2], C_ROW[3], C_ROW[4])
-        end
     end,
 }
 
 local EmptyRow = {
     create = function(L)
         local row = CreateFrame("Frame", nil, L)
-        row.text = Text(row, 12, C_MUTED[1], C_MUTED[2], C_MUTED[3], "CENTER")
+        row.text = UI.Text(row, 12, MUTED[1], MUTED[2], MUTED[3], "CENTER")
         row.text:SetPoint("LEFT", 40, 0)
         row.text:SetPoint("RIGHT", -40, 0)
         row.text:SetWordWrap(true)
@@ -1906,7 +1822,7 @@ local function LootItems(d, needle, width)
     if picksOnly and not picksOnly.Listed then picksOnly = nil end
     local function section(title, list)
         if #list == 0 then return end
-        items[#items + 1] = { kind = "header", height = 30, data = { text = title .. "  (" .. #list .. ")" } }
+        items[#items + 1] = { kind = "header", height = 38, data = { text = title .. "  (" .. #list .. ")" } }
         for i = 1, #list, cols do
             local chunk = {}
             for j = i, math.min(i + cols - 1, #list) do chunk[#chunk + 1] = list[j] end
@@ -1942,7 +1858,7 @@ local function LootItems(d, needle, width)
                 list = pinned
             end
             section((b.name or "?") .. (b.lootRemoved and "  |cff" .. UI.BAD .. "loot removed for now|r" or ""), list)
-            section((b.name or "?") .. "  |cff9e9ea8not confirmed, but probable|r", collect(b.probableLoot, true))
+            section((b.name or "?") .. "  |cff" .. MUTED_HEX .. "not confirmed, but probable|r", collect(b.probableLoot, true))
         end
     end
     return items
@@ -2037,7 +1953,7 @@ local function UpdateHeader()
         local r, g, b = LevelColor(math.floor((lo + hi) / 2))
         lvl = ("|cff%02x%02x%02x%s|r"):format(r * 255, g * 255, b * 255, lvl)
     end
-    win.hMeta:SetText(lvl .. (d.location and ("   |cff9e9ea8" .. d.location .. "|r") or ""))
+    win.hMeta:SetText(lvl .. (d.location and ("   |cff" .. MUTED_HEX .. d.location .. "|r") or ""))
     win.hDesc:SetText(d.description or "")
     win.mapBtn:SetShown(FDJ.OpenDungeonMap ~= nil)
     win.trackBtn:SetShown(FDJ.ToggleQuestTracking ~= nil)
@@ -2055,15 +1971,35 @@ local function UpdateHeader()
         nb = nb + 1
         nl = nl + #(b.loot or {})
     end
-    local _, done, questTotal = QuestsFor(d, state.dungeon)
+    local quests, done, questTotal = QuestsFor(d, state.dungeon)
+    -- the dungeon's figures, large, under its description
+    if win.figures then
+        local inLog, open = 0, 0
+        for _, e in ipairs(quests or {}) do
+            if e.state == "log" then inLog = inLog + 1
+            elseif e.state == "available" and not IsRepeatable(e.q) then open = open + 1 end
+        end
+        local figs = {
+            { (done or 0) .. UI.Color(MUTED_HEX, " / " .. (questTotal or 0)), "quests done" },
+            { tostring(inLog), "in your log" },
+            { tostring(open), "to pick up" },
+        }
+        if Wish() then
+            local picks = WishCount(state.dungeon)
+            figs[#figs + 1] = { tostring(picks), picks == 1 and "wishlist pick to get" or "wishlist picks to get" }
+        end
+        figs[#figs + 1] = { tostring(nb), nb == 1 and "boss" or "bosses" }
+        figs[#figs + 1] = { tostring(nl), nl == 1 and "item of loot" or "items of loot" }
+        win.figList = figs
+        win.figures:Set(figs)
+    end
     local counts = { bosses = tostring(nb), loot = tostring(nl), quests = done .. "/" .. questTotal }
     for _, t in ipairs(win.tabs) do
+        -- the open tab is the inverted block: amber, its words in the window colour
         local on = t.key == state.tab
-        local r, g, b = Accent()
-        t.text:SetText(t.label .. "  |cff9e9ea8" .. counts[t.key] .. "|r")
-        t.text:SetTextColor(on and 1 or 0.7, on and 1 or 0.7, on and 1 or 0.7)
-        t.line:SetColorTexture(r, g, b)
-        t.line:SetShown(on)
+        t.text:SetText(t.label .. "  " .. (on and counts[t.key] or UI.Color(MUTED_HEX, counts[t.key])))
+        t.bg:SetVertexColor(UI.RGB(ACCENT, on and 1 or 0))
+        UI.InvertText(t.text, on)
     end
 
     -- chips for this tab
@@ -2244,7 +2180,7 @@ local function Build()
     -- A page of the JaseTools window (its heading is the window's title line).
     win = JQ.Hub.Page("journal", "JaseQoLJournalFrame", "Dungeon Journal")
 
-    local classic = FlatButton(win, "Classic view", 92, 20)
+    local classic = UI.Button(win, "Classic view", 92, 20)
     classic:SetPoint("TOPRIGHT", -32, -3)
     classic:SetScript("OnClick", OpenClassic)
 
@@ -2259,15 +2195,15 @@ local function Build()
 
     -- Loot wishlist module: a button for its window (the wishlist is JaseTools' own, /jwish)
     if JQ.Wishlist and JQ.Wishlist.On() then
-        win.wishBtn = FlatButton(win, "Wishlist", 76, 20)
+        win.wishBtn = UI.Button(win, "Wishlist", 76, 20)
         win.wishBtn:SetPoint("RIGHT", search, "LEFT", -10, 0)
         win.wishBtn:SetScript("OnClick", function()
             if JQ.Wishlist.Open then JQ.Wishlist.Open() end
         end)
         win.wishBtn:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-            GameTooltip:SetText("Wishlist", 1, 1, 1)
-            GameTooltip:AddLine("Opens your wishlist: the gear you want per slot, rated. Right-click loot here to add it; you're alerted when one drops.", 0.85, 0.85, 0.88, true)
+            GameTooltip:SetText("Wishlist", INK[1], INK[2], INK[3])
+            GameTooltip:AddLine("Opens your wishlist: the gear you want per slot, rated. Right-click loot here to add it; you're alerted when one drops.", INK[1], INK[2], INK[3], true)
             GameTooltip:Show()
         end)
         win.wishBtn:SetScript("OnLeave", HideTip)
@@ -2282,8 +2218,7 @@ local function Build()
     side:SetPoint("TOPLEFT", 8, -32)
     side:SetPoint("BOTTOMLEFT", 8, 8)
     side:SetWidth(230)
-    Fill(side, C_PANEL)
-    Border(side)
+    UI.Rule(side, "RIGHT")      -- (no box: one rule between the list and the page)
     win.side = NewList(side, { dungeon = DungeonRow, empty = EmptyRow })
     win.side:SetPoint("TOPLEFT", 1, -1)
     win.side:SetPoint("BOTTOMRIGHT", -1, 1)
@@ -2292,29 +2227,34 @@ local function Build()
     local main = CreateFrame("Frame", nil, win)
     main:SetPoint("TOPLEFT", side, "TOPRIGHT", 8, 0)
     main:SetPoint("BOTTOMRIGHT", -8, 8)
-    Fill(main, C_PANEL)
-    Border(main)
 
     -- Header
     win.hIcon = main:CreateTexture(nil, "ARTWORK")
     win.hIcon:SetSize(44, 44)
     win.hIcon:SetPoint("TOPLEFT", 14, -14)
     win.hIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    win.hName = Text(main, 20)
+    win.hName = UI.Text(main, 20)
     win.hName:SetPoint("TOPLEFT", win.hIcon, "TOPRIGHT", 12, 0)
     win.hName:SetPoint("RIGHT", main, "RIGHT", -174, 0)     -- (short of the Track and Map buttons)
-    win.hMeta = Text(main, 12, 0.8, 0.8, 0.8)
+    win.hMeta = UI.Text(main, 12, MUTED[1], MUTED[2], MUTED[3])
     win.hMeta:SetPoint("TOPLEFT", win.hName, "BOTTOMLEFT", 0, -5)
     win.hMeta:SetPoint("RIGHT", main, "RIGHT", -14, 0)
-    win.hDesc = Text(main, 12, 0.72, 0.72, 0.76)
+    win.hDesc = UI.Text(main, 12, MUTED[1], MUTED[2], MUTED[3])
     win.hDesc:SetPoint("TOPLEFT", win.hIcon, "BOTTOMLEFT", 0, -10)
     win.hDesc:SetPoint("RIGHT", main, "RIGHT", -14, 0)
     win.hDesc:SetWordWrap(true)
     win.hDesc:SetMaxLines(2)
 
-    win.mapBtn = FlatButton(main, "Map", 70, 22)
+    -- the open dungeon's figures (UpdateHeader fills them); the tabs start under them
+    local FIG = 0
+    if UI.Figures then
+        FIG = (UI.FIGURES_H or 44) + 8
+        win.figures = UI.Figures(main, 14, -100, 6, 150)
+    end
+
+    win.mapBtn = UI.Button(main, "Map", 70, 22)
     win.mapBtn:SetPoint("TOPRIGHT", -14, -14)
-    win.trackBtn = FlatButton(main, "Track", 70, 22)
+    win.trackBtn = UI.Button(main, "Track", 70, 22)
     win.trackBtn:SetPoint("RIGHT", win.mapBtn, "LEFT", -6, 0)
     win.trackBtn:SetScript("OnClick", function()
         if FDJ.ToggleQuestTracking then JQ.Try("journal: track quests", FDJ.ToggleQuestTracking, state.dungeon) end
@@ -2322,9 +2262,9 @@ local function Build()
     end)
     win.trackBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText(self.on and "Stop tracking" or "Track", 1, 1, 1)
+        GameTooltip:SetText(self.on and "Stop tracking" or "Track", INK[1], INK[2], INK[3])
         if not self.on then
-            GameTooltip:AddLine("Shows this dungeon's quests on your screen with your progress.", 1, 1, 1, true)
+            GameTooltip:AddLine("Shows this dungeon's quests on your screen with your progress.", INK[1], INK[2], INK[3], true)
         end
         GameTooltip:Show()
     end)
@@ -2335,23 +2275,20 @@ local function Build()
 
     -- Tabs
     local tabBar = CreateFrame("Frame", nil, main)
-    tabBar:SetPoint("TOPLEFT", 8, -98)
-    tabBar:SetPoint("TOPRIGHT", -8, -98)
+    tabBar:SetPoint("TOPLEFT", 8, -98 - FIG)
+    tabBar:SetPoint("TOPRIGHT", -8, -98 - FIG)
     tabBar:SetHeight(30)
-    local sep = tabBar:CreateTexture(nil, "ARTWORK")
-    sep:SetColorTexture(1, 1, 1, 0.08)
-    sep:SetPoint("BOTTOMLEFT"); sep:SetPoint("BOTTOMRIGHT"); sep:SetHeight(1)
+    UI.Rule(tabBar, "BOTTOM")
     win.tabs = {}
     local prev
     for _, t in ipairs(TABS) do
         local b = CreateFrame("Button", nil, tabBar)
         b:SetSize(96, 30)
         if prev then b:SetPoint("LEFT", prev, "RIGHT", 2, 0) else b:SetPoint("LEFT", 0, 0) end
-        Fill(b, C_HOVER, "HIGHLIGHT")
-        b.text = Text(b, 13, 0.8, 0.8, 0.8, "CENTER")
+        b.bg = UI.Fill(b, UI.RGB(ACCENT, 0))     -- (amber while it is the open tab: UpdateHeader)
+        UI.Hover(b)
+        b.text = UI.Text(b, 13, nil, nil, nil, "CENTER")
         b.text:SetPoint("CENTER", 0, 1)
-        b.line = b:CreateTexture(nil, "OVERLAY")
-        b.line:SetPoint("BOTTOMLEFT", 6, 0); b.line:SetPoint("BOTTOMRIGHT", -6, 0); b.line:SetHeight(2)
         b.key, b.label = t.key, t.label
         b:SetScript("OnClick", function(self) SelectTab(self.key) end)
         win.tabs[#win.tabs + 1] = b
@@ -2359,7 +2296,7 @@ local function Build()
     end
 
     local function Chip(label, field)
-        local c = FlatButton(tabBar, label, 110, 22)
+        local c = UI.Button(tabBar, label, 110, 22)
         c:SetScript("OnClick", function()
             state[field] = not state[field]
             Refresh("content")
@@ -2375,8 +2312,8 @@ local function Build()
     win.chipPicks:SetPoint("RIGHT", win.chipUsable, "LEFT", -6, 0)
     win.chipPicks:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("My picks", 1, 1, 1)
-        GameTooltip:AddLine("Shows only the loot that is on your wishlist (/jwish), whichever spec's list it is on.", 0.85, 0.85, 0.88, true)
+        GameTooltip:SetText("My picks", INK[1], INK[2], INK[3])
+        GameTooltip:AddLine("Shows only the loot that is on your wishlist (/jwish), whichever spec's list it is on.", INK[1], INK[2], INK[3], true)
         GameTooltip:Show()
     end)
     win.chipPicks:SetScript("OnLeave", HideTip)
@@ -2384,17 +2321,17 @@ local function Build()
     win.chipDone:SetPoint("RIGHT", tabBar, "RIGHT", 0, 1)
     win.chipFaction = Chip("Both factions", "bothFactions")
     win.chipFaction:SetPoint("RIGHT", win.chipDone, "LEFT", -6, 0)
-    win.chipParty = FlatButton(tabBar, "Party check", 100, 22)
+    win.chipParty = UI.Button(tabBar, "Party check", 100, 22)
     win.chipParty:SetPoint("RIGHT", win.chipFaction, "LEFT", -6, 0)
     win.chipParty:SetScript("OnClick", function()
         if not win.AskParty(true) then JQ.Print("You're not in a party, so there is nobody to check.") end
     end)
     win.chipParty:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Party check", 1, 1, 1)
-        GameTooltip:AddLine("Who in your party has these quests. Names are coloured:", 0.85, 0.85, 0.88, true)
-        GameTooltip:AddLine("|cff" .. UI.GOOD .. "done|r  |cff" .. UI.WARN .. "in their log|r  |cff9e9ea8not started|r  |cffffffffunknown|r", 1, 1, 1)
-        GameTooltip:AddLine("Done and chain steps come from party members who also run JaseTools; for others the game only tells \"in their log\".", 0.62, 0.62, 0.66, true)
+        GameTooltip:SetText("Party check", INK[1], INK[2], INK[3])
+        GameTooltip:AddLine("Who in your party has these quests. Names are coloured:", INK[1], INK[2], INK[3], true)
+        GameTooltip:AddLine("|cff" .. UI.GOOD .. "done|r  |cff" .. UI.WARN .. "in their log|r  |cff" .. MUTED_HEX .. "not started|r  |cff" .. INK_HEX .. "unknown|r", UI.RGB(INK))
+        GameTooltip:AddLine("Done and chain steps come from party members who also run JaseTools; for others the game only tells \"in their log\".", MUTED[1], MUTED[2], MUTED[3], true)
         GameTooltip:Show()
     end)
     win.chipParty:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -2418,7 +2355,7 @@ local function Build()
     PartyRefresh = function()
         if win:IsShown() and state.tab == "quests" then Refresh("content", true) end
     end
-    win.chipBoss = FlatButton(tabBar, "", 120, 22)
+    win.chipBoss = UI.Button(tabBar, "", 120, 22)
     win.chipBoss:SetPoint("RIGHT", win.chipUsable, "LEFT", -6, 0)
     win.chipBoss:SetScript("OnClick", function()
         state.boss = nil
@@ -2426,8 +2363,8 @@ local function Build()
     end)
     win.chipBoss:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText(state.boss or "", 1, 1, 1)
-        GameTooltip:AddLine("Only this boss's loot is shown. Click to show every boss again.", 0.85, 0.85, 0.88, true)
+        GameTooltip:SetText(state.boss or "", INK[1], INK[2], INK[3])
+        GameTooltip:AddLine("Only this boss's loot is shown. Click to show every boss again.", INK[1], INK[2], INK[3], true)
         GameTooltip:Show()
     end)
     win.chipBoss:SetScript("OnLeave", HideTip)
@@ -2484,6 +2421,7 @@ local function Build()
     win.content:SetPoint("BOTTOMRIGHT", main, "BOTTOMRIGHT", -8, 8)
     -- loot columns / quest heights depend on width: rebuild on resize
     win.content.onResize = function()
+        if win.figures and win.figList then win.figures:Set(win.figList) end     -- (as many as there is room for)
         win.LayoutChips()
         UpdateContent(true)
     end
@@ -2526,7 +2464,7 @@ local missing
 local function MissingPage()
     if not missing then
         missing = JQ.Hub.Page("journal", "JaseQoLJournalMissing", "Dungeon Journal")
-        local t = Text(missing, 12, C_MUTED[1], C_MUTED[2], C_MUTED[3], "CENTER")
+        local t = UI.Text(missing, 12, MUTED[1], MUTED[2], MUTED[3], "CENTER")
         t:SetPoint("LEFT", 40, 0)
         t:SetPoint("RIGHT", -40, 0)
         t:SetWordWrap(true)
@@ -2635,10 +2573,6 @@ JQ.byKey[KEY].onLoad = function()
     state.openQuests = {}     -- expanded quests: per session only
     state.boss = nil
     state.wish, state.wishAdd = nil, nil
-
-    if EllesmereUI and EllesmereUI.RegisterSkin then
-        EllesmereUI.RegisterSkin("JaseTools Dungeon Journal", function(facade) S = facade end)
-    end
 
     local boot = CreateFrame("Frame")
     boot:RegisterEvent("PLAYER_LOGIN")

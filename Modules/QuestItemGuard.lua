@@ -179,8 +179,7 @@ local function Style(tag, btn)
             return
         end
     elseif not styled[btn] then
-        local font, size = GameFontNormalSmall and GameFontNormalSmall:GetFont()
-        tag:SetFont(font or STANDARD_TEXT_FONT, math.max(9, (size or 10) - 1), "OUTLINE")
+        JQ.UI.SetFont(tag, 9, "OUTLINE")
     end
     tag:ClearAllPoints()
     tag:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 2, 2)
@@ -195,11 +194,11 @@ local function Paint(btn)
         local parent = (type(ref) == "table" and ref.GetParent and ref:GetParent()) or rawget(btn, "_textOverlay") or btn
         -- created with a font (a text without one can't show anything: "Font
         -- not set"), then styled like the slot's own text before "QST" goes in
-        tag = parent:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        tag = JQ.UI.Text(parent, 9)
         tagOf[btn] = tag
         Style(tag, btn)
         styled[btn] = true
-        tag:SetTextColor(1, 0.82, 0)
+        tag:SetTextColor(JQ.UI.Accent())
         tag:SetText("QST")
     end
     if tag then
@@ -249,7 +248,7 @@ local function AddTooltip(tt, data)
     if not list then return end
     for _, e in ipairs(list) do
         local count = (e.have and e.total) and (" (" .. e.have .. "/" .. e.total .. ")") or ""
-        tt:AddLine("Needed for: " .. e.quest .. count, 1, 0.82, 0)
+        tt:AddLine("Needed for: " .. e.quest .. count, JQ.UI.Accent())
     end
     tt:Show()
 end
@@ -275,10 +274,10 @@ local function CheckSale(bag, slot)
     local link = info.hyperlink or ("item " .. tostring(info.itemID))
     local msg = ("Sold a quest item: %s, needed for %s. Buy it back from the Buyback tab if that was a mistake.")
         :format(link, list[1].quest)
-    JQ.Print("|cffff4040" .. msg .. "|r")
+    JQ.Print(JQ.UI.Color(JQ.UI.BAD, msg))
     if RaidNotice_AddMessage and RaidWarningFrame then
         RaidNotice_AddMessage(RaidWarningFrame, "Sold a quest item: " .. link,
-            ChatTypeInfo and ChatTypeInfo.RAID_WARNING or { r = 1, g = 0.3, b = 0.2 })
+            ChatTypeInfo and ChatTypeInfo.RAID_WARNING or { r = JQ.UI.BAD_RGB[1], g = JQ.UI.BAD_RGB[2], b = JQ.UI.BAD_RGB[3] })
     end
     if PlaySound and SOUNDKIT and SOUNDKIT.RAID_WARNING then PlaySound(SOUNDKIT.RAID_WARNING) end
 end

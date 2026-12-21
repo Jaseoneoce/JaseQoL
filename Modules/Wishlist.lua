@@ -31,8 +31,9 @@ JQ.AddModule({
 local W = JQ.Wishlist or {}
 JQ.Wishlist = W
 local UI = JQ.UI or {}
--- (the shared colours and money text; set here too in case UI.lua is an older one)
-UI.GOOD, UI.BAD, UI.WARN = UI.GOOD or "59d959", UI.BAD or "ff7070", UI.WARN or "ffb040"
+-- (the shared colours for coloured text; set here too so the lists still load without UI.lua)
+UI.GOOD, UI.BAD, UI.WARN = UI.GOOD or "9fd08a", UI.BAD or "ff8a65", UI.WARN or "ffb040"
+UI.MUTED_HEX, UI.INK_HEX, UI.ACCENT_HEX = UI.MUTED_HEX or "9a9484", UI.INK_HEX or "e8e3d5", UI.ACCENT_HEX or "ffb000"
 
 W.SLOTS = { "Head", "Neck", "Shoulder", "Back", "Chest", "Wrist", "Hands", "Waist", "Legs", "Feet",
     "Finger", "Trinket", "Weapon", "Off hand", "Ranged", "Other" }
@@ -234,30 +235,28 @@ end
 function W.CraftTip(tip, id)
     local c = W.CraftCost(id)
     if not c then return false end
-    local ar, ag, ab = 0.047, 0.824, 0.616
-    if JQ.UI and JQ.UI.Accent then ar, ag, ab = JQ.UI.Accent() end
+    local ar, ag, ab = UI.Accent()
     tip:AddLine(" ")
     tip:AddLine("Crafted: " .. c.prof, ar, ag, ab)
     for _, m in ipairs(c.mats) do
-        local r, g, b = 1, 1, 1
-        if JQ.UI and JQ.UI.QualityColor then r, g, b = JQ.UI.QualityColor(m.q) end
+        local r, g, b = UI.QualityColor(m.q)
         local left = ("%dx %s"):format(m.n, m.name)
         local right
         if m.need == 0 then
             right = "|cff" .. UI.GOOD .. "have it|r"
         else
-            right = m.cost and (Coins(m.cost) .. (m.short and " |cff" .. UI.WARN .. "(few listed)|r" or "")) or "|cff9e9ea8no price|r"
-            if m.have > 0 then right = ("|cff9e9ea8have %d|r  "):format(m.have) .. right end
+            right = m.cost and (Coins(m.cost) .. (m.short and " |cff" .. UI.WARN .. "(few listed)|r" or "")) or "|cff" .. UI.MUTED_HEX .. "no price|r"
+            if m.have > 0 then right = ("|cff" .. UI.MUTED_HEX .. "have %d|r  "):format(m.have) .. right end
         end
-        tip:AddDoubleLine(left, right, r, g, b, 1, 1, 1)
+        tip:AddDoubleLine(left, right, r, g, b, UI.RGB(UI.INK))
     end
     if c.priced then
-        tip:AddDoubleLine("Materials to buy", Coins(c.total) .. (c.unpriced > 0 and (" |cff9e9ea8+ %d with no price|r"):format(c.unpriced) or ""),
-            1, 0.82, 0.2, 1, 1, 1)
+        tip:AddDoubleLine("Materials to buy", Coins(c.total) .. (c.unpriced > 0 and (" |cff" .. UI.MUTED_HEX .. "+ %d with no price|r"):format(c.unpriced) or ""),
+            ar, ag, ab, UI.RGB(UI.INK))
     elseif c.unpriced > 0 then
-        tip:AddLine("No auction prices yet: they come from an Auctionator or Mastercraft scan.", 0.62, 0.62, 0.66, true)
+        tip:AddLine("No auction prices yet: they come from an Auctionator or Mastercraft scan.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
     else
-        tip:AddLine("You hold every material.", 0.35, 0.85, 0.35)
+        tip:AddLine("You hold every material.", UI.RGB(UI.GOOD_RGB))
     end
     return true
 end
@@ -398,7 +397,7 @@ end
 
 local function Link(e)
     local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[e.q or 1]
-    local hex = c and c.hex or "|cffffffff"
+    local hex = c and c.hex or ("|cff" .. UI.INK_HEX)
     return hex .. "[" .. tostring(e.name or ("item " .. tostring(e.id))) .. "]|r"
 end
 
@@ -476,7 +475,7 @@ end
 -- entry.tier holds it (entry.bis is kept true for BiS: older lists only have that).
 W.TIERS = { "BiS", "Great", "Good", "Option" }
 local TIER_LABEL = { BiS = "BIS", Great = "Great", Good = "Good", Option = "Option" }
-local TIER_HEX = { BiS = "|cff" .. UI.GOOD, Great = "|cff4da6ff", Good = "|cff" .. UI.WARN, Option = "|cff9e9ea8" }
+local TIER_HEX = { BiS = "|cff" .. UI.GOOD, Great = "|cff" .. UI.ACCENT_HEX, Good = "|cff" .. UI.INK_HEX, Option = "|cff" .. UI.MUTED_HEX }
 local TIER_ORDER = { BiS = 1, Great = 2, Good = 3, Option = 4 }
 
 function W.Tier(e)
@@ -1218,31 +1217,20 @@ local function NewToast()
     local t = CreateFrame("Button", nil, UIParent)
     t:SetSize(TOAST_W, TOAST_H)
     t:SetFrameStrata("HIGH")
-    t.bg = t:CreateTexture(nil, "BACKGROUND")
-    t.bg:SetAllPoints()
-    t.bg:SetColorTexture(0.045, 0.045, 0.05, 0.94)
+    t.bg = UI.Surface(t, 0.94)     -- it floats on the game world
     t.edge = t:CreateTexture(nil, "BORDER")       -- the coloured strip down the left: green = roll Need
     t.edge:SetPoint("TOPLEFT"); t.edge:SetPoint("BOTTOMLEFT"); t.edge:SetWidth(3)
     t.icon = t:CreateTexture(nil, "ARTWORK")
     t.icon:SetSize(40, 40)
     t.icon:SetPoint("LEFT", 12, 0)
     t.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    local function text(size)
-        local fs = t:CreateFontString(nil, "OVERLAY")
-        fs:SetFont(STANDARD_TEXT_FONT, size, "")
-        fs:SetShadowOffset(1, -1)
-        fs:SetJustifyH("LEFT")
-        fs:SetWordWrap(false)
-        return fs
-    end
-    t.title = text(10)
+    t.title = UI.Text(t, 10, UI.Accent())
     t.title:SetPoint("TOPLEFT", t.icon, "TOPRIGHT", 10, 1)
     t.title:SetPoint("RIGHT", -10, 0)
-    t.title:SetTextColor(1, 0.82, 0.2)
-    t.name = text(13)
+    t.name = UI.Text(t, 13)
     t.name:SetPoint("TOPLEFT", t.title, "BOTTOMLEFT", 0, -2)
     t.name:SetPoint("RIGHT", -10, 0)
-    t.line = text(11)
+    t.line = UI.Text(t, 11)
     t.line:SetPoint("BOTTOMLEFT", t.icon, "BOTTOMRIGHT", 10, -1)
     t.line:SetPoint("RIGHT", -10, 0)
     t:SetScript("OnClick", function(self) HideToast(self) end)
@@ -1261,7 +1249,7 @@ end
 local IconFn = (C_Item and C_Item.GetItemIconByID) or GetItemIcon
 -- entry = the wishlist pick; what = "your BIS for Head, Holy"; verdict = the coloured advice
 function W.Toast(entry, what, verdict, need, title)
-    if not (CreateFrame and UIParent) then return end
+    if not (CreateFrame and UIParent and UI.Text) then return end
     local t
     for _, c in ipairs(toasts) do
         if not c:IsShown() then t = c; break end
@@ -1275,14 +1263,13 @@ function W.Toast(entry, what, verdict, need, title)
             HideToast(t)
         end
     end
-    local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[entry.q or 1]
     t.title:SetText(title or "WISHLIST DROP")
-    if need then t.title:SetTextColor(0.35, 0.85, 0.35) else t.title:SetTextColor(1, 0.82, 0.2) end
+    if need then t.title:SetTextColor(UI.RGB(UI.GOOD_RGB)) else t.title:SetTextColor(UI.Accent()) end
     t.name:SetText(tostring(entry.name or ("item " .. tostring(entry.id))))
-    t.name:SetTextColor(c and c.r or 1, c and c.g or 1, c and c.b or 1)
+    t.name:SetTextColor(UI.QualityColor(entry.q))
     t.line:SetText(what:gsub("^%l", string.upper) .. ": " .. verdict)
-    t.line:SetTextColor(0.9, 0.9, 0.92)
-    if need then t.edge:SetColorTexture(0.35, 0.85, 0.35, 1) else t.edge:SetColorTexture(0.5, 0.5, 0.55, 1) end
+    t.line:SetTextColor(UI.RGB(UI.INK))
+    if need then t.edge:SetColorTexture(UI.RGB(UI.GOOD_RGB, 1)) else t.edge:SetColorTexture(UI.RGB(UI.MUTED, 1)) end
     local ok, icon = pcall(IconFn or function() end, entry.id)
     t.icon:SetTexture((ok and icon) or 134400)
     t.left = TOAST_TIME
@@ -1321,7 +1308,7 @@ local function SpecVerdict(id, spec, many)
         or ("pick #%d of %d for %s"):format(rank, count, slot)
     if have then
         what = pick
-        verdict = "|cff9e9ea8you already have it|r"
+        verdict = "|cff" .. UI.MUTED_HEX .. "you already have it|r"
     elseif better then
         what = pick
         local bt = W.Tier(better)
@@ -1335,7 +1322,7 @@ local function SpecVerdict(id, spec, many)
         verdict = "|cff" .. UI.GOOD .. "roll NEED|r"
     else
         what = pick
-        verdict = "|cff" .. UI.GOOD .. "roll NEED|r |cff9e9ea8(nothing higher on your list yet)|r"
+        verdict = "|cff" .. UI.GOOD .. "roll NEED|r |cff" .. UI.MUTED_HEX .. "(nothing higher on your list yet)|r"
     end
     return { spec = spec, e = e, what = what, verdict = verdict, need = not have and not better,
         short = (have and "YOU HAVE IT") or (better and "NO NEED") or "ROLL NEED",
@@ -1521,8 +1508,8 @@ local function UpdateSheet()
             end
             local fs = marks[slotID]
             if text ~= "" and not fs then
-                fs = btn:CreateFontString(nil, "OVERLAY")
-                fs:SetFont(STANDARD_TEXT_FONT, 11, "OUTLINE")
+                fs = UI.Text(btn, 11)
+                UI.SetFont(fs, 11, "OUTLINE")
                 fs:SetPoint("TOPLEFT", 2, -2)
                 marks[slotID] = fs
             end
@@ -1686,11 +1673,7 @@ local function TrackLine(panel, i)
     if line then return line end
     line = CreateFrame("Button", nil, panel)
     line:SetHeight(14)
-    line.text = line:CreateFontString(nil, "OVERLAY")
-    line.text:SetFont(STANDARD_TEXT_FONT, 11, "")
-    line.text:SetShadowOffset(1, -1)
-    line.text:SetJustifyH("LEFT")
-    line.text:SetWordWrap(false)
+    line.text = UI.Text(line, 11)
     line.text:SetAllPoints()
     line:SetScript("OnEnter", function(self)
         -- (one line a boss: the boss under the mouse opens)
@@ -1698,15 +1681,15 @@ local function TrackLine(panel, i)
         if self.more then
             -- a "+ 3 more" line: what it stands for
             GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-            GameTooltip:SetText(self.moreTitle or "Also still to get here", 1, 1, 1)
-            for _, text in ipairs(self.more) do GameTooltip:AddLine(text, 0.9, 0.9, 0.92) end
+            GameTooltip:SetText(self.moreTitle or "Also still to get here", UI.RGB(UI.INK))
+            for _, text in ipairs(self.more) do GameTooltip:AddLine(text, UI.RGB(UI.INK)) end
             GameTooltip:Show()
             return
         end
         if not self.itemID then return end
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         GameTooltip:SetItemByID(self.itemID)
-        if self.forSpec then GameTooltip:AddLine(("On your %s wishlist"):format(self.forSpec), 0.62, 0.62, 0.66) end
+        if self.forSpec then GameTooltip:AddLine(("On your %s wishlist"):format(self.forSpec), UI.RGB(UI.MUTED)) end
         GameTooltip:Show()
     end)
     line:SetScript("OnLeave", function(self)
@@ -1758,8 +1741,8 @@ local function UpdateTrackPanel()
             local f = portrait[b.name]
             if f then
                 if not f.jqWish then
-                    f.jqWish = f:CreateFontString(nil, "OVERLAY")
-                    f.jqWish:SetFont(STANDARD_TEXT_FONT, 12, "OUTLINE")
+                    f.jqWish = UI.Text(f, 12)
+                    UI.SetFont(f.jqWish, 12, "OUTLINE")
                     f.jqWish:SetPoint("BOTTOMRIGHT", 2, -2)
                 end
                 f.jqWish:SetText((bis and "|cff" .. UI.GOOD or "|cff" .. UI.WARN) .. #need .. "|r")
@@ -1780,21 +1763,15 @@ local function UpdateTrackPanel()
     local p = trackPanel
     if not p or p:GetParent() ~= t then
         p = CreateFrame("Frame", nil, t)
-        p.bg = p:CreateTexture(nil, "BACKGROUND")
-        p.bg:SetAllPoints()
-        p.bg:SetColorTexture(0.07, 0.065, 0.06, 0.88)
-        p.head = p:CreateFontString(nil, "OVERLAY")
-        p.head:SetFont(STANDARD_TEXT_FONT, 10, "")
+        p.bg = UI.Surface(p, 0.88)     -- it floats on the game world, under the dungeon tracker
+        p.head = UI.Text(p, 10, UI.Accent())
         p.head:SetPoint("TOPLEFT", 8, -6)
-        p.head:SetTextColor(1, 0.82, 0.2)
         -- the heading is a button: one line a boss, or every pick
         p.headBtn = CreateFrame("Button", nil, p)
         p.headBtn:SetPoint("TOPLEFT", 4, -2)
         p.headBtn:SetPoint("TOPRIGHT", -4, -2)
         p.headBtn:SetHeight(16)
-        local hl = p.headBtn:CreateTexture(nil, "HIGHLIGHT")
-        hl:SetAllPoints()
-        hl:SetColorTexture(1, 1, 1, 0.08)
+        UI.Hover(p.headBtn)
         p.headBtn:SetScript("OnClick", function()
             local db = JaseQoLDB and JaseQoLDB.wishlist
             if not db then return end
@@ -1804,10 +1781,10 @@ local function UpdateTrackPanel()
         end)
         p.headBtn:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-            GameTooltip:SetText("Wishlist picks in this dungeon", 1, 1, 1)
+            GameTooltip:SetText("Wishlist picks in this dungeon", UI.RGB(UI.INK))
             GameTooltip:AddLine(TrackCompact()
                 and "One line a boss: point at a boss to see his picks. The boss you target stays open.\nClick: list every pick again."
-                or "Click: one line a boss, so every boss still alive fits. Point at a boss to see his picks.", 0.85, 0.85, 0.88, true)
+                or "Click: one line a boss, so every boss still alive fits. Point at a boss to see his picks.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
             GameTooltip:Show()
         end)
         p.headBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1828,8 +1805,8 @@ local function UpdateTrackPanel()
     p:ClearAllPoints()
     p:SetPoint("TOPLEFT", t, "BOTTOMLEFT", 0, -3)
     p:SetPoint("TOPRIGHT", t, "BOTTOMRIGHT", 0, -3)
-    p.head:SetText("WISHLIST" .. (#W.Specs() > 1 and ("  |cff9e9ea8" .. W.Spec() .. "|r") or "")
-        .. (compact and "  |cff9e9ea8one line a boss|r" or ""))
+    p.head:SetText("WISHLIST" .. (#W.Specs() > 1 and ("  |cff" .. UI.MUTED_HEX .. W.Spec() .. "|r") or "")
+        .. (compact and "  |cff" .. UI.MUTED_HEX .. "one line a boss|r" or ""))
     local n, y = 0, 20
     -- boss = the boss the line belongs to (one line a boss: the mouse on it keeps him open)
     local function put(text, indent, itemID, forSpec, more, boss, moreTitle)
@@ -1847,11 +1824,11 @@ local function UpdateTrackPanel()
     local function itemText(it)
         local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[it.q or 1]
         -- another spec's pick: its spec in front, short ("Prot"), where it can't be cut off
-        return it.tag .. (it.spec and (" |cff9e9ea8" .. it.spec:sub(1, 4) .. "|r") or "") .. " "
-            .. ((c and c.hex) or "|cffffffff") .. tostring(it.name) .. "|r"
+        return it.tag .. (it.spec and (" |cff" .. UI.MUTED_HEX .. it.spec:sub(1, 4) .. "|r") or "") .. " "
+            .. ((c and (it.q or 1) ~= 1 and c.hex) or ("|cff" .. UI.INK_HEX)) .. tostring(it.name) .. "|r"
     end
     if #rows == 0 then
-        put("|cff9e9ea8Nothing you still need here|r", 0)
+        put("|cff" .. UI.MUTED_HEX .. "Nothing you still need here|r", 0)
     end
     -- The boss you have targeted comes first, with every pick of his: the
     -- list is cut short below, and must not cut the boss you are on.
@@ -1874,20 +1851,20 @@ local function UpdateTrackPanel()
         if not compact and i > TRACK_BOSSES then
             local more, rest = #rows - TRACK_BOSSES, {}
             for k = i, #rows do
-                rest[#rest + 1] = ("%s  |cff9e9ea8%d pick%s|r"):format(rows[k].name, #rows[k].items, #rows[k].items == 1 and "" or "s")
+                rest[#rest + 1] = ("%s  |cff" .. UI.MUTED_HEX .. "%d pick%s|r"):format(rows[k].name, #rows[k].items, #rows[k].items == 1 and "" or "s")
             end
-            put(("|cff9e9ea8+ %d more boss%s with picks|r"):format(more, more == 1 and "" or "es"), 0, nil, nil, rest)
+            put(("|cff" .. UI.MUTED_HEX .. "+ %d more boss%s with picks|r"):format(more, more == 1 and "" or "es"), 0, nil, nil, rest)
             break
         end
         local whole = not compact or r == here or (open ~= nil and r.name == open)
         if whole then
-            put("|cffffffff" .. r.name .. "|r" .. (r == here and "  |cff" .. UI.GOOD .. "your target|r" or ""), 0, nil, nil, nil,
+            put("|cff" .. UI.INK_HEX .. r.name .. "|r" .. (r == here and "  |cff" .. UI.GOOD .. "your target|r" or ""), 0, nil, nil, nil,
                 inline and r.name or nil)
             for k, it in ipairs(r.items) do
                 if k > TRACK_ITEMS and r ~= here and not compact then
                     local rest = {}
                     for m = k, #r.items do rest[#rest + 1] = itemText(r.items[m]) end
-                    put(("|cff9e9ea8+ %d more|r"):format(#rest), 10, nil, nil, rest)
+                    put(("|cff" .. UI.MUTED_HEX .. "+ %d more|r"):format(#rest), 10, nil, nil, rest)
                     break
                 end
                 put(itemText(it), 10, it.id, it.spec, nil, inline and r.name or nil)
@@ -1903,7 +1880,7 @@ local function UpdateTrackPanel()
                 rest = {}
                 for _, it in ipairs(r.items) do rest[#rest + 1] = itemText(it) end
             end
-            put(("|cffffffff%s|r  %s%d pick%s|r"):format(r.name, bis and "|cff" .. UI.GOOD or "|cff" .. UI.WARN, #r.items, #r.items == 1 and "" or "s"),
+            put(("|cff" .. UI.INK_HEX .. "%s|r  %s%d pick%s|r"):format(r.name, bis and "|cff" .. UI.GOOD or "|cff" .. UI.WARN, #r.items, #r.items == 1 and "" or "s"),
                 0, nil, nil, rest, inline and r.name or nil, r.name)
             y = y + 1
         end

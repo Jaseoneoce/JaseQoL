@@ -490,12 +490,21 @@ end
 --                 listings running out too
 --   guess         nothing to see either way: price history alone
 --   none sold     measured, and nothing sold between scans
+-- (the colour is a name in the shared palette, read when it is used)
+local function Hex(k, fallback)
+    local U = JQ.UI
+    return (U and U[k]) or fallback
+end
+local function Good(s) return "|cff" .. Hex("GOOD", "9fd08a") .. s .. "|r" end
+local function Bad(s) return "|cff" .. Hex("BAD", "ff8a65") .. s .. "|r" end
+local function Warn(s) return "|cff" .. Hex("WARN", "ffb040") .. s .. "|r" end
+local function Muted(s) return "|cff" .. Hex("MUTED_HEX", "9a9484") .. s .. "|r" end
 local CONF = {
-    proven = { "proven", 4, "59d959" },
-    measured = { "measured selling", 3, "4fc3f7" },
-    seen = { "seen leaving", 2, "ffb040" },
-    guess = { "guess", 1, "9e9ea8" },
-    none = { "none sold", 0, "ff7070" },
+    proven = { "proven", 4, "GOOD", "9fd08a" },
+    measured = { "measured selling", 3, "INK_HEX", "e8e3d5" },
+    seen = { "seen leaving", 2, "WARN", "ffb040" },
+    guess = { "guess", 1, "MUTED_HEX", "9a9484" },
+    none = { "none sold", 0, "BAD", "ff8a65" },
 }
 function M.Confidence(id, ev)
     local key = "guess"
@@ -507,7 +516,7 @@ function M.Confidence(id, ev)
         elseif (t.sellDay or 0) > 0 then key = "seen" end
     end
     local c = CONF[key]
-    return key, c[1], c[2], c[3]
+    return key, c[1], c[2], Hex(c[3], c[4])
 end
 -- The same as a short coloured tag for a row.
 function M.ConfidenceTag(id, ev)
@@ -917,9 +926,9 @@ function M.Explain(ev)
         if it.soldN > 0 then L[#L + 1] = { "Average sale", M_(it.rev / it.soldN) .. " each" } end
         if it.profitU > 0 then L[#L + 1] = { "Profit made so far", M_(it.profit) } end
         if it.depLost > 0 then L[#L + 1] = { "Deposits lost", M_(it.depLost) } end
-        if fails > 0 and it.soldN == 0 then L[#L + 1] = { "|cffff7070It has never sold yet.|r" } end
+        if fails > 0 and it.soldN == 0 then L[#L + 1] = { Bad("It has never sold yet.") } end
     else
-        L[#L + 1] = { "|cff9e9ea8You haven't sold this yet: the numbers are estimates from similar items and the market.|r" }
+        L[#L + 1] = { Muted("You haven't sold this yet: the numbers are estimates from similar items and the market.") }
         if ev.seenDays or ev.sellDay then
             L[#L + 1] = { "On the auction house", ("seen on %d scanned days, %s"):format(ev.seenDays or 0,
                 (M.DemandText and M.DemandText(ev.id)) or "no sales data yet") }
@@ -933,7 +942,7 @@ function M.Explain(ev)
         -- (prices are never set under the lowest listing, so anything at or a hair under it reads "at the lowest")
         L[#L + 1] = { "Price to post at", ("%s each  (%s)"):format(M_(ev.price), BUCKETS[math.max(3, Bucket(ev.ratio or 1))].label) }
         if ev.judged then
-            L[#L + 1] = { ("|cffffb040The lowest listing is far above its usual price, so the profit here is worked out at the usual %s each.|r"):format(M_(ev.judged)) }
+            L[#L + 1] = { (Warn("The lowest listing is far above its usual price, so the profit here is worked out at the usual %s each.")):format(M_(ev.judged)) }
         end
         L[#L + 1] = { ("Chance it sells in %dh"):format(ev.dur or 48), ("%d%%  (%d-%d%%)"):format(ev.p * 100, ev.pLow * 100, ev.pHigh * 100) }
         L[#L + 1] = { "Expected time to sell", M.Hours(ev.hours) }
@@ -941,7 +950,7 @@ function M.Explain(ev)
         if ev.cost then L[#L + 1] = { "Costs to make", M_(ev.cost) .. " each" } end
         if ev.dep then
             local from = { game = "from the auction house", yours = "from deposits you paid", type = "from similar items you posted",
-                           guess = "|cffffb040deposit estimated|r" }
+                           guess = Warn("deposit estimated") }
             L[#L + 1] = { ("Deposit for %dh"):format(ev.dur or 48), ("%s each  (%s)"):format(M_(ev.dep), from[ev.depFrom] or from.guess) }
         end
         if ev.depLoss and ev.depLoss >= 1 then L[#L + 1] = { "Deposits lost on relists", M_(ev.depLoss) .. " per sale" } end
@@ -952,19 +961,19 @@ function M.Explain(ev)
         if ev.roiDay then L[#L + 1] = { "Return on gold tied up", ("%.0f%% a day"):format(ev.roiDay * 100) } end
     end
     local f = ev.flags or {}
-    if f.stale then L[#L + 1] = { "|cffffb040Prices are over 3 days old: run a full scan at the auction house.|r" } end
-    if f.noCost then L[#L + 1] = { "|cffffb040Some materials have no price, so the cost isn't known.|r" } end
-    if f.flooded then L[#L + 1] = { "|cffffb040More are listed than usual right now.|r" } end
-    if f.falling then L[#L + 1] = { ("|cffffb040Price has slipped %d%% this week.|r"):format((1 - (ev.shape.trend or 1)) * 100) } end
-    if f.rising then L[#L + 1] = { "|cff59d959Price is rising.|r" } end
-    if ev.shape and ev.shape.cv and ev.shape.cv > 0.25 then L[#L + 1] = { "|cffffb040The price jumps about a lot.|r" } end
+    if f.stale then L[#L + 1] = { Warn("Prices are over 3 days old: run a full scan at the auction house.") } end
+    if f.noCost then L[#L + 1] = { Warn("Some materials have no price, so the cost isn't known.") } end
+    if f.flooded then L[#L + 1] = { Warn("More are listed than usual right now.") } end
+    if f.falling then L[#L + 1] = { (Warn("Price has slipped %d%% this week.")):format((1 - (ev.shape.trend or 1)) * 100) } end
+    if f.rising then L[#L + 1] = { Good("Price is rising.") } end
+    if ev.shape and ev.shape.cv and ev.shape.cv > 0.25 then L[#L + 1] = { Warn("The price jumps about a lot.") } end
     if ev.bias and math.abs(ev.bias) > 0.05 then
-        L[#L + 1] = { ("|cff9e9ea8Adjusted %s%d%% from how past forecasts for this type turned out.|r"):format(ev.bias > 0 and "+" or "", ev.bias * 100) }
+        L[#L + 1] = { (Muted("Adjusted %s%d%% from how past forecasts for this type turned out.")):format(ev.bias > 0 and "+" or "", ev.bias * 100) }
     end
     if ev.ramped then
-        L[#L + 1] = { ("|cff9e9ea8Holding at %d up: the market may take more, but you haven't had that many up at once yet. It goes up as they keep selling.|r"):format(ev.target) }
+        L[#L + 1] = { (Muted("Holding at %d up: the market may take more, but you haven't had that many up at once yet. It goes up as they keep selling.")):format(ev.target) }
     end
-    for _, w in ipairs(ev.why or {}) do L[#L + 1] = { "|cff9e9ea8" .. w .. "|r" } end
+    for _, w in ipairs(ev.why or {}) do L[#L + 1] = { Muted(w) } end
     return L
 end
 
@@ -992,23 +1001,25 @@ local function TipLines(tt, data)
     local it = st.items[id]
     local crafted = JaseQoLDB.recipeIndex and JaseQoLDB.recipeIndex[id]
     if not it and not crafted then return end
-    local hex = JQ.UI and JQ.UI.AccentHex and JQ.UI.AccentHex() or "0cd29f"
+    local U = JQ.UI or {}
+    local ink, good, bad = U.INK or { 0.910, 0.890, 0.835 }, U.GOOD_RGB or { 0.624, 0.816, 0.541 }, U.BAD_RGB or { 1, 0.541, 0.396 }
+    local hex = JQ.UI and JQ.UI.AccentHex and JQ.UI.AccentHex() or "ffb000"
     tt:AddLine(" ")
     if it and (it.soldN + it.expN + it.canN + it.live) > 0 then
         local fails = it.expN + it.canN
         local med = Median(it.hours)
         tt:AddDoubleLine(("|cff%sSales|r"):format(hex),
-            ("%d of %d sold%s"):format(it.soldN, it.soldN + fails, med and ("  ~" .. M.Hours(med)) or ""), 1, 1, 1, 1, 1, 1)
+            ("%d of %d sold%s"):format(it.soldN, it.soldN + fails, med and ("  ~" .. M.Hours(med)) or ""), ink[1], ink[2], ink[3], ink[1], ink[2], ink[3])
         if it.soldN > 0 then
             local extra = it.profitU > 0 and ("  (profit %s each)"):format(M.Money(it.profit / it.profitU)) or ""
-            tt:AddDoubleLine("|cff9e9ea8Average sale|r", M.Money(it.rev / it.soldN) .. extra, 1, 1, 1, 1, 1, 1)
+            tt:AddDoubleLine(Muted("Average sale"), M.Money(it.rev / it.soldN) .. extra, ink[1], ink[2], ink[3], ink[1], ink[2], ink[3])
         end
-        if it.live > 0 then tt:AddDoubleLine("|cff9e9ea8Up now|r", it.live, 1, 1, 1, 1, 1, 1) end
+        if it.live > 0 then tt:AddDoubleLine(Muted("Up now"), it.live, ink[1], ink[2], ink[3], ink[1], ink[2], ink[3]) end
     end
     local ok, ev = pcall(M.Evaluate, id)
     if ok and ev and not ev.noPrice and ev.price then
         tt:AddDoubleLine(("|cff%sAdvisor|r"):format(hex),
-            ("%s a day, post at %s"):format(M.Money(ev.gpd), M.Money(ev.price)), 1, 1, 1, ev.gpd > 0 and 0.35 or 1, ev.gpd > 0 and 0.85 or 0.44, ev.gpd > 0 and 0.35 or 0.44)
+            ("%s a day, post at %s"):format(M.Money(ev.gpd), M.Money(ev.price)), ink[1], ink[2], ink[3], unpack(ev.gpd > 0 and good or bad))
     end
     tt:Show()
 end

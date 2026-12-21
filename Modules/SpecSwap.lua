@@ -33,6 +33,8 @@
 -------------------------------------------------------------------------------
 local _, JQ = ...
 local UI = JQ.UI
+local IR, IG, IB = UI.RGB(UI.INK)
+local MR, MG, MB = UI.RGB(UI.MUTED)
 local KEY = "specSwap"
 
 JQ.AddModule({
@@ -262,9 +264,9 @@ end
 -------------------------------------------------------------------------------
 local function PickTip(self)
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    GameTooltip:SetText(self.tipTitle, 1, 1, 1)
-    GameTooltip:AddLine("Click to pick from a list. \"none\" leaves it alone when you switch.", 0.62, 0.62, 0.66, true)
-    if self.tipMore then GameTooltip:AddLine(self.tipMore, 0.62, 0.62, 0.66, true) end
+    GameTooltip:SetText(self.tipTitle, IR, IG, IB)
+    GameTooltip:AddLine("Click to pick from a list. \"none\" leaves it alone when you switch.", MR, MG, MB, true)
+    if self.tipMore then GameTooltip:AddLine(self.tipMore, MR, MG, MB, true) end
     GameTooltip:Show()
 end
 
@@ -277,8 +279,7 @@ local function OpenPick(anchor, options, current, onPick)
         pickMenu:SetFrameStrata("DIALOG")
         pickMenu:SetClampedToScreen(true)
         pickMenu:EnableMouse(true)
-        UI.Fill(pickMenu, 0.06, 0.06, 0.07, 0.98)
-        UI.Border(pickMenu)
+        UI.Surface(pickMenu, 0.98)
         pickMenu.rows = {}
         pickMenu:Hide()
         tinsert(UISpecialFrames, "JaseQoLSpecPick")
@@ -323,14 +324,14 @@ end
 local function MakePick(parent, group, field, label, list)
     local row = CreateFrame("Frame", nil, parent)
     row:SetHeight(ROW_H)
-    row.label = UI.Text(row, 10, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "LEFT")
+    row.label = UI.Text(row, 10, MR, MG, MB, "LEFT")
     row.label:SetPoint("LEFT", 2, 0)
     row.label:SetWidth(64)
     row.label:SetText(label)
     row.btn = UI.Button(row, "", 10, ROW_H - 2)
     row.btn:SetPoint("LEFT", 68, 0)
     row.btn:SetPoint("RIGHT", 0, 0)
-    row.btn.arrow = UI.Text(row.btn, 10, 0.7, 0.7, 0.72, "RIGHT")
+    row.btn.arrow = UI.Text(row.btn, 10, MR, MG, MB, "RIGHT")
     row.btn.arrow:SetPoint("RIGHT", -6, 0)
     row.btn.arrow:SetText("v")
     row.btn.text:SetPoint("RIGHT", row.btn.arrow, "LEFT", -4, 0)
@@ -363,8 +364,7 @@ local function Build()
         d.pos = { p, rp, x, y }
     end)
     if d.pos then win:SetPoint(d.pos[1], UIParent, d.pos[2], d.pos[3], d.pos[4]) else win:SetPoint("TOPLEFT", UIParent, "LEFT", 16, 30) end   -- (left edge, under the J button)
-    UI.Fill(win, 0.045, 0.045, 0.05, 0.94)
-    UI.Border(win)
+    UI.Surface(win, 0.94)
 
     win.title = UI.Text(win, 12)
     win.title:SetPoint("TOPLEFT", PAD, -6)
@@ -383,7 +383,7 @@ local function Build()
     end)
     win:SetScript("OnHide", function() if pickMenu then pickMenu:Hide() end end)
 
-    win.note = UI.Text(win, 10, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "LEFT")
+    win.note = UI.Text(win, 10, MR, MG, MB, "LEFT")
     win.note:SetWidth(W - 2 * PAD)
     win.note:SetWordWrap(true)   -- (the notes are longer than the panel is wide)
 
@@ -398,7 +398,7 @@ local function Build()
         b.text:SetPoint("TOPLEFT", BTN_H, -6)
         b.text:SetPoint("TOPRIGHT", -6, -6)
         b.text:SetJustifyH("LEFT")
-        b.sub = UI.Text(b, 10, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "LEFT")
+        b.sub = UI.Text(b, 10, MR, MG, MB, "LEFT")
         b.sub:SetPoint("BOTTOMLEFT", BTN_H, 6)
         b.sub:SetPoint("BOTTOMRIGHT", -6, 6)
         if b.sub.SetWordWrap then b.sub:SetWordWrap(false) end
@@ -406,13 +406,13 @@ local function Build()
         b:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             local name, points = GroupInfo(g)
-            GameTooltip:SetText(name .. (points and ("  " .. points) or ""), 1, 1, 1)
+            GameTooltip:SetText(name .. (points and ("  " .. points) or ""), IR, IG, IB)
             local cfg = Char()[g]
-            GameTooltip:AddDoubleLine("Gear set", cfg.set or "none", 0.62, 0.62, 0.66, 1, 1, 1)
-            GameTooltip:AddDoubleLine("EllesmereUI profile", cfg.profile or "none", 0.62, 0.62, 0.66, 1, 1, 1)
-            GameTooltip:AddDoubleLine("Group role", ROLE_LABEL[cfg.role] or "none", 0.62, 0.62, 0.66, 1, 1, 1)
+            GameTooltip:AddDoubleLine("Gear set", cfg.set or "none", MR, MG, MB, IR, IG, IB)
+            GameTooltip:AddDoubleLine("EllesmereUI profile", cfg.profile or "none", MR, MG, MB, IR, IG, IB)
+            GameTooltip:AddDoubleLine("Group role", ROLE_LABEL[cfg.role] or "none", MR, MG, MB, IR, IG, IB)
             GameTooltip:AddLine(ActiveGroup() == g and "Click to put its gear set, profile and role back on."
-                or "Click to switch to this spec, with its gear set, profile and role.", 0.62, 0.62, 0.66, true)
+                or "Click to switch to this spec, with its gear set, profile and role.", MR, MG, MB, true)
             GameTooltip:Show()
         end)
         b:SetScript("OnLeave", UI.HideTip)
@@ -444,7 +444,8 @@ function Refresh()
             b:SetPoint("TOPLEFT", PAD, y)
             y = y - BTN_H - 4
             b:SetOn(g == active)
-            b.text:SetText(name .. (g == active and "  |cff" .. UI.MUTED_HEX .. "active|r" or ""))
+            b.text:SetText(name .. (g == active and "  active" or ""))
+            UI.InvertText(b.sub, g == active, MR, MG, MB)   -- (the active spec is the inverted block)
             local set = cfg.set and FindSet(cfg.set)
             -- (the talent points are in the tooltip: the line is short on room)
             local parts = {}

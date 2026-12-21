@@ -89,13 +89,36 @@ local function LogText()
     return table.concat(out, "\n")
 end
 
+-- The figures across the top of the page, from the log as it stands: how many
+-- errors, how many times they happened in all, when the last one was, and how
+-- many were actions the game blocked.
+local function Figures()
+    local log = JaseQoLDB and type(JaseQoLDB.errors) == "table" and JaseQoLDB.errors or {}
+    local times, last, blocked = 0, 0, 0
+    for _, e in ipairs(log) do
+        if type(e) == "table" then
+            times = times + (tonumber(e.count) or 1)
+            local t = tonumber(e.last) or tonumber(e.first) or 0
+            if t > last then last = t end
+            if e.where == "blocked action" then blocked = blocked + 1 end
+        end
+    end
+    local out = { { UI.Color(#log > 0 and UI.BAD or UI.GOOD, #log), #log == 1 and "error logged" or "errors logged" } }
+    if #log > 0 then
+        out[#out + 1] = { tostring(times), times == 1 and "time in all" or "times in all" }
+        if last > 0 then out[#out + 1] = { When(last), "the last one" } end
+        if blocked > 0 then out[#out + 1] = { tostring(blocked), blocked == 1 and "blocked action" or "blocked actions" } end
+    end
+    return out
+end
+
 local function Build()
     win = JQ.Hub.Page("errors", "JaseQoLErrors", "Errors")
-    local hint = UI.Text(win, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
+    local hint = UI.Text(win, 11, UI.RGB(UI.MUTED))
     hint:SetPoint("TOPLEFT", 12, -32)
     hint:SetText("Press Ctrl+C to copy it. If nothing is selected, press Select all first.")
 
-    win.clear = UI.Button(win, "Clear", 80, 22)
+    win.clear = UI.Button(win, "Clear", 90, 22)
     win.clear:SetPoint("TOPRIGHT", -12, -28)
     win.clear:SetScript("OnClick", function()
         JaseQoLDB.errors = {}
@@ -110,26 +133,59 @@ local function Build()
         win.edit:HighlightText()
     end)
 
-    local panel = UI.Panel(win)
-    panel:SetPoint("TOPLEFT", 10, -56)
+    -- the log's figures, large, across the top
+    win.figures = UI.Figures(win, 12, -58, 4, 180)
+
+    -- the log itself: a heading with a rule beneath, then the text
+    local head = UI.Heading(win, "The log, newest first", 13)
+    head:SetPoint("TOPLEFT", 12, -106)
+    local panel = CreateFrame("Frame", nil, win)
+    panel:SetPoint("TOPLEFT", 10, -124)
     panel:SetPoint("BOTTOMRIGHT", -10, 10)
-    local scroll = CreateFrame("ScrollFrame", nil, panel, "UIPanelScrollFrameTemplate")
+    local rule = UI.Rule(panel, "TOP")
+    rule:SetColorTexture(UI.RGB(UI.MUTED, 0.8))
+    -- (a plain scroll frame: the mouse wheel moves it, and a thin thumb shows where you are)
+    local scroll = CreateFrame("ScrollFrame", nil, panel)
     scroll:SetPoint("TOPLEFT", 6, -6)
     scroll:SetPoint("BOTTOMRIGHT", -28, 6)
     local edit = CreateFrame("EditBox", nil, scroll)
     edit:SetMultiLine(true)
     edit:SetAutoFocus(false)
     UI.SetFont(edit, 11)
+    edit:SetTextColor(UI.RGB(UI.INK))
     edit:SetWidth(560)
     edit:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     -- read-only: typing puts the log back
     edit:SetScript("OnTextChanged", function(self, user) if user then self:SetText(LogText()) end end)
     scroll:SetScrollChild(edit)
+    local thumb = panel:CreateTexture(nil, "OVERLAY")
+    thumb:SetColorTexture(UI.RGB(UI.MUTED, 0.6))
+    thumb:SetWidth(4)
+    local function PlaceThumb()
+        local range = scroll:GetVerticalScrollRange() or 0
+        local h = scroll:GetHeight() or 0
+        thumb:SetShown(range > 0 and h > 0)
+        if range <= 0 or h <= 0 then return end
+        local at = math.min(range, math.max(0, scroll:GetVerticalScroll() or 0))
+        local th = math.max(20, h * h / (h + range))
+        thumb:SetHeight(th)
+        thumb:ClearAllPoints()
+        thumb:SetPoint("TOPLEFT", scroll, "TOPRIGHT", 10, -(h - th) * at / range)
+    end
+    scroll:EnableMouseWheel(true)
+    scroll:SetScript("OnMouseWheel", function(self, delta)
+        local range = self:GetVerticalScrollRange() or 0
+        self:SetVerticalScroll(math.min(range, math.max(0, (self:GetVerticalScroll() or 0) - delta * 40)))
+        PlaceThumb()
+    end)
+    scroll:SetScript("OnScrollRangeChanged", PlaceThumb)
+    scroll:SetScript("OnVerticalScroll", PlaceThumb)
     scroll:SetScript("OnSizeChanged", function(self, w) edit:SetWidth(math.max(200, (w or 560) - 4)) end)
     win.edit = edit
 
     function win:Refresh()
         if not self:IsShown() then return end
+        self.figures:Set(Figures())
         self.edit:SetText(LogText())
         self.edit:SetCursorPosition(0)
     end

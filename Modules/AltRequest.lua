@@ -1406,7 +1406,7 @@ local function Describe(best)
             for _, p in ipairs(b.parts) do
                 list[#list + 1] = p.qty .. " " .. ItemName(p.id) .. (p.enough == false and " (fewer listed)" or "")
             end
-            what = ("buy %s for |cffffffff%s|r and make %d %s"):format(table.concat(list, " + "), Money(b.cost), b.qty, best.name)
+            what = ("buy %s for |cff" .. UI.INK_HEX .. "%s|r and make %d %s"):format(table.concat(list, " + "), Money(b.cost), b.qty, best.name)
             local vend = {}
             for rid, q in pairs(b.r or {}) do
                 if (b.vendor and b.vendor[rid]) or IsVendor(rid) then vend[#vend + 1] = (b.crafts * q) .. " " .. ItemName(rid) end
@@ -1414,7 +1414,7 @@ local function Describe(best)
             if #vend > 0 then what = what .. " (+ " .. table.concat(vend, ", ") .. " from a vendor)" end
             what = what .. " |cff" .. UI.MUTED_HEX .. "(" .. FromScan(b.parts[1].source, b.parts[1].age) .. ")|r"
         else
-            what = ("buy %d %s for |cffffffff%s|r%s |cff" .. UI.MUTED_HEX .. "(%s)|r"):format(b.qty, best.name, Money(b.cost),
+            what = ("buy %d %s for |cff" .. UI.INK_HEX .. "%s|r%s |cff" .. UI.MUTED_HEX .. "(%s)|r"):format(b.qty, best.name, Money(b.cost),
                 b.enough == false and " - fewer are listed" or "", FromScan(b.source, b.age))
         end
         local have = best.n - best.short
@@ -1430,7 +1430,7 @@ local function Describe(best)
             wants = wants or {}
             wants[best.id] = (wants[best.id] or 0) + a.n
         end
-        local text = ("|cffffd25acheapest to finish|r %d %s: %s"):format(best.n, best.name, what)
+        local text = ("|cff" .. UI.ACCENT_HEX .. "cheapest to finish|r %d %s: %s"):format(best.n, best.name, what)
         if have > 0 then text = text .. " - plus " .. table.concat(parts, ", ") end
         return text, wants
     end
@@ -1468,7 +1468,7 @@ local function Describe(best)
         for rid, n in pairs(mk.ask) do wants[rid] = (wants[rid] or 0) + n end
     end
     local needAlts = next(wants) ~= nil
-    local text = ("%s with |cffffffff%d %s|r: %s"):format(needAlts and "|cffffd25acan fill|r" or "|cff" .. UI.GOOD .. "fill it now|r",
+    local text = ("%s with |cff" .. UI.INK_HEX .. "%d %s|r: %s"):format(needAlts and "|cff" .. UI.WARN .. "can fill|r" or "|cff" .. UI.GOOD .. "fill it now|r",
         best.n, best.name, table.concat(parts, ", "))
     if mk and next(mk.ask) then
         local a = {}
@@ -1584,7 +1584,7 @@ local function CrateRows(add, me)
         local crate = e.crate
         if e.requested then
             add({ icon = crate.id, itemID = crate.id, noKeep = true,
-                  text = "|cffffd25a" .. e.label .. "|r  |cff8fb8ffplanned - see the plan above|r" })
+                  text = "|cff" .. UI.ACCENT_HEX .. e.label .. "|r  |cff" .. UI.MUTED_HEX .. "planned - see the plan above|r" })
         else
             local text, wants = Describe(e.best)
             local button, enabled, action
@@ -1611,12 +1611,12 @@ local function CrateRows(add, me)
                     end
                 end
             end
-            add({ icon = crate.id, itemID = crate.id, noKeep = true, text = "|cffffd25a" .. e.label .. "|r  " .. text,
+            add({ icon = crate.id, itemID = crate.id, noKeep = true, text = "|cff" .. UI.ACCENT_HEX .. e.label .. "|r  " .. text,
                   button = button, enabled = enabled, action = action })
             for _, c in ipairs(e.all or {}) do
                 local total = c.mine + (c.make and c.make.bars or 0)
                 for _, a in ipairs(c.alts) do total = total + a.n end
-                local mark = c.short == 0 and "|cff" .. UI.GOOD .. "ok|r" or ("|cff" .. UI.MUTED_HEX .. "" .. (c.id and ("have " .. total) or "none seen") .. "|r")
+                local mark = c.short == 0 and "|cff" .. UI.GOOD .. "ok|r" or ("|cff" .. UI.MUTED_HEX .. (c.id and ("have " .. total) or "none seen") .. "|r")
                 if c.short > 0 and c.buy then
                     mark = mark .. ("|cff" .. UI.MUTED_HEX .. " - buying the rest: %s%s|r"):format(Money(c.buy.cost), c.buy.make and " (as reagents)" or "")
                 end
@@ -1649,9 +1649,9 @@ local function CrateTooltip(tt, data)
     end
     tt:AddLine(" ")
     if pick.requested then
-        tt:AddLine("|cff0cd29fJaseTools:|r planned from your alts - see the Plans page", 1, 1, 1, true)
+        tt:AddLine("|cff" .. UI.ACCENT_HEX .. "JaseTools:|r planned from your alts - see the Plans page", UI.INK[1], UI.INK[2], UI.INK[3], true)
     else
-        tt:AddLine("|cff0cd29fJaseTools:|r " .. (Describe(pick.best)), 1, 1, 1, true)
+        tt:AddLine("|cff" .. UI.ACCENT_HEX .. "JaseTools:|r " .. (Describe(pick.best)), UI.INK[1], UI.INK[2], UI.INK[3], true)
     end
     tt:Show()
 end
@@ -2081,7 +2081,7 @@ do
         add({ head = "Mats to trade" })
         for _, label in ipairs(labels) do
             local mats = lists[label]
-            add({ text = "|cffffd25a" .. Title(label) .. "|r", indent = true, button = "Fill trade", enabled = open,
+            add({ text = "|cff" .. UI.ACCENT_HEX .. Title(label) .. "|r", indent = true, button = "Fill trade", enabled = open,
                   why = "Open a trade with whoever is making it first.",
                   action = function() Learn.FillTrade(label) end })
             for _, id in ipairs(SortedIDs(mats)) do
@@ -2116,6 +2116,7 @@ end
 
 local function Rows()
     local rows = {}
+    local stats = {}   -- (the figures across the top of the page: counted as the lines are built)
     local function add(r) rows[#rows + 1] = r end
     local me = Alts.MyName()
 
@@ -2130,6 +2131,7 @@ local function Rows()
 
     -- Jobs for this character first: that's what to do right now.
     local jobs = MyJobs()
+    stats.jobs = #jobs
     if #jobs > 0 then
         add({ head = "Job for this character" })
         for _, j in ipairs(jobs) do
@@ -2202,6 +2204,7 @@ local function Rows()
     -- rest of the plan: see the end of this function.
     local function LaterRows()
     local toMake = MakeLeft(me)
+    stats.make = #toMake
     if #toMake > 0 then
         if not nextUp then
             nextUp = "make what the plan needs"
@@ -2234,7 +2237,7 @@ local function Rows()
             end
             local about = priced > 0 and ("about %s to buy%s"):format(Money(cost),
                 priced < #q.items and (" (%d without a price)"):format(#q.items - priced) or "") or ""
-            add({ text = ("|cffffd25a%s|r  |cff" .. UI.MUTED_HEX .. "%s|r"):format(q.quest, about), indent = true,
+            add({ text = ("|cff" .. UI.ACCENT_HEX .. "%s|r  |cff" .. UI.MUTED_HEX .. "%s|r"):format(q.quest, about), indent = true,
                   button = #q.items > 0 and (planned["Quest: " .. q.quest] and "Plan again" or "Plan") or nil,
                   enabled = #q.items > 0, action = function() PlanQuest(q) end })
             -- an item a line: how many you have of how many
@@ -2269,6 +2272,7 @@ local function Rows()
     end
     if mine and next(mine.items) then
         local steps = Plan(me)
+        stats.alts = steps and #steps or 0
         -- one list: under each alt, what it sends (with Remove, and how many
         -- each alt keeps: right-click a row to change that)
         add({ head = "From your alts" })
@@ -2281,7 +2285,7 @@ local function Rows()
             if n == 1 then nextUp = nextUp or ("log in on " .. NameOf(s.alt) .. " to send its part") end
             local where = Alts.WhereText(s.alt)
             add({ step = ("%d. Log in on %s%s"):format(n, NameOf(s.alt),
-                where and ("  |cff" .. UI.MUTED_HEX .. "" .. where .. (s.town and " (bank town)" or " - not in a bank town") .. "|r") or "  |cff" .. UI.MUTED_HEX .. "location not known yet|r") })
+                where and ("  |cff" .. UI.MUTED_HEX .. where .. (s.town and " (bank town)" or " - not in a bank town") .. "|r") or "  |cff" .. UI.MUTED_HEX .. "location not known yet|r") })
             local list = {}
             for id, e in pairs(s.items) do
                 local parts = {}
@@ -2330,12 +2334,13 @@ local function Rows()
             -- (Remove: only on what the plan asked your alts for; the shopping for a crate has none)
             local asked = mine and mine.items[id] ~= nil
             groups[kind][#groups[kind] + 1] = { icon = id, indent = 2,
-                text = ItemText(id, toBuy[id]) .. (c and ("  |cff" .. UI.MUTED_HEX .. "" .. Money(c) .. "|r") or "  |cff" .. UI.MUTED_HEX .. "no price yet|r"),
+                text = ItemText(id, toBuy[id]) .. (c and ("  |cff" .. UI.MUTED_HEX .. Money(c) .. "|r") or "  |cff" .. UI.MUTED_HEX .. "no price yet|r"),
                 button = asked and "Remove" or nil, enabled = asked, action = asked and RemoveItem(id) or nil }
         end
+        stats.buy, stats.cost = #order, total
         table.sort(gorder)
         for _, kind in ipairs(gorder) do
-            add({ text = ("|cffffd25a%s|r"):format(kind), indent = true })
+            add({ text = ("|cff" .. UI.ACCENT_HEX .. "%s|r"):format(kind), indent = true })
             for _, r in ipairs(groups[kind]) do add(r) end
         end
         local can = ShoppingListAPI() ~= nil
@@ -2367,11 +2372,11 @@ local function Rows()
         if not ok then pick = nil end
         if pick and (pick.make or pick.done) and nextUp and not nextRow.making then pick = nil end
         if pick then
-            nextRow.text = "|cffffd25aNext:|r " .. (pick.say or pick[1]) .. "."
+            nextRow.text = "|cff" .. UI.ACCENT_HEX .. "Next:|r " .. (pick.say or pick[1]) .. "."
             nextRow.button, nextRow.enabled, nextRow.why = pick.short or pick[1], pick[3] and true or false, pick[5]
             nextRow.action, nextRow.prep = pick[2], pick[4]
         elseif nextUp then
-            nextRow.text = "|cffffd25aNext:|r " .. nextUp .. "."
+            nextRow.text = "|cff" .. UI.ACCENT_HEX .. "Next:|r " .. nextUp .. "."
         else
             for i, r in ipairs(rows) do
                 if r == nextRow then table.remove(rows, i); break end
@@ -2396,7 +2401,7 @@ local function Rows()
         add({ text = "To make one: open a profession window, pick a recipe and press Plan.", muted = true })
         add({ text = "To price a recipe first: type its name in the box above.", muted = true })
     end
-    return rows
+    return rows, stats
 end
 
 local AskKeep   -- forward (defined with the prompt below)
@@ -2451,16 +2456,16 @@ local function SyncFill()
         fillBtn:SetFrameStrata("HIGH")
         fillBtn:RegisterForClicks("AnyUp", "AnyDown")
         fillBtn:SetAttribute("type", "macro")
-        UI.Fill(fillBtn, 1, 1, 1, 0.06)
-        UI.Fill(fillBtn, 1, 1, 1, 0.08, "HIGHLIGHT")
-        UI.Border(fillBtn)
-        fillBtn.text = UI.Text(fillBtn, 11, 0.9, 0.9, 0.9, "CENTER")
+        -- (a secure button, so not a UI.Button: drawn like one, a solid block, brighter under the mouse)
+        UI.Fill(fillBtn, UI.RGB(UI.RULE, 1))
+        UI.Fill(fillBtn, UI.ACCENT[1], UI.ACCENT[2], UI.ACCENT[3], 0.28, "HIGHLIGHT")
+        fillBtn.text = UI.Text(fillBtn, 11, nil, nil, nil, "CENTER")
         fillBtn.text:SetPoint("CENTER")
         fillBtn:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-            GameTooltip:SetText("Fill crate", 1, 1, 1)
-            GameTooltip:AddLine("Uses the next waylaid crate you can fill from your bags, one per click.", 0.8, 0.8, 0.8, true)
-            if self.crateName then GameTooltip:AddLine("Next: " .. self.crateName, 1, 0.82, 0.35, true) end
+            GameTooltip:SetText("Fill crate", UI.INK[1], UI.INK[2], UI.INK[3])
+            GameTooltip:AddLine("Uses the next waylaid crate you can fill from your bags, one per click.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
+            if self.crateName then GameTooltip:AddLine("Next: " .. self.crateName, UI.ACCENT[1], UI.ACCENT[2], UI.ACCENT[3], true) end
             GameTooltip:Show()
         end)
         fillBtn:SetScript("OnLeave", UI.HideTip)
@@ -2480,18 +2485,21 @@ local function Build()
     win.fillSpot:SetSize(150, 20)
     win.fillSpot:SetPoint("TOPRIGHT", -12, -30)
     -- (two lines: a long message wraps instead of being cut off)
-    win.status = UI.Text(win, 11, 1, 0.82, 0.2)
+    win.status = UI.Text(win, 11, UI.Accent())
     win.status:SetPoint("TOPLEFT", 12, -23)
     win.status:SetPoint("RIGHT", win.fillSpot, "LEFT", -8, 0)
     win.status:SetWordWrap(true)
     win.status:SetJustifyV("TOP")
     if win.status.SetMaxLines then win.status:SetMaxLines(2) end
+    -- the plan's figures, large, across the top
+    win.figures = UI.Figures(win, 12, -54, 5)
+    local below = UI.FIGURES_H + 8   -- (everything under the figures sits this much lower)
     -- price a recipe: its name (part of it) and how many crafts
     win.find = UI.SearchBox(win, "Price a recipe: type its name (Thorium Bar...)", function()
         Learn.priceFind.pick = nil
         win:Refresh()
     end)
-    win.find:SetPoint("TOPLEFT", 10, -54)
+    win.find:SetPoint("TOPLEFT", 10, -54 - below)
     win.find:SetWidth(340)
     win.count = CreateFrame("EditBox", nil, win)
     win.count:SetSize(44, 20)
@@ -2500,8 +2508,7 @@ local function Build()
     win.count:SetMaxLetters(4)
     win.count:SetJustifyH("CENTER")
     UI.SetFont(win.count, 12)
-    UI.Fill(win.count, 0, 0, 0, 0.5)
-    UI.Border(win.count)
+    UI.Rule(win.count, "BOTTOM"):SetColorTexture(UI.RGB(UI.MUTED, 0.7))   -- no box: an underline
     win.count:SetText("1")
     win.count:SetPoint("LEFT", win.find, "RIGHT", 6, 0)
     win.count:SetScript("OnEnterPressed", win.count.ClearFocus)
@@ -2514,14 +2521,14 @@ local function Build()
     craftsLabel:SetText("crafts")
     Learn.priceFind.box, Learn.priceFind.countBox = win.find, win.count
     local panel = UI.Panel(win)
-    panel:SetPoint("TOPLEFT", 10, -80)
+    panel:SetPoint("TOPLEFT", 10, -80 - below)
     panel:SetPoint("BOTTOMRIGHT", -10, 10)
     win.list = UI.List(panel, ROW_H, function(L)
         local row = CreateFrame("Button", nil, L)
         row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-        UI.Fill(row, 1, 1, 1, 0.05, "HIGHLIGHT")
+        UI.Hover(row)
         row.icon = row:CreateTexture(nil, "ARTWORK")
-        row.icon:SetSize(18, 18)
+        row.icon:SetSize(20, 20)
         row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
         row.btn = UI.Button(row, "", 110, 20)
         row.btn:SetPoint("RIGHT", -6, 0)
@@ -2543,7 +2550,7 @@ local function Build()
             local d = self.row.data
             if d and d.why and not d.enabled then
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                GameTooltip:SetText(d.why, 1, 0.82, 0.2, 1, true)
+                GameTooltip:SetText(d.why, UI.WARN_RGB[1], UI.WARN_RGB[2], UI.WARN_RGB[3], 1, true)
                 GameTooltip:Show()
             end
         end)
@@ -2558,13 +2565,13 @@ local function Build()
                 -- (cut short by the window: the whole line under the item's own tooltip)
                 if d and d.text and self.text.IsTruncated and self.text:IsTruncated() and GameTooltip:IsOwned(self) then
                     GameTooltip:AddLine(" ")
-                    GameTooltip:AddLine(d.text, 0.9, 0.9, 0.92, true)
+                    GameTooltip:AddLine(d.text, UI.INK[1], UI.INK[2], UI.INK[3], true)
                     GameTooltip:Show()
                 end
                 -- a material: how many each alt keeps back, and how to change it
                 if d and d.itemID and not d.noKeep and GameTooltip:IsOwned(self) then
                     GameTooltip:AddLine(" ")
-                    GameTooltip:AddLine(("Each alt keeps %d of these. Right-click to change that."):format(Keep(d.itemID)), 1, 0.82, 0.2, true)
+                    GameTooltip:AddLine(("Each alt keeps %d of these. Right-click to change that."):format(Keep(d.itemID)), UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
                     GameTooltip:Show()
                 end
             elseif d and d.spell then
@@ -2575,7 +2582,7 @@ local function Build()
                 if ok and GameTooltip:NumLines() > 0 then GameTooltip:Show() else GameTooltip:Hide() end
             elseif d and self.text.IsTruncated and self.text:IsTruncated() then
                 GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
-                GameTooltip:SetText(d.head or d.step or d.text or "", 1, 1, 1, 1, true)
+                GameTooltip:SetText(d.head or d.step or d.text or "", UI.INK[1], UI.INK[2], UI.INK[3], 1, true)
                 GameTooltip:Show()
             end
         end)
@@ -2592,6 +2599,13 @@ local function Build()
     end, function(row, d)
         row.data = d
         row.itemID = d.icon
+        -- headings carry the strong line, the lines under them a faint one, gaps none
+        row:EnableMouse(not d.space)
+        if row.rule then
+            row.rule:SetShown(not d.space)
+            if d.head then row.rule:SetColorTexture(UI.RGB(UI.MUTED, 0.8))
+            else row.rule:SetColorTexture(UI.RGB(UI.RULE, 0.35)) end
+        end
         local x = (d.indent == 2 and 52) or (d.indent and 30) or 8
         row.icon:ClearAllPoints()
         if d.icon then
@@ -2611,16 +2625,16 @@ local function Build()
             row.text:SetPoint("RIGHT", row, "RIGHT", -8, 0)
         end
         if d.head then
-            UI.SetFont(row.text, 12)
+            UI.SetFont(row.text, 14)
             row.text:SetText(("|cff%s%s|r"):format(UI.AccentHex(), d.head:upper()))
         elseif d.step then
             UI.SetFont(row.text, 12)
             row.text:SetText(d.step)
-            row.text:SetTextColor(1, 1, 1)
+            row.text:SetTextColor(UI.RGB(UI.INK))
         else
             UI.SetFont(row.text, 12)
             row.text:SetText(d.text or "")
-            if d.muted then row.text:SetTextColor(UI.MUTED[1], UI.MUTED[2], UI.MUTED[3]) else row.text:SetTextColor(0.9, 0.9, 0.92) end
+            if d.muted then row.text:SetTextColor(UI.MUTED[1], UI.MUTED[2], UI.MUTED[3]) else row.text:SetTextColor(UI.RGB(UI.INK)) end
         end
         if d.button then
             row.btn.text:SetText(d.button)
@@ -2659,11 +2673,25 @@ local function Build()
         -- (and forgotten again before anything else can go wrong: a sum kept
         -- past the redraw would be read as today's by the planner)
         Learn.memo = {}
-        local ok, rows = pcall(Rows)
+        local ok, rows, stats = pcall(Rows)
         if ok then JQ.Try("requests: fill crate button", SyncFill) end
         Learn.memo = nil
         if ok then
-            self.list:SetItems(rows, true)
+            -- a clear gap above every section but the first (the lines themselves are as Rows gives them)
+            local shown = {}
+            for _, r in ipairs(rows) do
+                if r.head and #shown > 0 then shown[#shown + 1] = { space = true } end
+                shown[#shown + 1] = r
+            end
+            local f = { { tostring(stats and stats.jobs or 0), "jobs to send from here" },
+                        { tostring(stats and stats.alts or 0), "alts to log in on" },
+                        { tostring(stats and stats.make or 0), "kinds to make here" } }
+            if stats and (stats.buy or 0) > 0 then
+                f[#f + 1] = { tostring(stats.buy), "kinds to buy" }
+                if (stats.cost or 0) > 0 then f[#f + 1] = { Money(stats.cost), "to buy at auction" } end
+            end
+            self.figures:Set(f)
+            self.list:SetItems(shown, true)
         else
             JQ.Error("requests: list", rows)
         end
@@ -2866,8 +2894,7 @@ local function BuildCraftBar()
         local p, _, rp, x, y = self:GetPoint()
         BarCfg().pos = { point = p, relPoint = rp, x = x, y = y }
     end)
-    UI.Fill(bar, 0.045, 0.045, 0.05, 0.92)
-    UI.Border(bar)
+    UI.Surface(bar, 0.92)
     bar.fill = bar:CreateTexture(nil, "ARTWORK")
     bar.fill:SetPoint("TOPLEFT", 1, -1)
     bar.fill:SetPoint("BOTTOMLEFT", 1, 1)
@@ -2875,7 +2902,7 @@ local function BuildCraftBar()
         local r, g, b = UI.Accent()
         bar.fill:SetColorTexture(r, g, b, 0.7)
     end
-    bar.text = UI.Text(bar, 11, 1, 1, 1, "CENTER")
+    bar.text = UI.Text(bar, 11, nil, nil, nil, "CENTER")
     bar.text:SetPoint("LEFT", 6, 0)
     bar.text:SetPoint("RIGHT", -6, 0)
     bar.ticks = {}
@@ -3292,8 +3319,8 @@ end
 -- it: muted for this character, "log in on ..." when it's another one.
 local function StepHead(n, what, mine, recipient)
     what = what:sub(1, 1):upper() .. what:sub(2)
-    if mine then return ("%d. |cffffd25a%s|r  |cff" .. UI.MUTED_HEX .. "this character|r"):format(n, what) end
-    return ("%d. |cffffd25a%s|r  log in on %s"):format(n, what, NameOf(recipient))
+    if mine then return ("%d. |cff" .. UI.ACCENT_HEX .. "%s|r  |cff" .. UI.MUTED_HEX .. "this character|r"):format(n, what) end
+    return ("%d. |cff" .. UI.ACCENT_HEX .. "%s|r  log in on %s"):format(n, what, NameOf(recipient))
 end
 
 -- { {text, now, head, sub, gap, item, tag, auto}, ... } for every open request on
@@ -3368,14 +3395,14 @@ local function MiniLines()
                 end
                 if fromBank > 0 then
                     lines[#lines + 1] = { sub = true, now = true, auto = "bank", text = mineStep
-                        and ("|cffffffffBank:|r open it and press Take from bank (%d item%s)"):format(fromBank, fromBank == 1 and "" or "s")
-                        or ("|cffffffffBank:|r take out %d item%s"):format(fromBank, fromBank == 1 and "" or "s") }
+                        and ("|cff" .. UI.INK_HEX .. "Bank:|r open it and press Take from bank (%d item%s)"):format(fromBank, fromBank == 1 and "" or "s")
+                        or ("|cff" .. UI.INK_HEX .. "Bank:|r take out %d item%s"):format(fromBank, fromBank == 1 and "" or "s") }
                 end
                 local fromMail = 0
                 for _, e in ipairs(own) do fromMail = fromMail + e.mail end
                 if fromMail > 0 then
                     lines[#lines + 1] = { sub = true, now = true, auto = "mail",
-                        text = ("|cffffffffMailbox:|r take %d item%s out of the mail"):format(fromMail, fromMail == 1 and "" or "s") }
+                        text = ("|cff" .. UI.INK_HEX .. "Mailbox:|r take %d item%s out of the mail"):format(fromMail, fromMail == 1 and "" or "s") }
                 end
             end
             for i, s in ipairs(steps) do
@@ -3391,26 +3418,26 @@ local function MiniLines()
                 lines[#lines + 1] = { now = now, gap = true, mine = mineStep and recipient ~= me,
                     what = mineStep and "send from this character" or ("log in on " .. NameOf(s.alt)),
                     text = ("%d. %s%s"):format(n,
-                    mineStep and "|cffffd25aThis character|r" or ("Log in on " .. NameOf(s.alt)),
-                    where and ("  |cff" .. UI.MUTED_HEX .. "" .. where .. (s.town and "" or " - no bank here") .. "|r") or "") }
+                    mineStep and "|cff" .. UI.ACCENT_HEX .. "This character|r" or ("Log in on " .. NameOf(s.alt)),
+                    where and ("  |cff" .. UI.MUTED_HEX .. where .. (s.town and "" or " - no bank here") .. "|r") or "") }
                 PlaceRows(lines, s.items, "bank", "in the bank", now)
                 PlaceRows(lines, s.items, "mail", "in the mail", now)
                 PlaceRows(lines, s.items, "bags", "in bags", now)
                 if inBank > 0 then
                     lines[#lines + 1] = { sub = true, now = now, auto = "bank",
-                        text = ("|cffffffffBank:|r take %d item%s out"):format(inBank, inBank == 1 and "" or "s") }
+                        text = ("|cff" .. UI.INK_HEX .. "Bank:|r take %d item%s out"):format(inBank, inBank == 1 and "" or "s") }
                 end
                 if inMail > 0 then
                     lines[#lines + 1] = { sub = true, now = now, auto = "mail",
-                        text = ("|cffffffffMailbox:|r take %d item%s out of the mail"):format(inMail, inMail == 1 and "" or "s") }
+                        text = ("|cff" .. UI.INK_HEX .. "Mailbox:|r take %d item%s out of the mail"):format(inMail, inMail == 1 and "" or "s") }
                 end
-                lines[#lines + 1] = { sub = true, now = now, auto = "send", text = ("|cffffffffMailbox:|r send %d item%s to %s"):format(
+                lines[#lines + 1] = { sub = true, now = now, auto = "send", text = ("|cff" .. UI.INK_HEX .. "Mailbox:|r send %d item%s to %s"):format(
                     count, count == 1 and "" or "s", NameOf(recipient)) }
             end
             if collect then
                 lines[#lines + 1] = { now = #steps == 0, gap = true, what = "collect the mail", text = ("%d. %s"):format(n + 1,
-                    recipient == me and "|cffffd25aThis character|r" or ("Log in on " .. NameOf(recipient))) }
-                lines[#lines + 1] = { sub = true, now = #steps == 0, auto = "mail", text = "|cffffffffMailbox:|r collect the mail" }
+                    recipient == me and "|cff" .. UI.ACCENT_HEX .. "This character|r" or ("Log in on " .. NameOf(recipient))) }
+                lines[#lines + 1] = { sub = true, now = #steps == 0, auto = "mail", text = "|cff" .. UI.INK_HEX .. "Mailbox:|r collect the mail" }
             end
             if collect then n = n + 1 end
             -- what no alt has: the auction house (or farm it), before anything is made from it
@@ -3436,7 +3463,7 @@ local function MiniLines()
                             or (price and Money(price)) or "no price yet" }
                 end
                 local api = ShoppingListAPI() ~= nil
-                lines[#lines + 1] = { sub = true, now = true, text = ("|cffffffffAuction house:|r buy %s%s"):format(
+                lines[#lines + 1] = { sub = true, now = true, text = ("|cff" .. UI.INK_HEX .. "Auction house:|r buy %s%s"):format(
                     #buy == 1 and "it" or "them",
                     (priced > 0 and ("  |cff" .. UI.MUTED_HEX .. "about %s%s|r"):format(Money(cost), priceFrom and (" (" .. priceFrom .. ")") or "") or "")
                     .. (api and (mineStep and "  |cff" .. UI.MUTED_HEX .. "(press Shopping list there)|r" or "") or "  |cff" .. UI.MUTED_HEX .. "(or farm it)|r")) }
@@ -3456,7 +3483,7 @@ local function MiniLines()
                         lines[#lines + 1] = { sub = true, text = ("and %d more - see Details"):format(#vend - 6) }
                     end
                 end
-                lines[#lines + 1] = { sub = true, now = true, text = ("|cffffffffVendor:|r buy %s"):format(
+                lines[#lines + 1] = { sub = true, now = true, text = ("|cff" .. UI.INK_HEX .. "Vendor:|r buy %s"):format(
                     (#vend == 1 and count == 1) and "it" or "them") }
             end
             -- last: what the requester makes itself once the materials are in its bags
@@ -3468,12 +3495,12 @@ local function MiniLines()
                 for mi, m in ipairs(makes) do
                     local rec = Learn.Recipe(m.id, recipient)
                     local learn = Learn.To(m.id, recipient)
-                    local word = (learn and ("|cff" .. UI.WARN .. "" .. Learn.Text(learn) .. "|r"))
+                    local word = (learn and ("|cff" .. UI.WARN .. Learn.Text(learn) .. "|r"))
                         or (nextUp and nextUp.id == m.id and ("|cff%snext: click|r"):format(UI.AccentHex()))
                         or (m.after and ("|cff" .. UI.MUTED_HEX .. "after %s|r"):format(ItemName(m.after)))
                         or (recipient == me and "click to make" or "make")
                     lines[#lines + 1] = { sub = true, now = ready, item = m.id, text = ("%d. %s"):format(mi, ItemText(m.id, m.n)),
-                        tag = (m.goal and "|cffffd25athe goal|r  " or "") .. word,
+                        tag = (m.goal and "|cff" .. UI.ACCENT_HEX .. "the goal|r  " or "") .. word,
                         make = recipient == me and m or nil,
                         prog = (m.total or 0) > m.n and { done = m.total - m.n, total = m.total } or nil }
                     -- what it's made from, each with what's on hand (bags, then bank / mail)
@@ -3485,7 +3512,7 @@ local function MiniLines()
                         local need = crafts * rec.r[rid]
                         local inBags = bags[rid] or 0
                         local away = (bank[rid] or 0) + (mail[rid] or 0)
-                        local col = inBags >= need and "59d959" or (inBags + away >= need and "ffd25a" or "ff7070")
+                        local col = inBags >= need and UI.GOOD or (inBags + away >= need and UI.WARN or UI.BAD)
                         lines[#lines + 1] = { deep = true, now = ready, item = rid, text = ItemText(rid, need),
                             tag = ("|cff%shave %d|r%s"):format(col, inBags, away > 0 and ("  |cff" .. UI.MUTED_HEX .. "+%d bank/mail|r"):format(away) or ""),
                             soh = { need = need, bags = inBags, bank = bank[rid] or 0, mail = mail[rid] or 0, who = recipient } }
@@ -3550,30 +3577,21 @@ local AUTO_TIP = {
     send = "Sends the mail by itself as soon as you open a mailbox, once everything is in your bags.",
 }
 local function AutoCheck(row)
-    local c = CreateFrame("Button", nil, row)
-    c:SetSize(46, 14)
+    -- (no tick box: the word itself is the switch, an inverted block while on)
+    local c = UI.Button(row, "auto", 46, 14)
     c:SetPoint("TOPRIGHT", 0, 0)
-    c.box = CreateFrame("Frame", nil, c)
-    c.box:SetSize(11, 11)
-    c.box:SetPoint("RIGHT", -1, 0)
-    UI.Fill(c.box, 0, 0, 0, 0.5)
-    UI.Border(c.box)
-    c.tick = c.box:CreateTexture(nil, "OVERLAY")
-    c.tick:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
-    c.tick:SetPoint("TOPLEFT", -2, 2)
-    c.tick:SetPoint("BOTTOMRIGHT", 2, -2)
-    c.label = UI.Text(c, 10, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "RIGHT")
-    c.label:SetPoint("RIGHT", c.box, "LEFT", -4, 0)
-    c.label:SetText("auto")
+    UI.SetFont(c.text, 10)
+    c.text:ClearAllPoints()   -- the usual side padding leaves no room for the word
+    c.text:SetPoint("CENTER")
     c:SetScript("OnClick", function(self)
         db.auto[self.kind] = not AutoOn(self.kind)
         QueueMini()
     end)
     c:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText("Automatic", 1, 1, 1)
-        GameTooltip:AddLine(AUTO_TIP[self.kind] or "", 0.8, 0.8, 0.8, true)
-        GameTooltip:AddLine("One switch for every step of this kind, on all your characters.", 0.62, 0.62, 0.66, true)
+        GameTooltip:SetText("Automatic", UI.INK[1], UI.INK[2], UI.INK[3])
+        GameTooltip:AddLine(AUTO_TIP[self.kind] or "", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
+        GameTooltip:AddLine("One switch for every step of this kind, on all your characters.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
         GameTooltip:Show()
     end)
     c:SetScript("OnLeave", UI.HideTip)
@@ -3586,8 +3604,12 @@ local function BuildMini()
     mini:SetWidth(MINI_W)
     mini:SetFrameStrata("MEDIUM")
     mini:SetClampedToScreen(true)
-    UI.Fill(mini, 0.045, 0.045, 0.05, 0.92)
-    UI.Border(mini)
+    -- its ground is a frame of its own: there while it floats, gone while it
+    -- is docked in a JaseTools window (nothing inside a window is boxed)
+    mini.ground = CreateFrame("Frame", nil, mini)
+    mini.ground:SetAllPoints()
+    mini.ground:SetFrameLevel(mini:GetFrameLevel())
+    UI.Surface(mini.ground, 0.92)
     -- anchored by its top left corner, so it grows downwards as steps are added
     function mini:Place()
         self:ClearAllPoints()
@@ -3596,6 +3618,7 @@ local function BuildMini()
             self:SetParent(dockHost)
             self:SetPoint("TOPLEFT", dockHost, "TOPLEFT", 0, 0)
             self:SetFrameLevel(dockHost:GetFrameLevel() + 2)
+            self.ground:Hide()
             -- (that window has its own heading and close button)
             if self.title then self.title:Hide() end
             if self.close then self.close:Hide() end
@@ -3605,6 +3628,7 @@ local function BuildMini()
         if self.compactBtn then self.compactBtn:Show() end
         if self.title then self.title:Show() end
         if self.close then self.close:Show() end
+        self.ground:Show()
         self:SetParent(UIParent)
         self:SetFrameStrata("MEDIUM")
         -- beside the window in use (not dragged there: its own place is kept)
@@ -3634,9 +3658,9 @@ local function BuildMini()
         self:Place()
     end)
 
-    mini.title = UI.Text(mini, 12)
+    mini.title = UI.Text(mini, 12, UI.Accent())
     mini.title:SetPoint("TOPLEFT", 10, -8)
-    mini.title:SetText(("|cff%sPlan|r"):format(UI.AccentHex()))
+    mini.title:SetText("Plan")
     local close = UI.Button(mini, "x", 18, 18)
     mini.close = close
     close:SetPoint("TOPRIGHT", -5, -5)
@@ -3656,7 +3680,7 @@ local function BuildMini()
     end)
     mini.compactBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText(mini.compactNow and "Show every step" or "Just the step to do now", 1, 1, 1)
+        GameTooltip:SetText(mini.compactNow and "Show every step" or "Just the step to do now", UI.INK[1], UI.INK[2], UI.INK[3])
         GameTooltip:Show()
     end)
     mini.compactBtn:SetScript("OnLeave", UI.HideTip)
@@ -3682,7 +3706,7 @@ local function BuildMini()
     mini.action:HookScript("OnEnter", function(self)
         if self.why then
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:SetText(self.why, 1, 0.82, 0.2, 1, true)
+            GameTooltip:SetText(self.why, UI.WARN_RGB[1], UI.WARN_RGB[2], UI.WARN_RGB[3], 1, true)
             GameTooltip:Show()
         end
     end)
@@ -3798,7 +3822,7 @@ local function RefreshMini()
         local row = mini.lines[i]
         if not row then
             row = CreateFrame("Button", nil, mini)
-            UI.Fill(row, 1, 1, 1, 0.06, "HIGHLIGHT")
+            UI.Hover(row)
             row.icon = row:CreateTexture(nil, "ARTWORK")
             row.icon:SetSize(14, 14)
             row.icon:SetPoint("LEFT", 1, 0)
@@ -3813,14 +3837,14 @@ local function RefreshMini()
                 local soh = self.soh
                 if not (soh and self.itemID and GameTooltip:IsOwned(self)) then return end
                 GameTooltip:AddLine(" ")
-                GameTooltip:AddDoubleLine("Needed", tostring(soh.need), 1, 0.82, 0.35, 1, 1, 1)
+                GameTooltip:AddDoubleLine("Needed", tostring(soh.need), UI.ACCENT[1], UI.ACCENT[2], UI.ACCENT[3], UI.INK[1], UI.INK[2], UI.INK[3])
                 local function line(label, n, r, g, b)
-                    if n > 0 then GameTooltip:AddDoubleLine(label, tostring(n), r or 0.9, g or 0.9, b or 0.9, 1, 1, 1) end
+                    if n > 0 then GameTooltip:AddDoubleLine(label, tostring(n), r or UI.INK[1], g or UI.INK[2], b or UI.INK[3], UI.INK[1], UI.INK[2], UI.INK[3]) end
                 end
-                line("In bags", soh.bags, 0.35, 0.85, 0.35)
+                line("In bags", soh.bags, UI.RGB(UI.GOOD_RGB))
                 line("In the bank", soh.bank)
                 line("In the mail", soh.mail)
-                if soh.bags + soh.bank + soh.mail == 0 then GameTooltip:AddLine("None on this character", 1, 0.44, 0.44) end
+                if soh.bags + soh.bank + soh.mail == 0 then GameTooltip:AddLine("None on this character", UI.RGB(UI.BAD_RGB)) end
                 for name, data in pairs(Alts.RealmTable()) do
                     if name ~= soh.who then
                         local b, k, m = Holdings(name)
@@ -3834,7 +3858,7 @@ local function RefreshMini()
                 if missing > 0 then
                     GameTooltip:AddLine(soh.bags + soh.bank + soh.mail >= soh.need
                         and ("Take %d out of the bank or mail first."):format(missing)
-                        or ("Short by %d."):format(soh.need - soh.bags - soh.bank - soh.mail), 1, 0.82, 0.35, true)
+                        or ("Short by %d."):format(soh.need - soh.bags - soh.bank - soh.mail), UI.WARN_RGB[1], UI.WARN_RGB[2], UI.WARN_RGB[3], true)
                 end
                 GameTooltip:Show()
             end)
@@ -3891,38 +3915,35 @@ local function RefreshMini()
             row.text:SetWordWrap(true)
             row.text:SetPoint("TOPLEFT")
             row.text:SetWidth(w - (d.auto and 50 or 0))
-            row.text:SetText(d.text)
+            -- (the step to do now is an inverted block: its text in one colour, the window's)
+            row.text:SetText(d.cur and (d.text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) or d.text)
             row:EnableMouse(false)
             h = math.max(MINI_LINE, math.ceil(row.text:GetStringHeight() or 0))
         end
         if d.auto then
             row.check = row.check or AutoCheck(row)
             row.check.kind = d.auto
-            row.check.tick:SetShown(AutoOn(d.auto))
+            row.check:SetOn(AutoOn(d.auto))
             row.check:Show()
         elseif row.check then
             row.check:Hide()
         end
-        if d.head or d.now then
-            row.text:SetTextColor(0.9, 0.9, 0.92)
+        if d.cur then
+            UI.InvertText(row.text, true)
+        elseif d.head or d.now then
+            UI.InvertText(row.text, false)
         else
-            row.text:SetTextColor(UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
+            UI.InvertText(row.text, false, UI.RGB(UI.MUTED))
         end
-        -- the step to do now: an accent stripe at its left and a tinted band behind it
-        if d.cur and not row.curBar then
-            local ar, ag, ab = UI.Accent()
-            row.curBar = row:CreateTexture(nil, "BACKGROUND")
-            row.curBar:SetColorTexture(ar, ag, ab, 0.95)
-            row.curBar:SetPoint("TOPLEFT", -7, 1)
-            row.curBar:SetPoint("BOTTOMLEFT", -7, -1)
-            row.curBar:SetWidth(3)
+        -- the step to do now: an amber block behind it (not under its auto switch)
+        if d.cur and not row.curBg then
             row.curBg = row:CreateTexture(nil, "BACKGROUND")
-            row.curBg:SetColorTexture(ar, ag, ab, 0.14)
-            row.curBg:SetPoint("TOPLEFT", -4, 1)
-            row.curBg:SetPoint("BOTTOMRIGHT", 2, -1)
+            row.curBg:SetColorTexture(UI.RGB(UI.ACCENT, 1))
         end
-        if row.curBar then
-            row.curBar:SetShown(d.cur and true or false)
+        if row.curBg then
+            row.curBg:ClearAllPoints()
+            row.curBg:SetPoint("TOPLEFT", -7, 1)
+            row.curBg:SetPoint("BOTTOMRIGHT", d.auto and -48 or 2, -1)
             row.curBg:SetShown(d.cur and true or false)
         end
         row:SetAlpha((d.item and not d.now) and 0.6 or ((d.gap and not d.now) and 0.6 or 1))
@@ -3930,13 +3951,19 @@ local function RefreshMini()
         if d.prog and d.prog.total > 0 then
             if not row.bar then
                 row.barBg = row:CreateTexture(nil, "ARTWORK")
-                row.barBg:SetColorTexture(1, 1, 1, 0.10)
+                row.barBg:SetColorTexture(UI.RGB(UI.INK, 0.10))
                 row.barBg:SetHeight(3)
                 row.bar = row:CreateTexture(nil, "OVERLAY")
                 row.bar:SetHeight(3)
             end
-            local ar, ag, ab = UI.Accent()
-            row.bar:SetColorTexture(ar, ag, ab, 0.9)
+            -- (on the amber block of the step to do now, the bar is drawn in the window's colour)
+            if d.cur then
+                row.barBg:SetColorTexture(UI.RGB(UI.BG, 0.25))
+                row.bar:SetColorTexture(UI.RGB(UI.BG, 1))
+            else
+                row.barBg:SetColorTexture(UI.RGB(UI.INK, 0.10))
+                row.bar:SetColorTexture(UI.RGB(UI.ACCENT, 0.9))
+            end
             h = h + 5
             row.barBg:ClearAllPoints()
             row.barBg:SetPoint("BOTTOMLEFT", d.item and 20 or 0, 0)
@@ -4187,9 +4214,9 @@ local function MatPrice(id, qty)
     local mk, rec = MakeCost(id, qty)
     local from = src and FromScan(src, age)
     if c and mk and mk < c then
-        return mk, ("  |cffffffff%s|r  |cff" .. UI.GOOD .. "or make for %s (%s)|r"):format(Money(c), Money(mk), rec.prof), from
+        return mk, ("  |cff" .. UI.INK_HEX .. "%s|r  |cff" .. UI.GOOD .. "or make for %s (%s)|r"):format(Money(c), Money(mk), rec.prof), from
     elseif c then
-        return c, ("  |cffffffff%s|r%s"):format(Money(c), enough == false and "  |cff" .. UI.WARN .. "(fewer listed)|r" or ""), from
+        return c, ("  |cff" .. UI.INK_HEX .. "%s|r%s"):format(Money(c), enough == false and "  |cff" .. UI.WARN .. "(fewer listed)|r" or ""), from
     elseif mk then
         return mk, ("  |cff" .. UI.GOOD .. "make for %s (%s)|r"):format(Money(mk), rec.prof), from
     end
@@ -4241,7 +4268,7 @@ function Learn.PriceRows(add)
 
     local e = pick
     add({ icon = e.out > 0 and e.out or nil, spell = e.spell, indent = true,
-          text = ("|cffffd25a%s|r  |cff" .. UI.MUTED_HEX .. "%s %d, %s%s|r"):format(e.name, e.prof, e.skill,
+          text = ("|cff" .. UI.ACCENT_HEX .. "%s|r  |cff" .. UI.MUTED_HEX .. "%s %d, %s%s|r"):format(e.name, e.prof, e.skill,
               e.trainer and "from a trainer" or "from a recipe or pattern",
               n > 1 and (" - for " .. n .. " crafts") or ""),
           button = #matches > 1 and "Back to list" or nil, enabled = true,
@@ -4259,7 +4286,7 @@ function Learn.PriceRows(add)
               text = MatText(m.id, qty) .. priceText .. ("  |cff" .. UI.MUTED_HEX .. "you %d, alts %d|r"):format(have, alts) })
     end
     add({ indent = true,
-          text = (total > 0 and ("About |cffffffff%s|r for it all"):format(Money(total)) or "No prices yet")
+          text = (total > 0 and ("About |cff" .. UI.INK_HEX .. "%s|r for it all"):format(Money(total)) or "No prices yet")
               .. (unpriced > 0 and total > 0 and (", %d without a price"):format(unpriced) or "")
               .. (from and ("  |cff" .. UI.MUTED_HEX .. "(prices: %s)|r"):format(from) or ""),
           button = "Plan", enabled = true,
@@ -4501,8 +4528,7 @@ local function BuildSide(parent)
     side:SetResizable(true)
     if side.SetResizeBounds then side:SetResizeBounds(280, 240, 700, 800) end
     side:SetFrameStrata("HIGH")
-    UI.Fill(side, 0.045, 0.045, 0.05, 0.96)
-    UI.Border(side)
+    UI.Surface(side, 0.96)
     side:EnableMouse(true)
     side:SetMovable(true)
     side:RegisterForDrag("LeftButton")
@@ -4513,7 +4539,7 @@ local function BuildSide(parent)
         db.sidePos = { p, rp, x, y }
     end)
 
-    side.title = UI.Text(side, 13)
+    side.title = UI.Text(side, 13, UI.Accent())
     side.title:SetPoint("TOPLEFT", 10, -8)
     side.title:SetText("Plan mats")
     -- x: away until the profession window is opened again
@@ -4524,7 +4550,7 @@ local function BuildSide(parent)
     closeSide:SetScript("OnClick", function() side:Hide() end)
     closeSide:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Hide until you open the profession window again", 1, 1, 1)
+        GameTooltip:SetText("Hide until you open the profession window again", UI.INK[1], UI.INK[2], UI.INK[3])
         GameTooltip:Show()
     end)
     closeSide:SetScript("OnLeave", UI.HideTip)
@@ -4543,8 +4569,7 @@ local function BuildSide(parent)
     side.qty:SetMaxLetters(4)
     side.qty:SetJustifyH("CENTER")
     UI.SetFont(side.qty, 12)
-    UI.Fill(side.qty, 0, 0, 0, 0.5)
-    UI.Border(side.qty)
+    UI.Rule(side.qty, "BOTTOM"):SetColorTexture(UI.RGB(UI.MUTED, 0.7))
     side.qty:SetText("1")
     side.qty:SetScript("OnTextChanged", function() side:Refresh() end)
     side.qty:SetScript("OnEnterPressed", side.qty.ClearFocus)
@@ -4583,13 +4608,13 @@ local function BuildSide(parent)
         r.icon:SetPoint("LEFT")
         r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
         -- a column a number, each under its heading
-        r.alts = UI.Text(r, 11, 1, 1, 1, "RIGHT")
+        r.alts = UI.Text(r, 11, nil, nil, nil, "RIGHT")
         r.alts:SetPoint("RIGHT")
         r.alts:SetWidth(44)
-        r.have = UI.Text(r, 11, 1, 1, 1, "RIGHT")
+        r.have = UI.Text(r, 11, nil, nil, nil, "RIGHT")
         r.have:SetPoint("RIGHT", r.alts, "LEFT", 0, 0)
         r.have:SetWidth(44)
-        r.need = UI.Text(r, 11, 1, 1, 1, "RIGHT")
+        r.need = UI.Text(r, 11, nil, nil, nil, "RIGHT")
         r.need:SetPoint("RIGHT", r.have, "LEFT", 0, 0)
         r.need:SetWidth(44)
         r.name = UI.Text(r, 11)
@@ -4600,7 +4625,7 @@ local function BuildSide(parent)
             -- the note beside the name (make 3, learn it first...) in full
             if self.note and GameTooltip:IsOwned(self) then
                 GameTooltip:AddLine(" ")
-                GameTooltip:AddLine(self.note, 1, 0.82, 0.2, true)
+                GameTooltip:AddLine(self.note, UI.ACCENT[1], UI.ACCENT[2], UI.ACCENT[3], true)
                 GameTooltip:Show()
             end
         end)
@@ -4696,13 +4721,13 @@ local function BuildSide(parent)
                 if e.kind == "vendor" then
                     tag = "  |cff" .. UI.MUTED_HEX .. "vendor|r"
                 elseif e.kind == "make" then
-                    tag = ("  |cffffd233make %d%s|r"):format(e.make, (e.maker and e.maker ~= "you") and (" - " .. Alts.Display(e.maker)) or "")
-                        .. (e.learn and ("  |cff" .. UI.WARN .. "" .. Learn.Text(e.learn) .. "|r") or "")
+                    tag = ("  |cff" .. UI.ACCENT_HEX .. "make %d%s|r"):format(e.make, (e.maker and e.maker ~= "you") and (" - " .. Alts.Display(e.maker)) or "")
+                        .. (e.learn and ("  |cff" .. UI.WARN .. Learn.Text(e.learn) .. "|r") or "")
                 end
                 r.name:SetText(iname .. tag)
                 r.note = tag ~= "" and (tag:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("^%s+", "")) or nil
-                if e.kind == "vendor" then r.name:SetTextColor(0.6, 0.6, 0.62) else r.name:SetTextColor(UI.QualityColor(q)) end
-                local hc = (e.kind == "ok") and "59d959" or (e.kind == "vendor" and "9e9ea8" or "ff7070")
+                if e.kind == "vendor" then r.name:SetTextColor(UI.RGB(UI.MUTED)) else r.name:SetTextColor(UI.QualityColor(q)) end
+                local hc = (e.kind == "ok") and UI.GOOD or (e.kind == "vendor" and UI.MUTED_HEX or UI.BAD)
                 r.need:SetText(e.need)
                 r.have:SetText(("|cff%s%d|r"):format(hc, e.have))
                 r.alts:SetText(e.alts)
@@ -4714,7 +4739,7 @@ local function BuildSide(parent)
         self.short = request
         local parts = {}
         -- (first, so the three lines of room never cut it off)
-        if hidden > 0 then parts[#parts + 1] = ("|cffffd233%d more %s: drag the corner to make the panel taller.|r"):format(hidden, hidden == 1 and "row" or "rows") end
+        if hidden > 0 then parts[#parts + 1] = ("|cff" .. UI.WARN .. "%d more %s: drag the corner to make the panel taller.|r"):format(hidden, hidden == 1 and "row" or "rows") end
         if tot.request > 0 then parts[#parts + 1] = ("Plan: %d from your alts."):format(tot.request) end
         for _, e in ipairs(rows) do
             if e.kind == "make" then
@@ -5029,7 +5054,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
                     Alts.Display(Alts.MyName()), list, Alts.Display(j.to), bank and " (some are in your bank: take them out first)" or ""))
                 -- on screen too, so it isn't lost in chat
                 if UIErrorsFrame and UIErrorsFrame.AddMessage then
-                    UIErrorsFrame:AddMessage(("JaseTools: send %d item(s) to %s"):format(n, Alts.Display(j.to)), 0.05, 0.82, 0.62)
+                    UIErrorsFrame:AddMessage(("JaseTools: send %d item(s) to %s"):format(n, Alts.Display(j.to)), UI.RGB(UI.GOOD_RGB))
                 end
             end
             -- (nothing opens by itself: the Today page and the plan popout show the job)
@@ -5049,10 +5074,9 @@ function AskKeep(id)
         prompt:SetPoint("CENTER", 0, 120)
         prompt:SetFrameStrata("DIALOG")
         prompt:EnableMouse(true)
-        UI.Fill(prompt, 0.045, 0.045, 0.05, 0.97)
-        UI.Border(prompt)
+        UI.Surface(prompt, 0.97)
         tinsert(UISpecialFrames, "JaseQoLKeepPrompt")
-        prompt.text = UI.Text(prompt, 12, 1, 1, 1, "CENTER")
+        prompt.text = UI.Text(prompt, 12, nil, nil, nil, "CENTER")
         prompt.text:SetPoint("TOPLEFT", 10, -12)
         prompt.text:SetPoint("TOPRIGHT", -10, -12)
         prompt.text:SetWordWrap(true)
@@ -5064,8 +5088,7 @@ function AskKeep(id)
         prompt.box:SetMaxLetters(5)
         prompt.box:SetJustifyH("CENTER")
         UI.SetFont(prompt.box, 12)
-        UI.Fill(prompt.box, 0, 0, 0, 0.5)
-        UI.Border(prompt.box)
+        UI.Rule(prompt.box, "BOTTOM"):SetColorTexture(UI.RGB(UI.MUTED, 0.7))
         local function Accept()
             local n = tonumber(prompt.box:GetText())
             if n and prompt.itemID then db.keep[prompt.itemID] = n > 0 and math.floor(n) or nil end

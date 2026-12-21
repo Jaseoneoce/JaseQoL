@@ -136,24 +136,24 @@ local function Tooltip(self)
     local step = StepNeeds()
     if not (step and JQ.Requests) then return end
     GameTooltip:SetOwner(self, "ANCHOR_TOP")
-    GameTooltip:SetText("Plan the materials", 1, 1, 1)
-    GameTooltip:AddLine(Label(step), 1, 0.82, 0.35)
+    GameTooltip:SetText("Plan the materials", UI.RGB(UI.INK))
+    GameTooltip:AddLine(Label(step), UI.Accent())
     local rows = Work(step)
     local bags = JQ.Requests.Holdings(JQ.Alts.MyName())
     for _, e in ipairs(rows) do
         do
             -- what a make needs is listed under it, indented
-            local what = (e.kind == "ok" and ((bags[e.id] or 0) >= e.need and "|cff" .. UI.GOOD .. "in your bags|r" or "|cffffd25ayour bank or mail|r"))
+            local what = (e.kind == "ok" and ((bags[e.id] or 0) >= e.need and "|cff" .. UI.GOOD .. "in your bags|r" or "|cff" .. UI.WARN .. "your bank or mail|r"))
                 or (e.kind == "vendor" and "|cff" .. UI.MUTED_HEX .. "from a vendor|r")
-                or (e.kind == "alts" and "|cffffd25afrom alts|r")
-                or (e.kind == "make" and ("|cffffd25amake %d|r"):format(e.makeQty or 0))
+                or (e.kind == "alts" and "|cff" .. UI.WARN .. "from alts|r")
+                or (e.kind == "make" and UI.Color(UI.WARN, ("make %d"):format(e.makeQty or 0)))
                 or "|cff" .. UI.BAD .. "buy it|r"
             GameTooltip:AddDoubleLine(("   "):rep(e.depth) .. JQ.Requests.ItemText(e.id, e.need),
-                ("have %d, alts %d  %s"):format(e.have, e.alts, what), 0.9, 0.9, 0.9, 0.7, 0.7, 0.7)
+                ("have %d, alts %d  %s"):format(e.have, e.alts, what), UI.INK[1], UI.INK[2], UI.INK[3], UI.RGB(UI.MUTED))
         end
     end
     GameTooltip:AddLine("Plans a bank run for what's in your own bank or mail, asks your alts for the rest and plans who sends what. What no alt has goes on the shopping list"
-        .. (JQ.Requests.ShoppingListAPI() and " and into Auctionator's JaseTools shopping list." or "."), 0.8, 0.8, 0.8, true)
+        .. (JQ.Requests.ShoppingListAPI() and " and into Auctionator's JaseTools shopping list." or "."), UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
     GameTooltip:Show()
 end
 

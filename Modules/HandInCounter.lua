@@ -43,6 +43,8 @@ local floor, min, max = math.floor, math.min, math.max
 
 local DB
 local AR, AG, AB = UI.Accent()
+local IR, IG, IB = UI.RGB(UI.INK)
+local MR, MG, MB = UI.RGB(UI.MUTED)
 
 local function Secret(v) return issecretvalue ~= nil and issecretvalue(v) or false end
 local function Num(n) return BreakUpLargeNumbers and BreakUpLargeNumbers(n) or tostring(n) end
@@ -166,20 +168,20 @@ end
 local function Panel(name, parent, w, h)
     local f = CreateFrame("Frame", name, parent or UIParent)
     f:SetSize(w, h)
-    UI.Fill(f, 0.045, 0.045, 0.05, 0.96)
-    UI.Border(f)
+    UI.Surface(f)   -- (it floats on the game world)
     f:EnableMouse(true)
     return f
 end
 
-local function Text(parent, size, justify)
-    return UI.Text(parent, size, 1, 1, 1, justify)
-end
-
+-- A number box: no box, one rule under the figure.
 local function NumBox(parent, w)
-    local e = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
+    local e = CreateFrame("EditBox", nil, parent)
     e:SetSize(w or 70, 20)
     e:SetAutoFocus(false)
+    e:SetTextInsets(4, 4, 0, 0)
+    UI.SetFont(e, 12)
+    e:SetTextColor(IR, IG, IB)
+    UI.Rule(e, "BOTTOM"):SetColorTexture(UI.RGB(UI.MUTED, 0.7))
     e:SetNumeric(true)
     e:SetMaxLetters(9)
     e:SetScript("OnEnterPressed", e.ClearFocus)
@@ -257,47 +259,37 @@ local function BarTooltip(self)
     local e = self.entry
     if not e then return end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    GameTooltip:SetText(e.shown or e.name or "?", 1, 1, 1)
+    GameTooltip:SetText(e.shown or e.name or "?", IR, IG, IB)
     if e.maximum then
-        GameTooltip:AddDoubleLine("Standing", e.standing or "", 1, 1, 1, 1, 1, 1)
+        GameTooltip:AddDoubleLine("Standing", e.standing or "", IR, IG, IB, IR, IG, IB)
         if not e.capped then
             GameTooltip:AddDoubleLine("Reputation", ("%s / %s (%.1f%%)"):format(Num(e.current), Num(e.maximum),
-                e.current / e.maximum * 100), 1, 1, 1, 1, 1, 1)
+                e.current / e.maximum * 100), IR, IG, IB, IR, IG, IB)
         end
         if e.gain > 0 then
-            GameTooltip:AddDoubleLine("Hand-ins in your bags", e.count .. "  (+" .. Num(e.gain) .. ")", AR, AG, AB, 1, 1, 1)
+            GameTooltip:AddDoubleLine("Hand-ins in your bags", e.count .. "  (+" .. Num(e.gain) .. ")", AR, AG, AB, IR, IG, IB)
             if not e.capped then
                 local after = e.current + e.gain
                 if after >= e.maximum then
-                    GameTooltip:AddDoubleLine("After handing in", "next rank, +" .. Num(after - e.maximum) .. " into it", 1, 1, 1, 1, 1, 1)
+                    GameTooltip:AddDoubleLine("After handing in", "next rank, +" .. Num(after - e.maximum) .. " into it", IR, IG, IB, IR, IG, IB)
                 else
                     GameTooltip:AddDoubleLine("After handing in", ("%s / %s (%.1f%%)"):format(Num(after), Num(e.maximum),
-                        after / e.maximum * 100), 1, 1, 1, 1, 1, 1)
+                        after / e.maximum * 100), IR, IG, IB, IR, IG, IB)
                 end
             end
         end
     else
-        GameTooltip:AddLine("The game hasn't told JaseTools about this faction yet.", 0.6, 0.6, 0.65, true)
+        GameTooltip:AddLine("The game hasn't told JaseTools about this faction yet.", MR, MG, MB, true)
     end
-    if e.index then GameTooltip:AddLine("Right-click to take this bar away.", 0.6, 0.6, 0.65) end
+    if e.index then GameTooltip:AddLine("Right-click to take this bar away.", MR, MG, MB) end
     GameTooltip:Show()
 end
 
 local function MakeBar(i)
     local b = CreateFrame("Button", nil, main)
     b:SetSize(BAR_W, BAR_H - 4)
-    UI.Fill(b, 0, 0, 0, 0.6)
-    -- A light outline: the shared black UI.Border vanishes against the dark panel.
-    local function edge()
-        local t = b:CreateTexture(nil, "BORDER", nil, 7)
-        t:SetColorTexture(1, 1, 1, 0.45)
-        return t
-    end
-    local et, eb, el, er = edge(), edge(), edge(), edge()
-    et:SetPoint("TOPLEFT"); et:SetPoint("TOPRIGHT"); et:SetHeight(1)
-    eb:SetPoint("BOTTOMLEFT"); eb:SetPoint("BOTTOMRIGHT"); eb:SetHeight(1)
-    el:SetPoint("TOPLEFT"); el:SetPoint("BOTTOMLEFT"); el:SetWidth(1)
-    er:SetPoint("TOPRIGHT"); er:SetPoint("BOTTOMRIGHT"); er:SetWidth(1)
+    -- no outline: the unfilled part of the bar is the rule colour
+    UI.Fill(b, UI.RGB(UI.RULE, 1))
     b.bar = CreateFrame("StatusBar", nil, b)
     b.bar:SetPoint("TOPLEFT", 1, -1)
     b.bar:SetPoint("BOTTOMRIGHT", -1, 1)
@@ -306,13 +298,13 @@ local function MakeBar(i)
     local top = CreateFrame("Frame", nil, b.bar)
     top:SetAllPoints()
     b.gain = top:CreateTexture(nil, "ARTWORK")
-    b.gain:SetColorTexture(1, 1, 1, 0.30)
+    b.gain:SetColorTexture(UI.RGB(UI.INK, 0.30))
     b.mark = top:CreateTexture(nil, "OVERLAY")
-    b.mark:SetColorTexture(1, 1, 1, 0.95)
+    b.mark:SetColorTexture(UI.RGB(UI.INK, 0.95))
     b.mark:SetWidth(2)
-    b.value = Text(top, 10, "RIGHT")
+    b.value = UI.Text(top, 10, nil, nil, nil, "RIGHT")
     b.value:SetPoint("RIGHT", -5, 0)
-    b.name = Text(top, 10)
+    b.name = UI.Text(top, 10)
     b.name:SetPoint("LEFT", 5, 0)
     b.name:SetPoint("RIGHT", b.value, "LEFT", -6, 0)
     b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -392,19 +384,19 @@ local function RowTooltip(self)
     local n, left = HandIns(t, c)
     GameTooltip:AddLine(" ")
     if (t.per or 0) > 0 then
-        GameTooltip:AddDoubleLine("Hand-ins ready", n .. "  (" .. t.per .. " each)", 1, 1, 1, AR, AG, AB)
+        GameTooltip:AddDoubleLine("Hand-ins ready", n .. "  (" .. t.per .. " each)", IR, IG, IB, AR, AG, AB)
         if left > 0 then
-            GameTooltip:AddDoubleLine("For the next one", (t.per - left) .. " more", 1, 1, 1, 1, 1, 1)
+            GameTooltip:AddDoubleLine("For the next one", (t.per - left) .. " more", IR, IG, IB, IR, IG, IB)
         end
         if (t.rep or 0) > 0 then
             GameTooltip:AddDoubleLine("Reputation" .. (t.factionName and (" (" .. t.factionName .. ")") or ""),
-                "+" .. Num(n * t.rep), 1, 1, 1, 1, 1, 1)
+                "+" .. Num(n * t.rep), IR, IG, IB, IR, IG, IB)
         end
         if (t.xp or 0) > 0 then
-            GameTooltip:AddDoubleLine("Experience", "+" .. Num(n * t.xp), 1, 1, 1, 1, 1, 1)
+            GameTooltip:AddDoubleLine("Experience", "+" .. Num(n * t.xp), IR, IG, IB, IR, IG, IB)
         end
     end
-    GameTooltip:AddLine("Click to set up the hand-in.", 0.6, 0.6, 0.65)
+    GameTooltip:AddLine("Click to set up the hand-in.", MR, MG, MB)
     GameTooltip:Show()
 end
 
@@ -413,23 +405,21 @@ local function MakeRow(i)
     r:SetHeight(ROW_H)
     r:SetPoint("TOPLEFT", 1, -(HEAD + (i - 1) * ROW_H))
     r:SetPoint("TOPRIGHT", -1, -(HEAD + (i - 1) * ROW_H))
-    local hl = r:CreateTexture(nil, "HIGHLIGHT")
-    hl:SetAllPoints()
-    hl:SetColorTexture(1, 1, 1, 0.06)
+    UI.Hover(r)
     r.icon = r:CreateTexture(nil, "ARTWORK")
     r.icon:SetSize(28, 28)
     r.icon:SetPoint("LEFT", 6, 0)
     r.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-    r.count = Text(r, 15, "RIGHT")
+    r.count = UI.Text(r, 15, nil, nil, nil, "RIGHT")
     r.count:SetPoint("TOPRIGHT", -8, -4)
-    r.name = Text(r, 12)
+    r.name = UI.Text(r, 12)
     r.name:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 6, 0)
     r.name:SetPoint("RIGHT", r.count, "LEFT", -6, 0)
-    r.sub = Text(r, 11)
+    r.sub = UI.Text(r, 11)
     r.sub:SetPoint("BOTTOMLEFT", r.icon, "BOTTOMRIGHT", 6, 0)
-    r.reward = Text(r, 11, "RIGHT")
+    r.reward = UI.Text(r, 11, nil, nil, nil, "RIGHT")
     r.reward:SetPoint("BOTTOMRIGHT", -8, 5)
-    r.reward:SetTextColor(0.62, 0.62, 0.66)
+    r.reward:SetTextColor(MR, MG, MB)
     -- the count on the left stops where the reward on the right begins: they never run into each other
     r.sub:SetPoint("RIGHT", r.reward, "LEFT", -6, 0)
     r.index = i
@@ -461,16 +451,16 @@ function PaintRows()
                 r.sub:SetFormattedText("|cff%s%d hand-in%s|r%s", UI.AccentHex(), n, n == 1 and "" or "s",
                     left > 0 and ("  +" .. left .. "/" .. t.per) or "")
             else
-                r.count:SetTextColor(1, 1, 1)
-                r.sub:SetFormattedText("|cffa0a0a8%d more for a hand-in|r", t.per - left)
+                r.count:SetTextColor(IR, IG, IB)
+                r.sub:SetFormattedText("|cff" .. UI.MUTED_HEX .. "%d more for a hand-in|r", t.per - left)
             end
             local parts = {}
             if (t.rep or 0) > 0 and n > 0 then parts[#parts + 1] = "+" .. Num(n * t.rep) .. " rep" end
             if (t.xp or 0) > 0 and n > 0 then parts[#parts + 1] = "+" .. Num(n * t.xp) .. " xp" end
             r.reward:SetText(table.concat(parts, "  "))
         else
-            r.count:SetTextColor(1, 1, 1)
-            r.sub:SetText("|cffa0a0a8click to set the hand-in|r")
+            r.count:SetTextColor(IR, IG, IB)
+            r.sub:SetText("|cff" .. UI.MUTED_HEX .. "click to set the hand-in|r")
             r.reward:SetText("")
         end
         r:Show()
@@ -522,7 +512,7 @@ local function BuildMain()
     main:SetScript("OnShow", function() DB.shown = true; PaintRows() end)
     main:SetScript("OnHide", function() DB.shown = false end)
 
-    local title = Text(main, 13)
+    local title = UI.Text(main, 13)
     title:SetPoint("TOPLEFT", 8, -6)
     title:SetText("Hand-in counter")
     title:SetTextColor(AR, AG, AB)
@@ -540,12 +530,12 @@ local function BuildMain()
         picker:SetShown(not picker:IsShown())
     end)
 
-    main.empty = Text(main, 11, "CENTER")
+    main.empty = UI.Text(main, 11, nil, nil, nil, "CENTER")
     main.empty:SetPoint("TOPLEFT", 8, -HEAD)
     main.empty:SetPoint("TOPRIGHT", -8, -HEAD)
     main.empty:SetHeight(ROW_H)
     main.empty:SetWordWrap(true)
-    main.empty:SetTextColor(UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
+    main.empty:SetTextColor(MR, MG, MB)
     main.empty:SetText("Press + Add, or drop an item from your bags here.")
 end
 
@@ -558,12 +548,12 @@ function BuildEditor()
     editor:SetFrameStrata("HIGH")
     editor:Hide()
 
-    editor.title = Text(editor, 13)
+    editor.title = UI.Text(editor, 13)
     editor.title:SetPoint("TOPLEFT", 10, -8)
     editor.title:SetPoint("RIGHT", -10, 0)
 
     local function Field(label, y, key)
-        local l = Text(editor, 11)
+        local l = UI.Text(editor, 11)
         l:SetPoint("TOPLEFT", 10, y - 4)
         l:SetText(label)
         local e = NumBox(editor, 76)
@@ -581,10 +571,10 @@ function BuildEditor()
     Field("Reputation per hand-in", -58, "rep")
     Field("XP per hand-in", -84, "xp")
 
-    local fl = Text(editor, 11)
+    local fl = UI.Text(editor, 11)
     fl:SetPoint("TOPLEFT", 10, -114)
     fl:SetText("Faction")
-    editor.faction = Text(editor, 11, "RIGHT")
+    editor.faction = UI.Text(editor, 11, nil, nil, nil, "RIGHT")
     editor.faction:SetPoint("TOPRIGHT", -10, -114)
     editor.faction:SetPoint("LEFT", fl, "RIGHT", 6, 0)
 
@@ -603,13 +593,13 @@ function BuildEditor()
         Refresh()
     end)
 
-    local cb = CreateFrame("CheckButton", nil, editor, "UICheckButtonTemplate")
-    cb:SetSize(22, 22)
-    cb:SetPoint("TOPLEFT", 6, -156)
-    local cl = Text(editor, 11)
-    cl:SetPoint("LEFT", cb, "RIGHT", 2, 0)
-    cl:SetText("Update these when I hand in")
+    -- a switch: the inverted block when it is on
+    local cb = UI.Button(editor, "Update these when I hand in", 230, 20)
+    cb:SetPoint("TOPLEFT", 10, -157)
+    function cb:SetChecked(on) self:SetOn(on and true or false) end
+    function cb:GetChecked() return self.on and true or false end
     cb:SetScript("OnClick", function(self)
+        self:SetChecked(not self:GetChecked())
         local t = DB.trackers[editor.index]
         if t then t.auto = self:GetChecked() and true or false end
     end)
@@ -637,7 +627,7 @@ function OpenEditor(index)
     editor.per:SetText(tostring(t.per or 0))
     editor.rep:SetText(tostring(t.rep or 0))
     editor.xp:SetText(tostring(t.xp or 0))
-    editor.faction:SetText(t.factionName or "|cffa0a0a8none|r")
+    editor.faction:SetText(t.factionName or "|cff" .. UI.MUTED_HEX .. "none|r")
     editor.auto:SetChecked(t.auto ~= false)
     PlaceBeside(editor)
     editor:Show()
@@ -699,10 +689,9 @@ local function MakeCell(i)
     b.icon = b:CreateTexture(nil, "ARTWORK")
     b.icon:SetAllPoints()
     b.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-    local hl = b:CreateTexture(nil, "HIGHLIGHT")
-    hl:SetAllPoints()
-    hl:SetColorTexture(1, 1, 1, 0.25)
-    b.count = b:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
+    UI.Hover(b)
+    b.count = UI.Text(b, 10, nil, nil, nil, "RIGHT")
+    UI.SetFont(b.count, 10, "OUTLINE")   -- (it sits on an icon)
     b.count:SetPoint("BOTTOMRIGHT", -1, 1)
     b.tick = b:CreateTexture(nil, "OVERLAY")
     b.tick:SetAllPoints()
@@ -755,12 +744,11 @@ local function MakeRepRow(i)
     local b = CreateFrame("Button", nil, picker.child)
     b:SetSize(COLS * CELL, REP_H)
     b:SetPoint("TOPLEFT", 0, -(i - 1) * REP_H)
-    b.tick = UI.Fill(b, AR, AG, AB, 0.22)
-    UI.Fill(b, 1, 1, 1, 0.08, "HIGHLIGHT")
-    b.standing = Text(b, 10, "RIGHT")
+    b.tick = UI.Fill(b, AR, AG, AB, 1)   -- picked: the inverted block
+    UI.Hover(b)
+    b.standing = UI.Text(b, 10, MR, MG, MB, "RIGHT")
     b.standing:SetPoint("RIGHT", -4, 0)
-    b.standing:SetTextColor(UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
-    b.name = Text(b, 11)
+    b.name = UI.Text(b, 11)
     b.name:SetPoint("LEFT", 4, 0)
     b.name:SetPoint("RIGHT", b.standing, "LEFT", -6, 0)
     b:SetScript("OnClick", function(self)
@@ -800,7 +788,10 @@ local function PaintPicker()
         b.entry = e
         b.name:SetText(e.name)
         b.standing:SetText(e.standing)
-        b.tick:SetShown(HasFaction(e.id) ~= nil)
+        local on = HasFaction(e.id) ~= nil
+        b.tick:SetShown(on)
+        UI.InvertText(b.name, on)
+        UI.InvertText(b.standing, on, MR, MG, MB)
         b:Show()
     end
     for i = #reps + 1, #repRows do repRows[i]:Hide() end
@@ -826,22 +817,49 @@ function BuildPicker()
     picker.repBtn:SetPoint("LEFT", picker.curBtn, "RIGHT", 4, 0)
     picker.repBtn:SetScript("OnClick", function() picker.mode = "rep"; PaintPicker() end)
 
-    local scroll = CreateFrame("ScrollFrame", "HandInCounterPickerScroll", picker, "UIPanelScrollFrameTemplate")
+    -- (a plain scroll frame: the mouse wheel moves it, and a thin thumb shows where you are)
+    local scroll = CreateFrame("ScrollFrame", "HandInCounterPickerScroll", picker)
     scroll:SetPoint("TOPLEFT", 10, -34)
     scroll:SetPoint("BOTTOMRIGHT", -30, 40)
     picker.child = CreateFrame("Frame", nil, scroll)
     picker.child:SetSize(COLS * CELL, 1)
     scroll:SetScrollChild(picker.child)
+    local thumb = picker:CreateTexture(nil, "OVERLAY")
+    thumb:SetColorTexture(UI.RGB(UI.MUTED, 0.6))
+    thumb:SetWidth(4)
+    local function PlaceThumb()
+        local range = scroll:GetVerticalScrollRange() or 0
+        local h = scroll:GetHeight() or 0
+        thumb:SetShown(range > 0 and h > 0)
+        if range <= 0 or h <= 0 then
+            if (scroll:GetVerticalScroll() or 0) ~= 0 then scroll:SetVerticalScroll(0) end
+            return
+        end
+        local now = scroll:GetVerticalScroll() or 0
+        local at = min(range, max(0, now))
+        if at ~= now then scroll:SetVerticalScroll(at) end
+        local th = max(20, h * h / (h + range))
+        thumb:SetHeight(th)
+        thumb:ClearAllPoints()
+        thumb:SetPoint("TOPLEFT", scroll, "TOPRIGHT", 8, -(h - th) * at / range)
+    end
+    scroll:EnableMouseWheel(true)
+    scroll:SetScript("OnMouseWheel", function(self, delta)
+        local range = self:GetVerticalScrollRange() or 0
+        self:SetVerticalScroll(min(range, max(0, (self:GetVerticalScroll() or 0) - delta * CELL)))
+        PlaceThumb()
+    end)
+    scroll:SetScript("OnScrollRangeChanged", PlaceThumb)
 
-    picker.none = Text(picker, 11, "CENTER")
+    picker.none = UI.Text(picker, 11, nil, nil, nil, "CENTER")
     picker.none:SetPoint("CENTER", scroll, "CENTER")
     picker.none:SetText("Nothing here.")
     picker.none:SetWidth(COLS * CELL - 10)
     picker.none:SetWordWrap(true)
-    picker.none:SetTextColor(UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
+    picker.none:SetTextColor(MR, MG, MB)
 
     -- by ID, for things you do not hold yet
-    local l = Text(picker, 11)
+    local l = UI.Text(picker, 11)
     l:SetPoint("BOTTOMLEFT", 10, 15)
     l:SetText("ID")
     local box = NumBox(picker, 70)
@@ -878,10 +896,10 @@ local function BuildOverlay(holder, bar)
     overlay:SetAllPoints(bar)
     overlay:SetFrameLevel(bar:GetFrameLevel() + 1)
     overlay.fill = overlay:CreateTexture(nil, "ARTWORK")
-    overlay.fill:SetColorTexture(1, 1, 1, 0.30)
+    overlay.fill:SetColorTexture(UI.RGB(UI.INK, 0.30))
     overlay.mark = overlay:CreateTexture(nil, "OVERLAY")
-    overlay.mark:SetColorTexture(1, 1, 1, 0.95)
-    overlay.label = Text(overlay, 10, "RIGHT")
+    overlay.mark:SetColorTexture(UI.RGB(UI.INK, 0.95))
+    overlay.label = UI.Text(overlay, 10, nil, nil, nil, "RIGHT")
     overlay.label:SetPoint("RIGHT", bar, "RIGHT", -5, 0)
     overlay.holder = holder
     holder:HookScript("OnEnter", function(self)
@@ -889,12 +907,12 @@ local function BuildOverlay(holder, bar)
         if not (o:IsShown() and o.gain and GameTooltip:IsOwned(self)) then return end
         GameTooltip:AddLine(" ")
         GameTooltip:AddDoubleLine("Hand-ins in your bags", o.count .. "  (+" .. Num(o.gain) .. ")",
-            AR, AG, AB, 1, 1, 1)
+            AR, AG, AB, IR, IG, IB)
         if o.over > 0 then
-            GameTooltip:AddDoubleLine("After handing in", "next rank, +" .. Num(o.over) .. " into it", 1, 1, 1, 1, 1, 1)
+            GameTooltip:AddDoubleLine("After handing in", "next rank, +" .. Num(o.over) .. " into it", IR, IG, IB, IR, IG, IB)
         else
             GameTooltip:AddDoubleLine("After handing in",
-                ("%s / %s (%.1f%%)"):format(Num(o.after), Num(o.maximum), o.after / o.maximum * 100), 1, 1, 1, 1, 1, 1)
+                ("%s / %s (%.1f%%)"):format(Num(o.after), Num(o.maximum), o.after / o.maximum * 100), IR, IG, IB, IR, IG, IB)
         end
         GameTooltip:Show()
     end)

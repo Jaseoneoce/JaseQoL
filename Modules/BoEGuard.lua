@@ -31,9 +31,9 @@ local function Check(bag, slot)
     local bindType = select(14, GetItemInfoFn(link or info.itemID))
     if bindType ~= BIND_ON_EQUIP then return end
     local msg = "Sold a BoE item: " .. (link or "?") .. "  Buy it back from the Buyback tab if that was a mistake."
-    JQ.Print("|cffff4040" .. msg .. "|r")
+    JQ.Print("|cff" .. JQ.UI.BAD .. "" .. msg .. "|r")
     if RaidNotice_AddMessage and RaidWarningFrame then
-        RaidNotice_AddMessage(RaidWarningFrame, "Sold BoE: " .. (link or "?"), ChatTypeInfo and ChatTypeInfo.RAID_WARNING or { r = 1, g = 0.3, b = 0.2 })
+        RaidNotice_AddMessage(RaidWarningFrame, "Sold BoE: " .. (link or "?"), ChatTypeInfo and ChatTypeInfo.RAID_WARNING or { r = JQ.UI.BAD_RGB[1], g = JQ.UI.BAD_RGB[2], b = JQ.UI.BAD_RGB[3] })
     end
     if PlaySound and SOUNDKIT and SOUNDKIT.RAID_WARNING then PlaySound(SOUNDKIT.RAID_WARNING) end
 end

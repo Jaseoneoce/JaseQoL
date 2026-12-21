@@ -1,14 +1,16 @@
 -------------------------------------------------------------------------------
---  JaseTools: Mastercraft skin (EllesmereUI)
+--  JaseTools: Mastercraft skin (the Ledger look)
 --
 --  Mastercraft has four looks of its own; its flat "Classic" one is built from
 --  plain coloured panels (1px-bordered backdrops). With this skin on:
 --    * Mastercraft is put on Classic as it loads (JaseTools loads first, so the
 --      switch lands before Mastercraft reads it; your previous choice is kept
 --      and given back when the skin is switched off);
---    * through EllesmereUI's third-party skinning API the windows get EUI's
---      Shell, the panels EUI's neutral greys and black hairlines, Mastercraft's
---      blue accent becomes your EllesmereUI accent, and text uses your EUI font.
+--    * its colours are re-mapped to JaseTools' own palette (JQ.UI): windows
+--      and panels the window colour, their edges rule-coloured, plain text ink
+--      or muted, Mastercraft's blue accent amber, and text in your EllesmereUI
+--      font. With EllesmereUI it runs through its third-party skinning API (and
+--      shows under its Third-Party Addons switches); without, at login.
 --  Mastercraft builds its pages on demand, so new rows are picked up while a
 --  window is open. Turning the skin off needs a /reload.
 -------------------------------------------------------------------------------
@@ -19,13 +21,13 @@ local SKIN_NAME = "Mastercraft"
 JQ.AddModule({
     key = KEY,
     label = "Mastercraft skin",
-    description = "Gives Mastercraft the EllesmereUI look. Needs EllesmereUI Blizzard Skins+ and Mastercraft.",
-    longDescription = "Skins Mastercraft in the EllesmereUI style: EUI window frames, neutral dark panels, your EUI accent instead of Mastercraft's blue, and your EUI font. Puts Mastercraft on its flat Classic look underneath (your own choice comes back if you switch this off). Needs EllesmereUI Blizzard Skins+.",
+    description = "Gives Mastercraft the JaseTools Ledger look. Needs Mastercraft.",
+    longDescription = "Skins Mastercraft in the JaseTools Ledger look: black windows, rule-coloured lines, amber instead of Mastercraft's blue, and the game font EllesmereUI is set to when it is installed. Puts Mastercraft on its flat Classic look underneath (your own choice comes back if you switch this off).",
     default = true,
     needsReload = true,
 })
 
--- Big windows get EUI's window frame; the rest only recolours.
+-- Mastercraft's windows, and its small on-screen panels.
 local WINDOWS = {
     "MastercraftFrame", "MastercraftDetails", "MastercraftRecipePanel", "MastercraftMiniGuide",
     "MastercraftGoals", "MastercraftAltView", "MastercraftTradeBoard", "MastercraftLFGPanel",
@@ -33,7 +35,9 @@ local WINDOWS = {
 }
 local SMALL = { "MastercraftFarmHUD", "MastercraftFishBar", "MastercraftFishRecap" }
 
-local S
+local UI = JQ.UI
+local S          -- EllesmereUI skin facade, if present (only its font is used)
+local applied    -- the skin is on (set when EllesmereUI hands over, or at login without it)
 local done = setmetatable({}, { __mode = "k" })
 local fonted = setmetatable({}, { __mode = "k" })
 local busy = setmetatable({}, { __mode = "k" })
@@ -44,7 +48,7 @@ do
 end
 
 -------------------------------------------------------------------------------
---  Colour mapping: Mastercraft Classic's blue-tinted palette -> EUI
+--  Colour mapping: Mastercraft Classic's blue-tinted palette -> the Ledger
 -------------------------------------------------------------------------------
 local function Lum(r, g, b) return 0.299 * r + 0.587 * g + 0.114 * b end
 
@@ -53,9 +57,7 @@ local function IsAccentBlue(r, g, b)
 end
 
 local function AccentRGB()
-    local c = EllesmereUI and EllesmereUI.ELLESMERE_GREEN
-    if c and c.r then return c.r, c.g, c.b end
-    return 0.047, 0.824, 0.616
+    return UI.Accent()
 end
 
 local function MapFill(r, g, b, a)
@@ -64,11 +66,10 @@ local function MapFill(r, g, b, a)
         local ar, ag, ab = AccentRGB()
         return ar, ag, ab, a
     end
-    -- dark, blue-tinted greys -> neutral greys of the same brightness
-    local l = Lum(r, g, b)
-    if l < 0.32 and b >= r then
-        local v = 0.03 + l * 0.85
-        return v, v, v, a
+    -- dark, blue-tinted greys (windows, panels, rows) -> the window colour:
+    -- the Ledger has no panel colour, the rule-coloured edges tell them apart
+    if Lum(r, g, b) < 0.32 and b >= r then
+        return UI.BG[1], UI.BG[2], UI.BG[3], a
     end
     return r, g, b, a
 end
@@ -79,16 +80,38 @@ local function MapBorder(r, g, b, a)
         local ar, ag, ab = AccentRGB()
         return ar, ag, ab, a
     end
-    if Lum(r, g, b) < 0.35 and b >= r then return 0, 0, 0, a or 1 end
+    if Lum(r, g, b) < 0.35 and b >= r then return UI.RULE[1], UI.RULE[2], UI.RULE[3], a or 1 end
     return r, g, b, a
 end
 
+-- Plain text (white, or a neutral / blue-tinted grey) becomes ink, muted or
+-- dim by its brightness; text with a colour of its own (item quality, class,
+-- green / red status) passes through.
 local function MapText(r, g, b, a)
+    if not (r and g and b) then return r, g, b, a end
     if IsAccentBlue(r, g, b) then
         local ar, ag, ab = AccentRGB()
         return ar, ag, ab, a
     end
+    local hi, lo = math.max(r, g, b), math.min(r, g, b)
+    if hi - lo <= 0.16 and b >= r then
+        local l = Lum(r, g, b)
+        local c = (l >= 0.8 and UI.INK) or (l >= 0.45 and UI.MUTED) or (l >= 0.2 and UI.DIM) or nil
+        if c then return c[1], c[2], c[3], a end
+    end
     return r, g, b, a
+end
+
+-- The font EllesmereUI is set to (the lookup JQ.UI.SetFont does); nil when
+-- EllesmereUI is not there, and Mastercraft's own font stays.
+local function EUIFont()
+    if S and S.GetFont then
+        local p = S.GetFont()
+        if p then return p end
+    elseif EllesmereUI and EllesmereUI.GetFontPath then
+        local ok, p = pcall(EllesmereUI.GetFontPath)
+        if ok and type(p) == "string" then return p end
+    end
 end
 
 -------------------------------------------------------------------------------
@@ -133,22 +156,30 @@ local function HookTexture(t)
         self:SetVertexColor(nr, ng, nb, na)
         busy[self] = nil
     end)
+    -- re-apply what's there now (the hook leaves a colour that maps to itself)
     local r, g, b, a = t:GetVertexColor()
-    if r and IsAccentBlue(r, g, b) then t:SetVertexColor(r, g, b, a) end
+    if r then t:SetVertexColor(r, g, b, a) end
 end
 
 local function HookText(fs)
     if fonted[fs] then return end
     fonted[fs] = true
-    if reFont and S and S.Font then S.Font(fs) end
+    if reFont then
+        -- the same text at its own size and flags, in the EllesmereUI font
+        local path = EUIFont()
+        local _, size, flags = fs:GetFont()
+        if path and size then fs:SetFont(path, size, flags or "") end
+    end
     hooksecurefunc(fs, "SetTextColor", function(self, r, g, b, a)
-        if busy[self] or not IsAccentBlue(r, g, b) then return end
+        if busy[self] then return end
+        local nr, ng, nb, na = MapText(r, g, b, a)
+        if nr == r and ng == g and nb == b then return end
         busy[self] = true
-        self:SetTextColor(MapText(r, g, b, a))
+        self:SetTextColor(nr, ng, nb, na)
         busy[self] = nil
     end)
     local r, g, b, a = fs:GetTextColor()
-    if r and IsAccentBlue(r, g, b) then fs:SetTextColor(r, g, b, a) end
+    if r then fs:SetTextColor(r, g, b, a) end
 end
 
 local function SkinTree(root, depth)
@@ -165,7 +196,7 @@ local function SkinTree(root, depth)
             HookText(rg)
         elseif ot == "Texture" and not done[rg] then
             -- the mapping only touches dark blue-tinted greys and the blue accent,
-            -- so icons and art (white / own colours) pass through unchanged
+            -- so icons and art (white / own colours) pass through untinted
             HookTexture(rg)
         end
     end
@@ -174,14 +205,16 @@ local function SkinTree(root, depth)
 end
 
 -------------------------------------------------------------------------------
---  Windows: Shell once, then re-walk while open (pages are built on demand)
+--  Windows: walk once, then re-walk while open (pages are built on demand)
 -------------------------------------------------------------------------------
 local watching = {}
 
-local function Watch(f, shell)
+local function Watch(f)
     if watching[f] then return end
     watching[f] = true
-    if shell and S and S.Shell then S.Shell(f) end
+    -- (no frame of our own round it: Mastercraft's Classic windows are a flat
+    -- backdrop with a 1px border, which the mapping turns into the window
+    -- colour and a rule)
     SkinTree(f, 0)
     local ticker
     local function Start()
@@ -208,22 +241,23 @@ local function FindWindows()
     local missing = false
     for _, n in ipairs(WINDOWS) do
         local f = _G[n]
-        if f then Watch(f, true) else missing = true end
+        if f then Watch(f) else missing = true end
     end
     for _, n in ipairs(SMALL) do
         local f = _G[n]
-        if f then Watch(f, false) else missing = true end
+        if f then Watch(f) else missing = true end
     end
     if (not missing or triesLeft <= 0) and finder then finder:Cancel(); finder = nil end
 end
 JQ._mcFind = function(tries)
-    if not S then return end
+    if not applied then return end
     triesLeft = math.max(triesLeft, tries or 10)
     if not finder then finder = C_Timer.NewTicker(1, FindWindows) end
 end
 
 local function Apply(facade)
     S = facade
+    applied = true
     FindWindows()
     -- Mastercraft creates most windows the first time they are opened
     JQ._mcFind(60)
@@ -260,5 +294,14 @@ JQ.byKey[KEY].onLoad = function(enabled)
     if not enabled then return end
     if EllesmereUI and EllesmereUI.RegisterSkin then
         EllesmereUI.RegisterSkin(SKIN_NAME, Apply)
+    else
+        -- no EllesmereUI: the look is JaseTools' own, so it goes on at login
+        -- (when EllesmereUI would have handed over)
+        local at = CreateFrame("Frame")
+        at:RegisterEvent("PLAYER_LOGIN")
+        at:SetScript("OnEvent", function(self)
+            self:UnregisterEvent("PLAYER_LOGIN")
+            JQ.Try("Mastercraft skin", Apply)
+        end)
     end
 end

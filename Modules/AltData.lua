@@ -583,8 +583,9 @@ local function AddLines(tt, data)
     end
     if #lines == 0 then return end
     tt:AddLine(" ")
-    for _, l in ipairs(lines) do tt:AddDoubleLine(l[1], l[2], 1, 1, 1, 1, 1, 1) end
-    if #lines > 1 then tt:AddDoubleLine("|cff" .. JQ.UI.MUTED_HEX .. "Total|r", total, 1, 1, 1, 1, 1, 1) end
+    local r, g, b = JQ.UI.RGB(JQ.UI.INK)
+    for _, l in ipairs(lines) do tt:AddDoubleLine(l[1], l[2], r, g, b, r, g, b) end
+    if #lines > 1 then tt:AddDoubleLine("|cff" .. JQ.UI.MUTED_HEX .. "Total|r", total, r, g, b, r, g, b) end
     tt:Show()
 end
 

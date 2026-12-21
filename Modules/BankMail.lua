@@ -452,20 +452,18 @@ local function BuildPanel()
         if JQ.QueuePlanPopout then JQ.QueuePlanPopout() end
     end
     panel:Reanchor()
-    UI.Fill(panel, 0.045, 0.045, 0.05, 0.96)
-    UI.Border(panel)
+    UI.Surface(panel)   -- (it floats beside the game's mail window)
     panel:EnableMouse(true)
 
-    local title = UI.Text(panel, 13)
+    local title = UI.Text(panel, 13, UI.Accent())
     title:SetPoint("TOPLEFT", 10, -8)
     title:SetText("Send mats")
     local setup = UI.Button(panel, "Setup", 60, 20)
     setup:SetPoint("TOPRIGHT", -8, -6)
     setup:SetScript("OnClick", function() OpenSetup() end)
 
-    local altHead = UI.Text(panel, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
+    local altHead = UI.Heading(panel, "Send to")
     altHead:SetPoint("TOPLEFT", 10, -34)
-    altHead:SetText("Send to")
 
     panel.altButtons = {}
     panel.altArea = CreateFrame("Frame", nil, panel)
@@ -495,12 +493,12 @@ local function BuildPanel()
     end
     panel.list = UI.List(box, ROW_H, function(L)
         local row = CreateFrame("Button", nil, L)
-        UI.Fill(row, 1, 1, 1, 0.08, "HIGHLIGHT")
+        UI.Hover(row)
         row.icon = row:CreateTexture(nil, "ARTWORK")
         row.icon:SetSize(18, 18)
         row.icon:SetPoint("LEFT", 4, 0)
         row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-        row.count = UI.Text(row, 12, 1, 1, 1, "RIGHT")
+        row.count = UI.Text(row, 12, UI.INK[1], UI.INK[2], UI.INK[3], "RIGHT")
         row.count:SetPoint("RIGHT", -6, 0)
         row.name = UI.Text(row, 12)
         row.name:SetPoint("LEFT", row.icon, "RIGHT", 6, 0)
@@ -535,17 +533,17 @@ local function BuildPanel()
     panel.sendAll:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         if all then
-            GameTooltip:SetText("Stop", 1, 1, 1)
-            GameTooltip:AddLine("Stops after the mail being sent now.", 0.85, 0.85, 0.88, true)
+            GameTooltip:SetText("Stop", UI.INK[1], UI.INK[2], UI.INK[3])
+            GameTooltip:AddLine("Stops after the mail being sent now.", UI.INK[1], UI.INK[2], UI.INK[3], true)
         else
-            GameTooltip:SetText("Send to all", 1, 1, 1)
+            GameTooltip:SetText("Send to all", UI.INK[1], UI.INK[2], UI.INK[3])
             local list = AltsWithMats()
             if #list == 0 then
-                GameTooltip:AddLine("Nothing in your bags is assigned to any alt (Setup assigns materials).", 0.85, 0.85, 0.88, true)
+                GameTooltip:AddLine("Nothing in your bags is assigned to any alt (Setup assigns materials).", UI.INK[1], UI.INK[2], UI.INK[3], true)
             else
-                GameTooltip:AddLine("Mails every alt its materials, one alt after another:", 0.85, 0.85, 0.88, true)
+                GameTooltip:AddLine("Mails every alt its materials, one alt after another:", UI.INK[1], UI.INK[2], UI.INK[3], true)
                 for _, e in ipairs(list) do
-                    GameTooltip:AddDoubleLine(e.display, e.stacks .. (e.stacks == 1 and " stack" or " stacks"), 1, 1, 1, 0.62, 0.62, 0.66)
+                    GameTooltip:AddDoubleLine(e.display, e.stacks .. (e.stacks == 1 and " stack" or " stacks"), UI.INK[1], UI.INK[2], UI.INK[3], UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
                 end
             end
         end
@@ -555,10 +553,10 @@ local function BuildPanel()
     panel.send:SetScript("OnEnter", function(self)
         if self:IsEnabled() then return end
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Send mats", 1, 1, 1)
+        GameTooltip:SetText("Send mats", UI.INK[1], UI.INK[2], UI.INK[3])
         GameTooltip:AddLine((job and "Sending now: wait for it to finish.")
             or (db.lastAlt and "Nothing in your bags is assigned to this alt (Setup assigns materials).")
-            or "Pick an alt above first.", 0.85, 0.85, 0.88, true)
+            or "Pick an alt above first.", UI.INK[1], UI.INK[2], UI.INK[3], true)
         GameTooltip:Show()
     end)
     panel.send:SetScript("OnLeave", UI.HideTip)
@@ -566,7 +564,7 @@ local function BuildPanel()
         if db.lastAlt then StartSend(db.lastAlt) end
     end)
 
-    panel.status = UI.Text(panel, 11, 1, 0.82, 0.2)
+    panel.status = UI.Text(panel, 11, UI.WARN_RGB[1], UI.WARN_RGB[2], UI.WARN_RGB[3])
     panel.status:SetPoint("TOPLEFT", panel, "BOTTOMLEFT", 8, 47)
     panel.status:SetPoint("BOTTOMRIGHT", -8, 2)
     panel.status:SetJustifyH("CENTER")
@@ -614,13 +612,13 @@ local function BuildPanel()
                 end)
                 b:SetScript("OnEnter", function(self2)
                     GameTooltip:SetOwner(self2, "ANCHOR_RIGHT")
-                    GameTooltip:SetText(Alts.Display(self2.alt), 1, 1, 1)
+                    GameTooltip:SetText(Alts.Display(self2.alt), UI.INK[1], UI.INK[2], UI.INK[3])
                     local cats = AltCategories(self2.alt)
                     GameTooltip:AddLine(#cats > 0 and ("Gets: " .. table.concat(cats, ", "))
-                        or "Nothing assigned yet: press Setup.", 0.85, 0.85, 0.88, true)
+                        or "Nothing assigned yet: press Setup.", UI.INK[1], UI.INK[2], UI.INK[3], true)
                     local n = self2.stacks or 0
                     if n > 0 then
-                        GameTooltip:AddLine(("In your bags for them: %d stack%s."):format(n, n == 1 and "" or "s"), 0.30, 0.95, 0.40, true)
+                        GameTooltip:AddLine(("In your bags for them: %d stack%s."):format(n, n == 1 and "" or "s"), UI.GOOD_RGB[1], UI.GOOD_RGB[2], UI.GOOD_RGB[3], true)
                     end
                     GameTooltip:Show()
                 end)
@@ -691,7 +689,7 @@ local function BuildPanel()
         local mails = math.ceil(#stacks / MAX_ATTACH)
         self.summary:SetText((#stacks == 0 and "Nothing in your bags for them right now."
             or (#stacks .. " stacks  •  " .. mails .. " mail" .. (mails > 1 and "s" or "")))
-            .. (nKept > 0 and ("  •  |cffffd25a%d kept for quests|r"):format(nKept) or ""))
+            .. (nKept > 0 and ("  •  " .. UI.Color(UI.WARN, ("%d kept for quests"):format(nKept))) or ""))
         self.send:SetEnabledLook(#stacks > 0 and not job and not all)
     end
 
@@ -719,8 +717,7 @@ local function BuildSetup()
     menu:SetFrameStrata("DIALOG")
     menu:SetClampedToScreen(true)
     menu:EnableMouse(true)
-    UI.Fill(menu, 0.06, 0.06, 0.07, 0.98)
-    UI.Border(menu)
+    UI.Surface(menu, 0.98)   -- (a popup over the page)
     menu:Hide()
     menu.rows = {}
     tinsert(UISpecialFrames, "JaseQoLMatsWhoMenu")
@@ -733,7 +730,7 @@ local function BuildSetup()
             if not r then
                 r = CreateFrame("Button", nil, self)
                 r:SetHeight(24)
-                UI.Fill(r, 1, 1, 1, 0.08, "HIGHLIGHT")
+                UI.Hover(r)
                 r.check = r:CreateTexture(nil, "ARTWORK")
                 r.check:SetSize(16, 16)
                 r.check:SetPoint("LEFT", 6, 0)
@@ -741,7 +738,7 @@ local function BuildSetup()
                 r.box = r:CreateTexture(nil, "BACKGROUND")
                 r.box:SetSize(14, 14)
                 r.box:SetPoint("CENTER", r.check, "CENTER")
-                r.box:SetColorTexture(1, 1, 1, 0.08)
+                r.box:SetColorTexture(UI.RGB(UI.INK, 0.08))
                 r.name = UI.Text(r, 12)
                 r.name:SetPoint("LEFT", r.check, "RIGHT", 6, 0)
                 r.rank = UI.Text(r, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "RIGHT")
@@ -784,9 +781,19 @@ local function BuildSetup()
     end)
     setup:HookScript("OnHide", function() menu:Hide() end)
 
+    -- the setup's figures, large, across the top
+    setup.figures = UI.Figures(setup, 12, -32, 4, 190)
+    -- the strong line under a column's heading
+    local function HeadRule(p, y)
+        local t = p:CreateTexture(nil, "ARTWORK")
+        t:SetColorTexture(UI.RGB(UI.MUTED, 0.8))
+        t:SetPoint("TOPLEFT", 6, y); t:SetPoint("TOPRIGHT", -6, y)
+        t:SetHeight(1)
+    end
+
     -- Categories column: name, how many items, and who gets it
     local left = UI.Panel(setup)
-    left:SetPoint("TOPLEFT", 10, -32)
+    left:SetPoint("TOPLEFT", 10, -32 - UI.FIGURES_H - 8)
     left:SetPoint("BOTTOMLEFT", 10, 10)
     left:SetWidth(310)
     -- the headings sort the list: click one, again to reverse, a third time
@@ -807,21 +814,21 @@ local function BuildSetup()
     colWho:SetPoint("TOPLEFT", 172, -6)
     colWho:SetWidth(110)
     setup.heads = { colHead, colCount, colWho }
+    HeadRule(left, -23)
     setup.cats = UI.List(left, 30, function(L)
         local row = CreateFrame("Button", nil, L)
-        UI.Fill(row, 1, 1, 1, 0.08, "HIGHLIGHT")
-        row.sel = UI.Fill(row, 1, 1, 1, 0.10)
-        row.bar = row:CreateTexture(nil, "ARTWORK")
-        row.bar:SetPoint("TOPLEFT"); row.bar:SetPoint("BOTTOMLEFT"); row.bar:SetWidth(2)
+        UI.Hover(row)
+        -- the picked profession is an inverted block (amber, off until it is picked)
+        row.sel = UI.Fill(row, UI.RGB(UI.ACCENT, 0))
         row.name = UI.Text(row, 12)
         row.name:SetPoint("LEFT", 10, 0)
-        row.count = UI.Text(row, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "RIGHT")
+        row.count = UI.Text(row, 12, UI.INK[1], UI.INK[2], UI.INK[3], "RIGHT")
         row.count:SetPoint("RIGHT", row, "LEFT", 160, 0)
         row.who = UI.Button(row, "", 140, 22)
         row.who:SetPoint("LEFT", 168, 0)
         row.who:SetPoint("RIGHT", -6, 0)
         row.who.text:SetJustifyH("LEFT")
-        row.who.arrow = UI.Text(row.who, 10, 0.7, 0.7, 0.72, "RIGHT")
+        row.who.arrow = UI.Text(row.who, 10, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "RIGHT")
         row.who.arrow:SetPoint("RIGHT", -6, 0)
         row.who.arrow:SetText("v")
         row.who.text:SetPoint("RIGHT", row.who.arrow, "LEFT", -4, 0)
@@ -834,16 +841,16 @@ local function BuildSetup()
         end)
         row.who:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText("Who gets " .. self.row.cat, 1, 1, 1)
+            GameTooltip:SetText("Who gets " .. self.row.cat, UI.INK[1], UI.INK[2], UI.INK[3])
             local any = false
             for _, e in ipairs(Alts.List(true)) do
                 if Receives(e.name, self.row.cat) then
-                    GameTooltip:AddLine(e.display, 0.85, 0.85, 0.88)
+                    GameTooltip:AddLine(e.display, UI.INK[1], UI.INK[2], UI.INK[3])
                     any = true
                 end
             end
-            if not any then GameTooltip:AddLine("Nobody yet.", 1, 0.45, 0.4) end
-            GameTooltip:AddLine("Click to pick. Alts with the profession get it by default.", 0.62, 0.62, 0.66, true)
+            if not any then GameTooltip:AddLine("Nobody yet.", UI.BAD_RGB[1], UI.BAD_RGB[2], UI.BAD_RGB[3]) end
+            GameTooltip:AddLine("Click to pick. Alts with the profession get it by default.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
             GameTooltip:Show()
         end)
         row.who:SetScript("OnLeave", UI.HideTip)
@@ -852,13 +859,17 @@ local function BuildSetup()
     end, function(row, d)
         row.cat = d.cat
         local sel = d.cat == setup.cat
-        row.sel:SetShown(sel)
-        row.bar:SetColorTexture(UI.Accent())
-        row.bar:SetShown(sel)
+        row.sel:SetVertexColor(UI.RGB(UI.ACCENT, sel and 1 or 0))
+        UI.InvertText(row.name, sel)
+        UI.InvertText(row.count, sel)
+        UI.InvertText(row.who.text, sel)
+        UI.InvertText(row.who.arrow, sel, UI.RGB(UI.MUTED))
         row.name:SetText(d.cat)
         row.count:SetText(d.n > 0 and d.n or "")
-        local who = WhoSummary(d.cat)
-        row.who.text:SetText(who or "|cff" .. UI.BAD .. "nobody|r")
+        local who = WhoSummary(d.cat) or "|cff" .. UI.BAD .. "nobody|r"
+        -- (on the amber block the names lose their own colours: one ink on it)
+        if sel then who = who:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") end
+        row.who.text:SetText(who)
     end)
     setup.cats:SetPoint("TOPLEFT", 2, -24)
     setup.cats:SetPoint("BOTTOMRIGHT", -2, 2)
@@ -868,13 +879,14 @@ local function BuildSetup()
     mid:SetPoint("TOPLEFT", left, "TOPRIGHT", 8, 0)
     mid:SetPoint("BOTTOMLEFT", left, "BOTTOMRIGHT", 8, 0)
     mid:SetWidth(270)
-    setup.midHead = UI.Text(mid, 12)
+    setup.midHead = UI.Text(mid, 13, UI.Accent())
     setup.midHead:SetPoint("TOPLEFT", 8, -8)
+    HeadRule(mid, -25)
     -- two "also send" switches under the heading: BoE gear and recipes
     setup.boeBtn = UI.Button(mid, "All BoE gear: off", 126, 20)
-    setup.boeBtn:SetPoint("TOPLEFT", 6, -28)
+    setup.boeBtn:SetPoint("TOPLEFT", 6, -32)
     setup.recipeBtn = UI.Button(mid, "Recipes: on", 126, 20)
-    setup.recipeBtn:SetPoint("TOPRIGHT", -6, -28)
+    setup.recipeBtn:SetPoint("TOPRIGHT", -6, -32)
     setup.recipeBtn:SetScript("OnClick", function()
         if not HAS_RECIPES[setup.cat] then return end
         db.recipes[setup.cat] = not RecipesOn(setup.cat)
@@ -882,8 +894,8 @@ local function BuildSetup()
     end)
     setup.recipeBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Also send " .. setup.cat .. " recipes", 1, 1, 1)
-        GameTooltip:AddLine("Every unbound " .. setup.cat .. " recipe in your bags (patterns, plans, schematics, formulas and the like) goes to the alts who get " .. setup.cat .. ", without adding each one here. On by default.", 1, 1, 1, true)
+        GameTooltip:SetText("Also send " .. setup.cat .. " recipes", UI.INK[1], UI.INK[2], UI.INK[3])
+        GameTooltip:AddLine("Every unbound " .. setup.cat .. " recipe in your bags (patterns, plans, schematics, formulas and the like) goes to the alts who get " .. setup.cat .. ", without adding each one here. On by default.", UI.INK[1], UI.INK[2], UI.INK[3], true)
         GameTooltip:Show()
     end)
     setup.recipeBtn:SetScript("OnLeave", UI.HideTip)
@@ -893,19 +905,19 @@ local function BuildSetup()
     end)
     setup.boeBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Also send all BoE gear", 1, 1, 1)
-        GameTooltip:AddLine("Every unbound Bind on Equip weapon and armour piece in your bags goes to the alts who get " .. setup.cat .. ", on top of the items listed here.", 1, 1, 1, true)
+        GameTooltip:SetText("Also send all BoE gear", UI.INK[1], UI.INK[2], UI.INK[3])
+        GameTooltip:AddLine("Every unbound Bind on Equip weapon and armour piece in your bags goes to the alts who get " .. setup.cat .. ", on top of the items listed here.", UI.INK[1], UI.INK[2], UI.INK[3], true)
         GameTooltip:Show()
     end)
     setup.boeBtn:SetScript("OnLeave", UI.HideTip)
 
     local drop = CreateFrame("Button", nil, mid)
-    drop:SetPoint("TOPLEFT", 6, -54)
-    drop:SetPoint("TOPRIGHT", -6, -54)
+    drop:SetPoint("TOPLEFT", 6, -58)
+    drop:SetPoint("TOPRIGHT", -6, -58)
     drop:SetHeight(34)
-    UI.Fill(drop, 1, 1, 1, 0.04)
-    UI.Fill(drop, 1, 1, 1, 0.08, "HIGHLIGHT")
-    UI.Border(drop)
+    -- (no box: a line under it, as an edit box has)
+    UI.Hover(drop)
+    UI.Rule(drop, "BOTTOM"):SetColorTexture(UI.RGB(UI.MUTED, 0.7))
     drop.text = UI.Text(drop, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "CENTER")
     drop.text:SetPoint("CENTER")
     drop.text:SetText("Drop an item here to assign it")
@@ -922,7 +934,7 @@ local function BuildSetup()
 
     setup.assigned = UI.List(mid, 26, function(L)
         local row = CreateFrame("Button", nil, L)
-        UI.Fill(row, 1, 1, 1, 0.08, "HIGHLIGHT")
+        UI.Hover(row)
         row.icon = row:CreateTexture(nil, "ARTWORK")
         row.icon:SetSize(20, 20)
         row.icon:SetPoint("LEFT", 4, 0)
@@ -954,12 +966,12 @@ local function BuildSetup()
     local right = UI.Panel(setup)
     right:SetPoint("TOPLEFT", mid, "TOPRIGHT", 8, 0)
     right:SetPoint("BOTTOMRIGHT", -10, 10)
-    local rightHead = UI.Text(right, 12)
+    local rightHead = UI.Heading(right, "In your bags", 13)
     rightHead:SetPoint("TOPLEFT", 8, -8)
-    rightHead:SetText("In your bags")
+    HeadRule(right, -25)
     setup.bags = UI.List(right, 26, function(L)
         local row = CreateFrame("Button", nil, L)
-        UI.Fill(row, 1, 1, 1, 0.08, "HIGHLIGHT")
+        UI.Hover(row)
         row.icon = row:CreateTexture(nil, "ARTWORK")
         row.icon:SetSize(20, 20)
         row.icon:SetPoint("LEFT", 4, 0)
@@ -984,13 +996,28 @@ local function BuildSetup()
         return row
     end, function(row, d)
         row.data = d
+        -- an item type's heading carries the strong line, its items a faint one, the gap above it none
+        if row.rule then
+            row.rule:SetShown(not d.space)
+            if d.header then row.rule:SetColorTexture(UI.RGB(UI.MUTED, 0.8))
+            else row.rule:SetColorTexture(UI.RGB(UI.RULE, 0.35)) end
+        end
+        row:EnableMouse(not d.space)
+        row.add:SetShown(not d.space)
+        if d.space then
+            row.itemID = nil
+            row.icon:Hide()
+            row.name:SetText("")
+            return
+        end
+        UI.SetFont(row.name, d.header and 13 or 12)
         if d.header then
             row.itemID = nil
             row.icon:Hide()
             row.name:ClearAllPoints()
             row.name:SetPoint("LEFT", 6, 0)
             row.name:SetPoint("RIGHT", row.add, "LEFT", -6, 0)
-            row.name:SetText(("|cff%s%s|r  |cff" .. UI.MUTED_HEX .. "(%d)|r"):format(UI.AccentHex(), d.text, #d.ids))
+            row.name:SetText(("|cff%s%s|r  |cff" .. UI.MUTED_HEX .. "(%d)|r"):format(UI.AccentHex(), tostring(d.text):upper(), #d.ids))
             row.add.text:SetText("+ all")
         else
             row.itemID = d.id
@@ -1007,7 +1034,7 @@ local function BuildSetup()
         end
         row.add:SetEnabledLook(d.header or not d.assigned)
     end)
-    setup.bags:SetPoint("TOPLEFT", 2, -28)
+    setup.bags:SetPoint("TOPLEFT", 2, -30)
     setup.bags:SetPoint("BOTTOMRIGHT", -2, 2)
 
     function setup:Refresh()
@@ -1035,7 +1062,7 @@ local function BuildSetup()
             if cats[cat] then assigned[#assigned + 1] = { id = id } end
         end
         table.sort(assigned, function(a, b) return UI.ItemNameQuality(a.id) < UI.ItemNameQuality(b.id) end)
-        self.midHead:SetText(cat .. "  |cff" .. UI.MUTED_HEX .. "" .. #assigned .. " items|r")
+        self.midHead:SetText(cat:upper() .. "  |cff" .. UI.INK_HEX .. #assigned .. "|r|cff" .. UI.MUTED_HEX .. " items|r")
         self.boeBtn:SetOn(BoEGearOn(cat))
         self.boeBtn.text:SetText(BoEGearOn(cat) and "All BoE gear: on" or "All BoE gear: off")
         self.recipeBtn:SetShown(HAS_RECIPES[cat] or false)
@@ -1064,6 +1091,8 @@ local function BuildSetup()
         for _, g in ipairs(gOrder) do
             local ids = groups[g]
             table.sort(ids, function(a, b) return UI.ItemNameQuality(a) < UI.ItemNameQuality(b) end)
+            -- (a gap above every item type but the first)
+            if #rows > 0 then rows[#rows + 1] = { space = true } end
             rows[#rows + 1] = { header = true, text = g, ids = ids }
             for _, id in ipairs(ids) do
                 -- other categories this item is already assigned to
@@ -1077,6 +1106,23 @@ local function BuildSetup()
             end
         end
         self.bags:SetItems(rows, true)
+
+        -- the figures across the top, from what was just counted
+        local total, nobody, inBags, sending = 0, 0, 0, 0
+        for _ in pairs(db.mats) do total = total + 1 end
+        for _, it in ipairs(catItems) do
+            if it.n > 0 and it.who == "~" then nobody = nobody + 1 end
+        end
+        for id in pairs(seen) do
+            inBags = inBags + 1
+            if db.mats[id] then sending = sending + 1 end
+        end
+        self.figures:Set({
+            { tostring(total), "materials assigned" },
+            { nobody > 0 and UI.Color(UI.BAD, nobody) or "0", "professions with nobody" },
+            { tostring(sending), "in your bags, assigned" },
+            { tostring(inBags - sending), "in bags, not assigned" },
+        })
 
         if panel and panel:IsShown() then panel:Refresh() end
     end

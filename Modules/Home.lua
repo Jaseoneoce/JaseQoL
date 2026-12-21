@@ -49,9 +49,9 @@ local TOP = 3                   -- rows a section shows before "N more in Market
 local page, list
 local Refresh
 
-local GOOD, BAD, WARN = UI.GOOD or "59d959", UI.BAD or "ff7070", UI.WARN or "ffb040"
+local GOOD, BAD, WARN = UI.GOOD or "9fd08a", UI.BAD or "ff8a65", UI.WARN or "ffb040"
 local function Colour(hex, s) if UI.Color then return UI.Color(hex, s) end return "|cff" .. hex .. s .. "|r" end
-local function Muted(s) return "|cff9e9ea8" .. s .. "|r" end
+local function Muted(s) return Colour(UI.MUTED_HEX or "9a9484", s) end
 local function Money(c) return (UI.Money and UI.Money(c)) or (M and M.Money and M.Money(c)) or tostring(c) end
 local function AltName(n) return JQ.Alts and JQ.Alts.Display and JQ.Alts.Display(n) or n end
 local function MyName()
@@ -99,11 +99,13 @@ end
 local function Rows()
     local rows = {}
     local here, others, extras = 0, 0, 0
+    local stats = {}
     local function head(text, note, open)
-        rows[#rows + 1] = { text = ("|cff%s%s|r"):format(UI.AccentHex and UI.AccentHex() or "0cd29f", tostring(text):upper()),
+        -- (a gap above every section but the first)
+        if #rows > 0 then rows[#rows + 1] = { text = " ", space = true } end
+        rows[#rows + 1] = { text = ("|cff%s%s|r"):format(UI.AccentHex and UI.AccentHex() or "ffb000", tostring(text):upper()),
                             right = note and Muted(note) or nil, head = true, title = text,
-                            btn = open and "Open" or nil, btnOn = true, btnW = 64, action = open,
-                            btnTip = open and "Opens the page with the whole list." or nil }
+                            action = open }   -- (the whole heading line opens the page)
     end
     -- o = { id, ev, trend, btn, on, action, tip, w, plain (a tooltip of words), plainTitle }
     local function line(l, r, o)
@@ -174,6 +176,7 @@ local function Rows()
 
         -- 3. POST: the sell plan's Post next, finished goods you hold, then what ran out
         if plan or #T.post > 0 then
+            if #T.post > 0 then stats.post = T.gold.post end
             head("Post", #T.post > 0 and ("about %s total after the cut"):format(Money(T.gold.post)) or nil, openView(plan and "sell" or "today"))
             if plan then
                 local label, on = M.PostNextState()
@@ -228,6 +231,9 @@ local function Rows()
             end
         end
         if #mine > 0 then
+            local day = 0
+            for _, m in ipairs(mine) do day = day + (m.gpd or 0) end
+            stats.make = day
             head("Make", "today's crafts on this character", openView("make"))
             for i, m in ipairs(mine) do
                 if i > TOP then
@@ -246,6 +252,7 @@ local function Rows()
 
         -- 5. BUY
         if #T.buy > 0 then
+            if T.gold.buy > 0 then stats.buy = T.gold.buy end
             head("Buy", nil, openView("today"))
             line(("Buy materials: %d kind%s%s"):format(#T.buy, s(#T.buy),
                     T.gold.buy > 0 and (", about %s total for today's crafts"):format(Money(T.gold.buy)) or ", cheap now: worth stocking up"), nil,
@@ -319,7 +326,22 @@ local function Rows()
         line(Colour(BAD, ("%d error%s logged."):format(errs, s(errs))) .. Muted("  Nothing is broken for good: the log says what went wrong."), nil,
             { btn = "Open", w = 64, action = openPage("errors"), tip = "Opens the Errors page." })
     end
-    return rows, here, others, extras
+    -- how many lines each section has, beside its heading
+    local cur, n
+    local function count()
+        if cur and n > 1 then cur.text = cur.text .. Muted("   " .. n) end
+    end
+    for _, r in ipairs(rows) do
+        if r.head then count(); cur, n = r, 0
+        elseif cur and not r.space and not r.empty then n = n + 1 end
+    end
+    count()
+    -- the figures across the top of the page
+    local figures = { { tostring(here), "to do here" }, { tostring(others), "on other characters" } }
+    if stats.post then figures[#figures + 1] = { Money(stats.post), "to post, after the cut" } end
+    if stats.make then figures[#figures + 1] = { Money(stats.make), "a day from today's crafts" } end
+    if stats.buy then figures[#figures + 1] = { Money(stats.buy), "of materials to buy" } end
+    return rows, here, others, extras, figures
 end
 
 local function Summary(here, others, extras)
@@ -334,23 +356,27 @@ end
 
 function Refresh()
     if not (page and page:IsShown()) then return end
-    local ok, rows, here, others, extras = pcall(Rows)
+    local ok, rows, here, others, extras, figures = pcall(Rows)
     if not ok then
         JQ.Error("today page", rows)
-        rows, here, others, extras = { { text = Colour(BAD, "Something went wrong building this page (logged: /jq errors).") } }, 0, 0, 0
+        rows, here, others, extras, figures = { { text = Colour(BAD, "Something went wrong building this page (logged: /jq errors).") } }, 0, 0, 0, nil
     end
     page.title:SetText("Today on " .. MyName())
     page.sum:SetText(Summary(here, others, extras))
+    -- (as many figures as the window has room for)
+    page.figures:Set(figures)
     list:SetItems(rows, true)
 end
 
 local function Build()
     page = JQ.Hub.Page("home", "JaseQoLHome", "Today on " .. MyName())
-    page.sum = UI.Text(page, 11, 0.62, 0.62, 0.66)
+    page.sum = UI.Text(page, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
     page.sum:SetPoint("TOPLEFT", 12, -30)
+    -- the day's figures, large, across the top
+    page.figures = UI.Figures(page, 12, -54, 5)
 
     local panel = UI.Panel(page)
-    panel:SetPoint("TOPLEFT", 10, -52)
+    panel:SetPoint("TOPLEFT", 10, -104)
     panel:SetPoint("BOTTOMRIGHT", -10, 10)
     list = UI.List(panel, M.TextRow.HEIGHT, M.TextRow.Create, M.TextRow.Update)
     list:SetPoint("TOPLEFT", 4, -4)

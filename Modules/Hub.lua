@@ -66,10 +66,24 @@ JQ.AddModule({
     default = true,
 })
 
+local KEYS_KEY = "hubKeys"
+JQ.AddModule({
+    key = KEYS_KEY,
+    label = "Keyboard shortcuts",
+    description = "With the mouse over the JaseTools window, Alt+1 to Alt+9 switch page. Every other key still goes to the game.",
+    longDescription = "While the mouse is over the JaseTools window, Alt+1 to Alt+9 open the first nine pages of its menu (each page shows its number). Every other key still does what it normally does, and the shortcuts are off in combat and while the mouse is elsewhere.",
+    default = true,
+    onEnable = function() if JQ.Hub then JQ.Hub.UpdateTabs() end end,
+    onDisable = function() if JQ.Hub then JQ.Hub.UpdateTabs() end end,
+})
+
 -- The addon folder keeps its old name (JaseQoL), so its files live there.
 local ICON = "Interface\\AddOns\\JaseQoL\\Media\\icon"
 
 local UI = JQ.UI
+local AR, AG, AB = UI.Accent()
+local IR, IG, IB = UI.RGB(UI.INK)
+local MR, MG, MB = UI.RGB(UI.MUTED)
 local Hub = { tabs = {}, byKey = {} }
 JQ.Hub = Hub
 local db
@@ -166,18 +180,51 @@ local function Shell()
     -- (960 wide at least: the three-column pages need it)
     if shell.SetResizeBounds then shell:SetResizeBounds(960, 440, 1800, 1200) end
     if shell:GetWidth() < 960 then shell:SetWidth(960); d.win.w = 960 end
-    shell.title:SetTextColor(UI.Accent())
+    shell.title:SetText("JASETOOLS")
     -- the close button and the resize grip stay above the page
     local top = (shell:GetFrameLevel() or 1) + 60
     if shell.close then shell.close:SetFrameLevel(top) end
     if shell.grip then shell.grip:SetFrameLevel(top) end
 
-    local side = UI.Panel(shell)
+    -- the menu: no box, one rule down its right-hand side
+    local side = CreateFrame("Frame", nil, shell)
     side:SetPoint("TOPLEFT", 8, -30)
     side:SetPoint("BOTTOMLEFT", 8, 8)
     side:SetWidth(SIDE_W)
+    local rule = side:CreateTexture(nil, "BORDER")
+    rule:SetColorTexture(UI.RULE[1], UI.RULE[2], UI.RULE[3], 1)
+    rule:SetPoint("TOPRIGHT"); rule:SetPoint("BOTTOMRIGHT"); rule:SetWidth(1)
     shell.side = side
-    shell.heads, shell.btns = {}, {}
+    shell.heads, shell.btns, shell.pageKeys = {}, {}, {}
+    shell.hint = UI.Text(side, 10, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
+    shell.hint:SetPoint("BOTTOMLEFT", 12, 18)
+    shell.hint:SetText(("|cff%sALT+1-9|r  PAGE"):format(UI.AccentHex()))
+    shell.hint2 = UI.Text(side, 10, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
+    shell.hint2:SetPoint("BOTTOMLEFT", 12, 4)
+    shell.hint2:SetText(("|cff%sESC|r  CLOSE"):format(UI.AccentHex()))
+
+    -- Alt+1..9 open a page, only while the mouse is over the window and out of
+    -- combat; every other key is passed on to the game.
+    shell:EnableKeyboard(false)
+    shell:SetScript("OnKeyDown", function(self, key)
+        local n = tonumber(key)
+        local page = n and IsAltKeyDown and IsAltKeyDown() and self.pageKeys[n] or nil
+        self:SetPropagateKeyboardInput(not page)
+        if page then Hub.Show(page) end
+    end)
+    local acc = 0
+    shell:SetScript("OnUpdate", function(self, dt)
+        acc = acc + (dt or 0)
+        if acc < 0.1 then return end
+        acc = 0
+        local live = self.SetPropagateKeyboardInput ~= nil and JQ.IsEnabled(KEYS_KEY)
+            and self:IsMouseOver() and not (InCombatLockdown and InCombatLockdown())
+        live = live and true or false
+        if live ~= self.keysLive then
+            self.keysLive = live
+            self:EnableKeyboard(live)
+        end
+    end)
 
     shell.content = CreateFrame("Frame", nil, shell)
     shell.content:SetPoint("TOPLEFT", SIDE_W + 8, 0)
@@ -205,8 +252,14 @@ function Hub.Page(key, name, title)
     local f = CreateFrame("Frame", name, s.content)
     f:SetAllPoints(s.content)
     f:Hide()
-    f.title = UI.Text(f, 13)
+    f.title = UI.Text(f, 13, AR, AG, AB)
     f.title:SetPoint("TOPLEFT", 12, -6)
+    -- headings are in capitals (text with colour codes in it is left as written)
+    local set = f.title.SetText
+    f.title.SetText = function(self, text)
+        if type(text) == "string" and not text:find("|", 1, true) then text = text:upper() end
+        return set(self, text)
+    end
     -- a page is headed with the same words as its menu entry (unless it gives its own)
     local spec = Hub.byKey[key]
     f.title:SetText(title or (spec and spec.label) or "")
@@ -293,9 +346,7 @@ local function MenuButton(i)
     b = CreateFrame("Button", nil, shell.side)
     b:SetHeight(24)
     b.bg = UI.Fill(b, 1, 1, 1, 0)
-    UI.Fill(b, 1, 1, 1, 0.05, "HIGHLIGHT")
-    b.bar = b:CreateTexture(nil, "ARTWORK")
-    b.bar:SetPoint("TOPLEFT"); b.bar:SetPoint("BOTTOMLEFT"); b.bar:SetWidth(3)
+    UI.Hover(b)
     b.name = UI.Text(b, 12)
     b.name:SetPoint("LEFT", 12, 0)
     -- a panel says "on" (lit) while it is on screen, "off" while it is not
@@ -308,8 +359,8 @@ local function MenuButton(i)
         local spec = Hub.byKey[self.key]
         if not (spec and spec.tip) then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText(spec.label, 1, 1, 1)
-        GameTooltip:AddLine(spec.tip, 0.85, 0.85, 0.88, true)
+        GameTooltip:SetText(spec.label, UI.RGB(UI.INK))
+        GameTooltip:AddLine(spec.tip, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
         if spec.on then
             GameTooltip:AddLine(spec.on() and "Showing: click to hide" or "Hidden: click to show", UI.Accent())
         end
@@ -327,7 +378,11 @@ function Hub.UpdateTabs()
     if not shell or not shell:IsShown() then return end
     local r, g, bl = UI.Accent()
     local open = current and current:IsShown() and current.hubKey
-    local y, nh, nb = -6, 0, 0
+    local y, nh, nb, np = -6, 0, 0, 0
+    local keys = JQ.IsEnabled(KEYS_KEY)
+    for i = 1, 9 do shell.pageKeys[i] = nil end
+    shell.hint:SetShown(keys)
+    shell.hint2:SetShown(keys)
     for _, e in ipairs(Entries(open)) do
         if e.head then
             nh = nh + 1
@@ -359,13 +414,36 @@ function Hub.UpdateTabs()
             b.name:SetText(label)
             local sel = spec.open ~= nil and open == spec.key
             local up = spec.on and spec.on() and true or false
-            b.bar:SetColorTexture(r, g, bl, sel and 1 or 0)
-            b.bg:SetVertexColor(1, 1, 1, sel and 0.07 or 0)
-            b.name:SetTextColor(sel and 1 or 0.85, sel and 1 or 0.85, sel and 1 or 0.88)
-            b.state:SetShown(spec.on ~= nil)
-            b.state:SetText(up and "on" or "off")
-            if up then b.state:SetTextColor(r, g, bl) else b.state:SetTextColor(UI.MUTED[1], UI.MUTED[2], UI.MUTED[3]) end
-            b.name:SetPoint("RIGHT", spec.on ~= nil and -28 or -6, 0)
+            -- the open page is the Ledger's inverted block: black on amber
+            b.bg:SetVertexColor(r, g, bl, sel and 1 or 0)
+            if sel then
+                b.name:SetTextColor(UI.BG[1], UI.BG[2], UI.BG[3])
+            else
+                b.name:SetTextColor(UI.INK[1], UI.INK[2], UI.INK[3])
+            end
+            b.name:SetShadowColor(0, 0, 0, sel and 0 or 0.8)
+            b.state:SetShadowColor(0, 0, 0, sel and 0 or 0.8)
+            -- a panel says on / off; a page says its Alt+number (the first nine)
+            local num
+            if spec.open and spec.on == nil and np < 9 then
+                np = np + 1
+                shell.pageKeys[np] = spec.key
+                if keys then num = np end
+            end
+            b.state:SetShown(spec.on ~= nil or num ~= nil)
+            if spec.on ~= nil then
+                b.state:SetText(up and "on" or "off")
+            else
+                b.state:SetText(num and tostring(num) or "")
+            end
+            if sel then
+                b.state:SetTextColor(UI.BG[1], UI.BG[2], UI.BG[3])
+            elseif up then
+                b.state:SetTextColor(r, g, bl)
+            else
+                b.state:SetTextColor(UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
+            end
+            b.name:SetPoint("RIGHT", (spec.on ~= nil or num ~= nil) and -28 or -6, 0)
             b:Show()
             y = y - 24
         end
@@ -404,10 +482,10 @@ end
 
 local function Tooltip(owner)
     GameTooltip:SetOwner(owner, "ANCHOR_LEFT")
-    GameTooltip:SetText("JaseTools", 1, 1, 1)
-    GameTooltip:AddLine("Click: the JaseTools window", 0.8, 0.8, 0.8)
-    GameTooltip:AddLine("Right-click: settings", 0.8, 0.8, 0.8)
-    GameTooltip:AddLine("Drag: move it anywhere", 0.8, 0.8, 0.8)
+    GameTooltip:SetText("JaseTools", IR, IG, IB)
+    GameTooltip:AddLine("Click: the JaseTools window", MR, MG, MB)
+    GameTooltip:AddLine("Right-click: settings", MR, MG, MB)
+    GameTooltip:AddLine("Drag: move it anywhere", MR, MG, MB)
     GameTooltip:Show()
 end
 
@@ -459,25 +537,18 @@ local function MicroButton(i)
     if b then return b end
     b = CreateFrame("Button", nil, micro)
     b:SetSize(MICRO, MICRO)
-    UI.Fill(b, 0, 0, 0, 0.55)
     b.icon = b:CreateTexture(nil, "ARTWORK")
     b.icon:SetPoint("TOPLEFT", 2, -2)
     b.icon:SetPoint("BOTTOMRIGHT", -2, 2)
-    b.text = UI.Text(b, 10, 0.92, 0.92, 0.92, "CENTER")
+    b.text = UI.Text(b, 10, nil, nil, nil, "CENTER")
     b.text:SetPoint("CENTER")
-    -- lit: a frame in the accent colour (a panel that is showing)
-    b.lit = {}
-    for n = 1, 4 do b.lit[n] = b:CreateTexture(nil, "OVERLAY") end
-    b.lit[1]:SetPoint("TOPLEFT"); b.lit[1]:SetPoint("TOPRIGHT"); b.lit[1]:SetHeight(2)
-    b.lit[2]:SetPoint("BOTTOMLEFT"); b.lit[2]:SetPoint("BOTTOMRIGHT"); b.lit[2]:SetHeight(2)
-    b.lit[3]:SetPoint("TOPLEFT"); b.lit[3]:SetPoint("BOTTOMLEFT"); b.lit[3]:SetWidth(2)
-    b.lit[4]:SetPoint("TOPRIGHT"); b.lit[4]:SetPoint("BOTTOMRIGHT"); b.lit[4]:SetWidth(2)
-    local hl = b:CreateTexture(nil, "HIGHLIGHT")
-    hl:SetColorTexture(1, 1, 1, 0.18)
-    hl:SetAllPoints()
+    -- lit (a panel that is showing): the inverted block. Under an icon it
+    -- shows as an amber frame round it.
+    b.lit = UI.Fill(b, AR, AG, AB, 0)
+    UI.Hover(b)
     function b:SetOn(on)
-        local r, g, bl = UI.Accent()
-        for n = 1, 4 do self.lit[n]:SetColorTexture(r, g, bl, on and 1 or 0) end
+        self.lit:SetVertexColor(AR, AG, AB, on and 1 or 0)
+        UI.InvertText(self.text, on and true or false)
         if self.dim then self.icon:SetDesaturated(not on); self.icon:SetAlpha(on and 1 or 0.6) end
     end
     b:SetScript("OnClick", function(self)
@@ -486,8 +557,8 @@ local function MicroButton(i)
     end)
     b:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText(self.tipTitle or "", 1, 1, 1)
-        if self.tip then GameTooltip:AddLine(self.tip, 0.85, 0.85, 0.88, true) end
+        GameTooltip:SetText(self.tipTitle or "", IR, IG, IB)
+        if self.tip then GameTooltip:AddLine(self.tip, IR, IG, IB, true) end
         if self.state then GameTooltip:AddLine(self.state, UI.Accent()) end
         GameTooltip:Show()
     end)
@@ -578,8 +649,7 @@ local function BuildMicro()
     micro = CreateFrame("Frame", "JaseQoLMicroMenu", button)
     micro:SetFrameStrata("HIGH")   -- over the action bars
     micro:EnableMouse(true)
-    UI.Fill(micro, 0.045, 0.045, 0.05, 0.97)
-    UI.Border(micro)
+    UI.Surface(micro, 0.97)
     micro.btns = {}
     micro:Hide()
     -- stays while the mouse is on the button or the menu, and a moment after
@@ -612,9 +682,7 @@ local function BuildButton()
     local icon = button:CreateTexture(nil, "ARTWORK")
     icon:SetTexture(ICON)
     icon:SetAllPoints()
-    local hl = button:CreateTexture(nil, "HIGHLIGHT")
-    hl:SetColorTexture(1, 1, 1, 0.15)
-    hl:SetAllPoints()
+    UI.Hover(button)
     button:SetScript("OnClick", function(_, mouse)
         if mouse == "RightButton" then OpenSettings() else Hub.Toggle() end
     end)
@@ -665,7 +733,7 @@ local function BuildMinimapButton()
     local hl = mmButton:CreateTexture(nil, "HIGHLIGHT")
     hl:SetSize(26, 26)
     hl:SetPoint("CENTER")
-    hl:SetColorTexture(1, 1, 1, 0.15)
+    hl:SetColorTexture(AR, AG, AB, 0.12)   -- (the same wash as UI.Hover, cut round)
     -- round it off
     if mmButton.CreateMaskTexture then
         for _, tex in ipairs({ bg, icon, hl }) do
@@ -682,10 +750,10 @@ local function BuildMinimapButton()
     end)
     mmButton:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        GameTooltip:SetText("JaseTools", 1, 1, 1)
-        GameTooltip:AddLine("Click: the JaseTools window", 0.8, 0.8, 0.8)
-        GameTooltip:AddLine("Right-click: settings", 0.8, 0.8, 0.8)
-        GameTooltip:AddLine("Drag: move it round the minimap", 0.8, 0.8, 0.8)
+        GameTooltip:SetText("JaseTools", IR, IG, IB)
+        GameTooltip:AddLine("Click: the JaseTools window", MR, MG, MB)
+        GameTooltip:AddLine("Right-click: settings", MR, MG, MB)
+        GameTooltip:AddLine("Drag: move it round the minimap", MR, MG, MB)
         GameTooltip:Show()
     end)
     mmButton:SetScript("OnLeave", function() GameTooltip:Hide() end)

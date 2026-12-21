@@ -60,17 +60,18 @@ local VIEWS = {
     -- what to do comes first; after a gap, the records
     { key = "items", label = "Items", gap = 12 },
     { key = "log", label = "Log" },
-    { key = "summary", label = "Summary", wide = 6 },
+    { key = "summary", label = "Summary", wide = 18 },
 }
 -- other names a view answers to (/jmarket materials)
 local VIEW_ALIAS = { materials = "mats", material = "mats" }
 
--- column headings, widths and what each means (right to left after the name)
+-- column headings, widths and what each means (right to left after the name);
+-- main = the column whose figure matters most in that view (drawn larger)
 local NAME_TIP = "The item. Hover a row for the full working; shift-click a row to link it in chat."
 local POST_TIP = "The price each to post at: the lowest listing in your last full scan, matched or a little over. Never under it."
 local SURE_TIP = "How sure the advice is. proven: you have sold it several times. measured: your scans, hours apart, have measured it selling. seen leaving: the listed count falls from day to day, which is sales but also listings running out. guess: price history alone."
 local COLS = {
-    make = { who = "Made by", whoTip = "Which of your characters know the recipe. * marks this character.",
+    make = { main = 1, who = "Made by", whoTip = "Which of your characters know the recipe. * marks this character.",
         { "Gold/day", 78, "Steady gold a day once the full amount is up on the auction house: the profit each, times how many sell a day, marked down for risk by your Style." },
         { "Profit each", 78, "What one sale clears: the price after the auction cut, less the materials and the deposits lost when a listing runs out." },
         { "Post at", 74, POST_TIP },
@@ -78,7 +79,7 @@ local COLS = {
         { "Chance", 52, "The chance one sells before the listing runs out (your Listing length)." },
         { "Have / want", 76, "What you and your alts hold plus what is up on the auction house / how many it wants up at once." },
         { "Sure", 84, SURE_TIP } },
-    test = { who = "Made by", whoTip = "Which of your characters know the recipe. * marks this character.",
+    test = { main = 1, who = "Made by", whoTip = "Which of your characters know the recipe. * marks this character.",
         { "Upside/day", 78, "The best case gold a day, if it sells as well as similar items do. Untested: a guess until you have sold some." },
         { "Profit each", 78, "What one sale would clear: the price after the auction cut, less the materials and the deposits lost when a listing runs out." },
         { "Post at", 74, POST_TIP },
@@ -86,25 +87,25 @@ local COLS = {
         { "Chance", 52, "A guess at the chance one sells before the listing runs out (your Listing length)." },
         { "Have / want", 76, "What you and your alts hold plus what is up on the auction house / how many to test with." },
         { "Sure", 84, SURE_TIP } },
-    stop = { who = "Why", whoTip = "Why it isn't paying its way.",
+    stop = { main = 3, who = "Why", whoTip = "Why it isn't paying its way.",
         { "Sold", 64, "Units sold / units whose listing has finished (sold, expired or cancelled)." },
         { "Deposits lost", 86, "The total in deposits lost on listings that expired or were cancelled." },
         { "Profit", 78, "The total profit so far, after the auction cut and materials. ? means the cost to make isn't known." } },
-    items = { who = "Last sale", whoTip = "When one last sold.",
+    items = { main = 5, who = "Last sale", whoTip = "When one last sold.",
         { "Sold", 64, "Units sold / units whose listing has finished (sold, expired or cancelled)." },
         { "Sold %", 62, "The share of finished units that sold. The rest expired or were cancelled." },
         { "Time to sell", 80, "The usual time from posting to selling." },
         { "Avg sale", 78, "The average price each sold for, before the auction cut." },
         { "Profit", 78, "The total profit so far, after the auction cut and materials. ? means the cost to make isn't known." },
         { "Up now", 52, "Units of yours on the auction house now." } },
-    mats = { nameW = 200, who = "Hint", whoTip = "What to do with it, from its price history. Hover the row for why. 'craft: X' means it earns 10% or more made into X first.",
+    mats = { main = 6, nameW = 200, who = "Hint", whoTip = "What to do with it, from its price history. Hover the row for why. 'craft: X' means it earns 10% or more made into X first.",
         { "Trend/wk", 64, "How fast the price is moving: the change a week over the last two weeks." },
         { "vs 30d", 56, "Today's price against the middle of the last 30 days. Plus is dear, minus is cheap." },
         { "Price each", 70, "The lowest listing in your last full scan (the usual price instead when that listing is a lowball)." },
         { "Crafted", 74, "What one unit earns EXTRA (+) or LESS (-) made into your best known recipe than sold as it is, after the auction cut." },
         { "Held", 52, "How many you and your alts hold: bags, bank and mail." },
         { "Total after cut", 100, "What all you hold would bring at today's price, after the auction cut." } },
-    sell = { who = "Status", whoTip = "Whether Post next can post it yet. Sorted the way Post next takes them.",
+    sell = { main = 5, who = "Status", whoTip = "Whether Post next can post it yet. Sorted the way Post next takes them.",
         { "Posted", 56, "Units already posted from this plan." },
         { "To post", 56, "Units still to post." },
         { "In bags", 56, "Units in this character's bags now. The rest come by bank run or mail (the Plans page)." },
@@ -122,11 +123,12 @@ local COLS = {
 local function Pct(v) return v and ("%d%%"):format(math.floor(v * 100 + 0.5)) or "-" end
 
 -- (the shell's good / bad / warning colours when it has them)
-local GOOD, BAD, WARN = UI.GOOD or "59d959", UI.BAD or "ff7070", UI.WARN or "ffb040"
+local GOOD, BAD, WARN = UI.GOOD or "9fd08a", UI.BAD or "ff8a65", UI.WARN or "ffb040"
 local function Green(s) return "|cff" .. GOOD .. s .. "|r" end
 local function Red(s) return "|cff" .. BAD .. s .. "|r" end
 local function Amber(s) return "|cff" .. WARN .. s .. "|r" end
-local function Muted(s) return "|cff9e9ea8" .. s .. "|r" end
+local MUTED_HEX, INK_HEX, DIM_HEX = UI.MUTED_HEX or "9a9484", UI.INK_HEX or "e8e3d5", UI.DIM_HEX or "6b665c"
+local function Muted(s) return "|cff" .. MUTED_HEX .. s .. "|r" end
 local function Signed(c) if not c then return Muted("?") end return c >= 0 and Green(Money(c)) or Red(Money(c)) end
 
 local function AltName(n) return JQ.Alts and JQ.Alts.Display and JQ.Alts.Display(n) or n end
@@ -158,7 +160,7 @@ local function EvRows(list, upside)
         local name, q = UI.ItemNameQuality(ev.id)
         if Matches(name) then
             -- how sure it is, as a column that sorts (surest first)
-            local sureKey, sureLabel, sureRank, sureHex = "guess", "guess", 1, "9e9ea8"
+            local sureKey, sureLabel, sureRank, sureHex = "guess", "guess", 1, MUTED_HEX
             if M.Confidence then sureKey, sureLabel, sureRank, sureHex = M.Confidence(ev.id, ev) end
             if sureKey == "measured" then sureLabel = "measured" end
             out[#out + 1] = {
@@ -169,7 +171,7 @@ local function EvRows(list, upside)
                     Money(ev.price),
                     Hours(ev.hours),
                     Pct(ev.p),
-                    ("%d|cff9e9ea8/%d|r"):format((ev.have or 0) + (ev.listedMine or 0), ev.target or 0),
+                    ("%d|cff" .. MUTED_HEX .. "/%d|r"):format((ev.have or 0) + (ev.listedMine or 0), ev.target or 0),
                     ("|cff%s%s|r"):format(sureHex, sureLabel),
                 },
                 keys = { upside and ev.gpdHigh or ev.gpd, ev.profitU, ev.price, ev.hours, ev.p, (ev.have or 0) + (ev.listedMine or 0), sureRank },
@@ -279,7 +281,7 @@ local function LogRows()
 end
 
 -- Crafting materials: price now against their history, and what to do.
-local HINT_COLOUR = { [6] = "ffb040", [5] = "ffd25a", [4] = "ffb040", [3] = "9e9ea8", [2] = "59d959", [1] = "59d959", [0] = "ff7070", [-1] = "6e6e78" }
+local HINT_COLOUR = { [6] = WARN, [5] = WARN, [4] = WARN, [3] = MUTED_HEX, [2] = GOOD, [1] = GOOD, [0] = BAD, [-1] = DIM_HEX }
 local function PctSigned(v)
     if not v then return Muted("-") end
     local s = ("%s%d%%"):format(v >= 0 and "+" or "", math.floor(v * 100 + (v >= 0 and 0.5 or -0.5)))
@@ -296,7 +298,7 @@ local function MatRows()
             -- (the lowball note and the rest of the story are in the row's tooltip: the cell stays short)
             -- (what to craft it into comes before "kept", and the name column is
             -- narrower in this view, so a long recipe name has room)
-            who = ("|cff%s%s|r"):format(HINT_COLOUR[t.hintKey] or "9e9ea8", t.hint)
+            who = ("|cff%s%s|r"):format(HINT_COLOUR[t.hintKey] or MUTED_HEX, t.hint)
                 .. ((r.gainPct and r.gainPct >= 0.1) and ("  " .. Green("craft: " .. (M.MatName(r.best.out)))) or "")
                 .. ((M.Kept and M.Kept(r.id)) and Muted("  kept") or ""),
             whoKey = t.hintKey,
@@ -344,7 +346,8 @@ end
 local function ItemLabel(id, n)
     local name, q = M.MatName(id)
     local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q or 1]
-    return (n and (n .. " ") or "") .. ((c and c.hex) or "|cffffffff") .. name .. "|r"
+    -- (ordinary items are ink, the rest keep the game's quality colour)
+    return (n and (n .. " ") or "") .. ((c and (q or 1) ~= 1 and c.hex) or ("|cff" .. INK_HEX)) .. name .. "|r"
 end
 
 -- The Post next button: its label (with the reason when it can't be pressed),
@@ -465,7 +468,7 @@ local function TodayRows()
     -- the whole day in one line
     do
         local parts = {}
-        local function count(label, n) if n > 0 then parts[#parts + 1] = ("%s |cffffffff%d|r"):format(label, n) end end
+        local function count(label, n) if n > 0 then parts[#parts + 1] = ("%s |cff" .. INK_HEX .. "%d|r"):format(label, n) end end
         count("Post", #T.post); count("Relist", #(T.relist or {})); count("Buy", #T.buy)
         count("Sell", plan and #M.SellLeft() or #T.sell)
         count("Flip", #T.flip); count("Make", #T.make); count("Learn", #(T.learn or {})); count("Vendor flips", vendorN)
@@ -740,14 +743,14 @@ local function SummaryRows()
 
     head("Income (totals, after the auction house cut)")
     line("Today", Money(T.day))
-    line("Last 7 days", ("%s   |cff9e9ea8profit %s, deposits lost %s|r"):format(Money(T.week), Money(T.profitWeek), Money(T.depWeek)))
-    line("Last 30 days", ("%s   |cff9e9ea8profit %s, deposits lost %s|r"):format(Money(T.month), Money(T.profitMonth), Money(T.depMonth)))
+    line("Last 7 days", ("%s   |cff" .. MUTED_HEX .. "profit %s, deposits lost %s|r"):format(Money(T.week), Money(T.profitWeek), Money(T.depWeek)))
+    line("Last 30 days", ("%s   |cff" .. MUTED_HEX .. "profit %s, deposits lost %s|r"):format(Money(T.month), Money(T.profitMonth), Money(T.depMonth)))
     line("Average a day (30 days)", Money((T.month - T.depMonth) / 30) .. Muted("   after deposits lost"))
     line("Up on the auction house now", ("%d units, %s total at the prices you listed"):format(T.liveUnits, Money(T.liveValue)))
 
     head("How things sell")
     local done = T.soldMonth + T.failMonth
-    line("Sold % (30 days)", done > 0 and ("%s  |cff9e9ea8(%d sold, %d expired or cancelled)|r"):format(Pct(T.soldMonth / done), T.soldMonth, T.failMonth) or Muted("nothing finished yet"))
+    line("Sold % (30 days)", done > 0 and ("%s  |cff" .. MUTED_HEX .. "(%d sold, %d expired or cancelled)|r"):format(Pct(T.soldMonth / done), T.soldMonth, T.failMonth) or Muted("nothing finished yet"))
     local med = M.Median(st.G.hours)
     line("Typical time to sell", med and Hours(med) or Muted("-"))
     line("Auction house cut", ("%.1f%%%s"):format((st.cut or 0.05) * 100, M.Book().cut and "" or Muted("  (assumed until a sale mail is read)")))
@@ -770,8 +773,8 @@ local function SummaryRows()
     for i, bk in ipairs(M.BUCKETS) do
         local d = st.buckets[i]
         if bk.max > 0.97 then
-            line("Posted " .. bk.label, i == 3 and ("the usual speed  |cff9e9ea8(what the others are measured against)|r")
-                or ("sells %.2fx as fast  |cff9e9ea8(%d%% from your sales, %d%% a starting guess)|r"):format(d.mult / math.max(0.01, st.buckets[3].mult), d.weight * 100, (1 - d.weight) * 100))
+            line("Posted " .. bk.label, i == 3 and ("the usual speed  |cff" .. MUTED_HEX .. "(what the others are measured against)|r")
+                or ("sells %.2fx as fast  |cff" .. MUTED_HEX .. "(%d%% from your sales, %d%% a starting guess)|r"):format(d.mult / math.max(0.01, st.buckets[3].mult), d.weight * 100, (1 - d.weight) * 100))
         end
     end
 
@@ -786,7 +789,7 @@ local function SummaryRows()
         local e = top[i]
         local name = UI.ItemNameQuality(e.id)
         local hrs = M.Median(e.it.hours)
-        line("  " .. name, ("%s  |cff9e9ea8%d sold%s|r"):format(Signed(e.v), e.it.soldN, hrs and (", ~" .. Hours(hrs)) or ""))
+        line("  " .. name, ("%s  |cff" .. MUTED_HEX .. "%d sold%s|r"):format(Signed(e.v), e.it.soldN, hrs and (", ~" .. Hours(hrs)) or ""))
     end
     if #top == 0 then line(Muted("Post something on the auction house to start the ledger.")) end
 
@@ -866,8 +869,6 @@ end
 --  the view's own order (the ranking). Kept per view.
 -------------------------------------------------------------------------------
 -- (small: a heading with its arrow must still fit its column)
-local ARROW_DOWN = "|TInterface\\Buttons\\Arrow-Down-Up:9:9|t"
-local ARROW_UP = "|TInterface\\Buttons\\Arrow-Up-Up:9:9|t"
 
 local function SortKey(d, col)
     if col == "name" then return (d.name or ""):lower() end
@@ -898,8 +899,10 @@ end
 
 local function HeadLabel(text, view, col)
     local s = db.sort and db.sort[view]
+    -- (capitals, and amber with an arrow when the list is sorted by it: as UI.SortHeading draws one)
+    text = text:upper()
     if text == "" or not (s and s.col == col) then return text end
-    return ("|cff%s%s|r%s"):format(UI.AccentHex(), text, s.desc and ARROW_DOWN or ARROW_UP)
+    return ("|cff%s%s %s|r"):format(UI.AccentHex(), text, s.desc and "v" or "^")
 end
 
 -------------------------------------------------------------------------------
@@ -928,6 +931,11 @@ local function Layout(row, view)
             c:SetWidth(col[2])
             c:Show()
             c.slot = idx
+            -- (the figure that matters is a size up; the heading row is left alone)
+            if not row.isHead then
+                local size = idx == spec.main and 13 or 11
+                if c.size ~= size then c.size = size; UI.SetFont(c, size) end
+            end
             x = x - col[2] - 6
         else
             c:Hide()
@@ -948,11 +956,11 @@ end
 
 -- A material's price history, as tooltip lines.
 local function TrendLines(id, t)
-    local function L2(l, v) GameTooltip:AddDoubleLine(l, v, 0.8, 0.8, 0.8, 1, 1, 1) end
+    local function L2(l, v) GameTooltip:AddDoubleLine(l, v, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], UI.INK[1], UI.INK[2], UI.INK[3]) end
     L2("Lowest in the last full scan", t.now and (Money(t.now) .. " each") or "-")
     if t.lowball then
         L2("Judged at", Money(t.fair) .. " each")
-        GameTooltip:AddLine("The lowest listing is far under the last days' prices: a lowball, not the market. The hint, your stock's value and the sell price use the last days' middle. Buy the lowball if you want it.", 1, 0.82, 0.35, true)
+        GameTooltip:AddLine("The lowest listing is far under the last days' prices: a lowball, not the market. The hint, your stock's value and the sell price use the last days' middle. Buy the lowball if you want it.", UI.WARN_RGB[1], UI.WARN_RGB[2], UI.WARN_RGB[3], true)
     end
     if t.med7 then L2("Middle of the last 7 days", Money(t.med7) .. " each") end
     if t.med30 then L2("Middle of the last 30 days", Money(t.med30) .. " each") end
@@ -981,8 +989,8 @@ local function RowEnter(self)
             -- (a line with words of its own to say: d.tip)
             if d.tip then
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                GameTooltip:SetText(d.tipTitle or "")
-                GameTooltip:AddLine(d.tip, 0.85, 0.85, 0.88, true)
+                GameTooltip:SetText(d.tipTitle or "", UI.INK[1], UI.INK[2], UI.INK[3])
+                GameTooltip:AddLine(d.tip, UI.INK[1], UI.INK[2], UI.INK[3], true)
                 GameTooltip:Show()
             end
             return
@@ -992,8 +1000,8 @@ local function RowEnter(self)
         if d.ev and not d.ev.noPrice and M.Explain then
             GameTooltip:AddLine(" ")
             for _, l in ipairs(M.Explain(d.ev)) do
-                if l[2] then GameTooltip:AddDoubleLine(l[1], l[2], 0.8, 0.8, 0.8, 1, 1, 1)
-                else GameTooltip:AddLine(l[1], 1, 1, 1, true) end
+                if l[2] then GameTooltip:AddDoubleLine(l[1], l[2], UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], UI.INK[1], UI.INK[2], UI.INK[3])
+                else GameTooltip:AddLine(l[1], UI.INK[1], UI.INK[2], UI.INK[3], true) end
             end
         elseif d.trendID and M.MatTrend then
             GameTooltip:AddLine(" ")
@@ -1001,13 +1009,13 @@ local function RowEnter(self)
             local tr = M.MatTrend(d.trendID)
             GameTooltip:AddLine(tr.sellScans
                 and "Measured: what left the auction house between your scans a few hours apart, with listings that may have simply run out allowed for. Scan two or three times a day to keep it sharp."
-                or "\"Leaving the auction house\" is the listed count falling from one day to the next: sales, but also listings running out, so it is not a sales figure. Scan two or three times a day and JaseTools measures real sales instead.", 0.62, 0.62, 0.66, true)
+                or "\"Leaving the auction house\" is the listed count falling from one day to the next: sales, but also listings running out, so it is not a sales figure. Scan two or three times a day and JaseTools measures real sales instead.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
         end
         GameTooltip:Show()
         return
     end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    if d.id then GameTooltip:SetItemByID(d.id) else GameTooltip:SetText(d.name or "?") end
+    if d.id then GameTooltip:SetItemByID(d.id) else GameTooltip:SetText(d.name or "?", UI.INK[1], UI.INK[2], UI.INK[3]) end
     local ev = d.ev
     if not ev and d.id and (d.item or d.L) then
         local ok, e = pcall(M.Evaluate, d.id)
@@ -1015,7 +1023,7 @@ local function RowEnter(self)
     end
     if d.mat then
         local r, t = d.mat, d.mat.trend
-        local function L2(l, v) GameTooltip:AddDoubleLine(l, v, 0.8, 0.8, 0.8, 1, 1, 1) end
+        local function L2(l, v) GameTooltip:AddDoubleLine(l, v, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], UI.INK[1], UI.INK[2], UI.INK[3]) end
         GameTooltip:AddLine(" ")
         TrendLines(d.id, t)
         if r.held > 0 then L2("You and your alts hold", ("%d (%d on this character)"):format(r.held, r.mine)) end
@@ -1030,69 +1038,70 @@ local function RowEnter(self)
             [0] = "Already well below its usual price and still dropping: selling now locks in a low price. If you can wait, hold until it turns, or buy what you'll need once it stops falling.",
             [-1] = "Not enough price history yet: run a full scan on a few more days.",
         }
-        GameTooltip:AddLine(tips[t.hintKey] or "", 0.85, 0.85, 0.88, true)
+        GameTooltip:AddLine(tips[t.hintKey] or "", UI.INK[1], UI.INK[2], UI.INK[3], true)
         -- sell raw, or craft it first
         local conv, rawNet = M.Conversions(d.id)
         GameTooltip:AddLine(" ")
-        GameTooltip:AddLine("Sell raw or craft first (each unit, after the auction house cut)", 1, 0.82, 0.35)
+        GameTooltip:AddLine("Sell raw or craft first (each unit, after the auction house cut)", UI.Accent())
         L2("Sold as it is", rawNet and Money(rawNet) or "no price")
         for i, c in ipairs(conv) do
-            if i > 5 then GameTooltip:AddLine(("  and %d more"):format(#conv - 5), 0.62, 0.62, 0.66) break end
+            if i > 5 then GameTooltip:AddLine(("  and %d more"):format(#conv - 5), UI.MUTED[1], UI.MUTED[2], UI.MUTED[3]) break end
             local who = c.known and (c.makers and c.makers[1] and AltName(c.makers[1]) or "known")
                 or (c.trainer and "not learned (trainer)" or "not learned (recipe)")
             local better = rawNet and c.perUnit > rawNet
-            GameTooltip:AddDoubleLine(("%s  |cff9e9ea8%s, %s|r"):format(M.MatName(c.out), c.prof, who),
+            GameTooltip:AddDoubleLine(("%s  |cff" .. MUTED_HEX .. "%s, %s|r"):format(M.MatName(c.out), c.prof, who),
                 (better and Green or Red)(Money(math.max(0, c.perUnit))) .. (c.perUnit < 0 and Red(" (loss)") or ""),
-                c.known and 0.9 or 0.6, c.known and 0.9 or 0.6, c.known and 0.92 or 0.62)
+                unpack(c.known and UI.INK or UI.MUTED))
         end
-        if #conv == 0 then GameTooltip:AddLine("No priced recipe makes an item from it.", 0.62, 0.62, 0.66, true) end
+        if #conv == 0 then GameTooltip:AddLine("No priced recipe makes an item from it.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true) end
         if r.best and r.held > 0 and r.gain and r.gain > 0 then
             GameTooltip:AddLine(("Crafting all %d into %s: about %s more in total than selling raw, if it sells (%s up now)."):format(
-                r.held, M.MatName(r.best.out), Money(r.gain * r.held), r.best.listed and tostring(r.best.listed) or "?"), 0.35, 0.85, 0.35, true)
+                r.held, M.MatName(r.best.out), Money(r.gain * r.held), r.best.listed and tostring(r.best.listed) or "?"), UI.GOOD_RGB[1], UI.GOOD_RGB[2], UI.GOOD_RGB[3], true)
         end
         if M.Kept then
-            GameTooltip:AddLine(M.Kept(d.id) and "Kept off sell plans. Right-click to allow it again." or "Right-click to keep it off sell plans.", 0.62, 0.62, 0.66, true)
+            GameTooltip:AddLine(M.Kept(d.id) and "Kept off sell plans. Right-click to allow it again." or "Right-click to keep it off sell plans.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
         end
-        GameTooltip:AddLine("Craft prices: what it's made into at today's lowest price, other materials bought today. Deposits and how fast it sells aren't counted. A guide from past prices, not a forecast.", 0.62, 0.62, 0.66, true)
+        GameTooltip:AddLine("Craft prices: what it's made into at today's lowest price, other materials bought today. Deposits and how fast it sells aren't counted. A guide from past prices, not a forecast.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
     elseif d.sell then
         if M.MatTrend then
             GameTooltip:AddLine(" ")
             TrendLines(d.id, M.MatTrend(d.id))
         end
-        GameTooltip:AddLine("Posts at the lowest price in your last full scan, matched: never under it. Single items are rounded up to whole silver.", 0.62, 0.62, 0.66, true)
+        GameTooltip:AddLine("Posts at the lowest price in your last full scan, matched: never under it. Single items are rounded up to whole silver.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
     elseif d.L then
         local L = d.L
         GameTooltip:AddLine(" ")
-        GameTooltip:AddDoubleLine("Posted", ("%d x %s each for %dh by %s"):format(L.q or 0, Money(L.u), L.dur or 48, L.who or "?"), 0.8, 0.8, 0.8, 1, 1, 1)
-        if L.mkt then GameTooltip:AddDoubleLine("Lowest on the auction house then", Money(L.mkt) .. " each", 0.8, 0.8, 0.8, 1, 1, 1) end
-        if L.dep then GameTooltip:AddDoubleLine("Deposit", Money(L.dep) .. " total", 0.8, 0.8, 0.8, 1, 1, 1) end
-        if L.cost then GameTooltip:AddDoubleLine("Cost to make then", Money(L.cost) .. " each", 0.8, 0.8, 0.8, 1, 1, 1) end
-        if L.pP then GameTooltip:AddDoubleLine("Forecast", ("%s chance, ~%s"):format(Pct(L.pP), Hours(L.pH)), 0.8, 0.8, 0.8, 1, 1, 1) end
-        if (L.rev or 0) > 0 then GameTooltip:AddDoubleLine("Taken", Money(L.rev) .. " total", 0.8, 0.8, 0.8, 1, 1, 1) end
+        GameTooltip:AddDoubleLine("Posted", ("%d x %s each for %dh by %s"):format(L.q or 0, Money(L.u), L.dur or 48, L.who or "?"), UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], UI.INK[1], UI.INK[2], UI.INK[3])
+        if L.mkt then GameTooltip:AddDoubleLine("Lowest on the auction house then", Money(L.mkt) .. " each", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], UI.INK[1], UI.INK[2], UI.INK[3]) end
+        if L.dep then GameTooltip:AddDoubleLine("Deposit", Money(L.dep) .. " total", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], UI.INK[1], UI.INK[2], UI.INK[3]) end
+        if L.cost then GameTooltip:AddDoubleLine("Cost to make then", Money(L.cost) .. " each", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], UI.INK[1], UI.INK[2], UI.INK[3]) end
+        if L.pP then GameTooltip:AddDoubleLine("Forecast", ("%s chance, ~%s"):format(Pct(L.pP), Hours(L.pH)), UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], UI.INK[1], UI.INK[2], UI.INK[3]) end
+        if (L.rev or 0) > 0 then GameTooltip:AddDoubleLine("Taken", Money(L.rev) .. " total", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], UI.INK[1], UI.INK[2], UI.INK[3]) end
     elseif ev and not ev.noPrice then
         GameTooltip:AddLine(" ")
         for _, l in ipairs(M.Explain(ev)) do
-            if l[2] then GameTooltip:AddDoubleLine(l[1], l[2], 0.8, 0.8, 0.8, 1, 1, 1)
-            else GameTooltip:AddLine(l[1], 1, 1, 1, true) end
+            if l[2] then GameTooltip:AddDoubleLine(l[1], l[2], UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], UI.INK[1], UI.INK[2], UI.INK[3])
+            else GameTooltip:AddLine(l[1], UI.INK[1], UI.INK[2], UI.INK[3], true) end
         end
         if d.make then
             GameTooltip:AddLine(" ")
-            GameTooltip:AddLine(("Make %d: opens the profession with this recipe picked and the Crafts box filled in. Materials your bags are short of are planned (your alts send them, the rest is a buy list)."):format(d.make), 0.35, 0.85, 0.35, true)
+            GameTooltip:AddLine(("Make %d: opens the profession with this recipe picked and the Crafts box filled in. Materials your bags are short of are planned (your alts send them, the rest is a buy list)."):format(d.make), UI.GOOD_RGB[1], UI.GOOD_RGB[2], UI.GOOD_RGB[3], true)
         elseif d.makeAlt then
             GameTooltip:AddLine(" ")
             GameTooltip:AddLine(("Plan %d: plans the materials for %s, who makes it (your other alts send theirs)."):format(d.makeAlt,
-                d.maker and AltName(d.maker) or "the alt"), 0.35, 0.85, 0.35, true)
+                d.maker and AltName(d.maker) or "the alt"), UI.GOOD_RGB[1], UI.GOOD_RGB[2], UI.GOOD_RGB[3], true)
         end
     elseif ev and ev.noPrice then
-        GameTooltip:AddLine("No auction price yet: run a full scan at the auction house.", 0.62, 0.62, 0.66, true)
+        GameTooltip:AddLine("No auction price yet: run a full scan at the auction house.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
     end
     GameTooltip:Show()
 end
 
+local TEXT_BTN_W = 170
 local function CreateRow(L)
     local row = CreateFrame("Button", nil, L)
-    UI.Fill(row, 1, 1, 1, 0.07, "HIGHLIGHT")
-    row.stripe = UI.Fill(row, 1, 1, 1, 0.03)
+    UI.Hover(row)
+    row.stripe = UI.Fill(row, UI.RGB(UI.INK, 0.03))
     row.icon = row:CreateTexture(nil, "ARTWORK")
     row.icon:SetSize(20, 20)
     row.icon:SetPoint("LEFT", 6, 0)
@@ -1100,9 +1109,10 @@ local function CreateRow(L)
     row.name = UI.Text(row, 12)
     row.name:SetPoint("LEFT", 32, 0)
     row.name:SetWidth(210)
-    row.who = UI.Text(row, 11, 0.85, 0.85, 0.88)
+    -- (the words beside the name are secondary: the figures carry the weight)
+    row.who = UI.Text(row, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
     row.c = {}
-    for i = 1, 7 do row.c[i] = UI.Text(row, 11, 0.92, 0.92, 0.94, "RIGHT") end
+    for i = 1, 7 do row.c[i] = UI.Text(row, 11, UI.INK[1], UI.INK[2], UI.INK[3], "RIGHT") end
     row.make = UI.Button(row, "Make", 64, 20)
     row.make:SetScript("OnClick", function(self)
         -- (a line's own button runs straight from the click: posting needs the real click)
@@ -1114,8 +1124,8 @@ local function CreateRow(L)
         if d and d.text then
             if not d.btnTip then return end
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:SetText(d.btn or "")
-            GameTooltip:AddLine(d.btnTip, 0.85, 0.85, 0.88, true)
+            GameTooltip:SetText(d.btn or "", UI.INK[1], UI.INK[2], UI.INK[3])
+            GameTooltip:AddLine(d.btnTip, UI.INK[1], UI.INK[2], UI.INK[3], true)
             GameTooltip:Show()
         else
             RowEnter(row)
@@ -1126,15 +1136,24 @@ local function CreateRow(L)
     row.text:SetPoint("LEFT", 10, 0)
     row.text:SetJustifyH("LEFT")
     row.text:SetWordWrap(false)
-    row.right = UI.Text(row, 12, 1, 1, 1, "LEFT")
+    row.right = UI.Text(row, 12, UI.INK[1], UI.INK[2], UI.INK[3], "LEFT")
     row.right:SetWordWrap(false)
     row.right:SetPoint("LEFT", 260, 0)
     row.right:SetPoint("RIGHT", -10, 0)
+    -- (a heading line that opens a page says so at its right-hand end)
+    row.more = UI.Text(row, 10, UI.DIM[1], UI.DIM[2], UI.DIM[3], "RIGHT")
+    row.more:SetPoint("RIGHT", -10, 0)
+    row.more:SetText("OPEN >")
+    row.more:Hide()
     row:SetScript("OnEnter", RowEnter)
     row:SetScript("OnLeave", UI.HideTip)
     row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     row:SetScript("OnClick", function(self, mouse)
         local d = self.data
+        if d and d.head and d.action then
+            JQ.Try("heading: open", d.action)
+            return
+        end
         if mouse == "RightButton" and d and d.mat and M.ToggleKept and JQ.IsEnabled("sellPlan") then
             M.ToggleKept(d.id)
             M.Changed()
@@ -1150,7 +1169,17 @@ local function UpdateRow(row, d, i)
     row.itemID = d.id
     row.stripe:SetShown(i % 2 == 0)
     local view = db and db.view     -- (nil when the row is drawn for another page: lines only)
+    row:EnableMouse(not d.space)
+    row.more:Hide()
+    if row.rule then
+        -- headings carry the strong line, the lines under them a faint one, gaps none
+        row.rule:SetShown(not d.space)
+        if d.text and d.head then row.rule:SetColorTexture(UI.RGB(UI.MUTED, 0.8))
+        elseif d.text then row.rule:SetColorTexture(UI.RGB(UI.RULE, 0.35))
+        else row.rule:SetColorTexture(UI.RGB(UI.RULE, 0.7)) end
+    end
     if d.text then
+        UI.SetFont(row.text, d.head and 14 or 12)
         row.text:SetJustifyH(d.center and "CENTER" or "LEFT")
         row.icon:Hide(); row.name:Hide(); row.who:Hide(); row.make:Hide()
         for _, c in ipairs(row.c) do c:Hide() end
@@ -1164,13 +1193,24 @@ local function UpdateRow(row, d, i)
         local rightX = (d.tipID or d.head) and 430 or 260
         local w = row:GetWidth() or 0
         if rightX == 430 and w > 0 and w < 900 then rightX = math.max(300, 430 - (900 - w)) end
-        local bw = d.btn and (d.btnW or 96) or 0
+        -- (every line's button is one width, so the right-hand column lines up)
+        local bw = d.btn and TEXT_BTN_W or 0
         local edge = d.btn and -(bw + 16) or -10
+        local openable = d.head and d.action and not d.btn
+        if openable then row.more:Show(); edge = -70 end
+        local textX = 10
+        if d.tipID and not d.head then
+            row.icon:ClearAllPoints()
+            row.icon:SetPoint("LEFT", 24, 0)
+            row.icon:SetTexture(UI.ItemIcon(d.tipID))
+            row.icon:Show()
+            textX = 42
+        end
         row.right:ClearAllPoints()
         row.right:SetPoint("LEFT", rightX, 0)
         row.right:SetPoint("RIGHT", edge, 0)
         row.text:ClearAllPoints()
-        row.text:SetPoint("LEFT", 10, 0)
+        row.text:SetPoint("LEFT", textX, 0)
         if d.right and d.right ~= "" then
             -- (the label always stops short of the value: cut short, never run over it)
             row.text:SetPoint("RIGHT", row, "LEFT", rightX - 12, 0)
@@ -1192,6 +1232,8 @@ local function UpdateRow(row, d, i)
     row.make.action = nil
     row.make:SetWidth(64)
     row.icon:Show(); row.name:Show(); row.who:Show()
+    row.icon:ClearAllPoints()
+    row.icon:SetPoint("LEFT", 6, 0)
     row.icon:SetTexture(d.id and UI.ItemIcon(d.id) or 134400)
     row.name:SetText(d.name or "?")
     row.name:SetTextColor(UI.QualityColor(d.q))
@@ -1260,6 +1302,7 @@ local function Headings()
         end
     end
     win.head:SetShown(not TEXT_VIEW[view])
+    if win.headRule then win.headRule:SetShown(not TEXT_VIEW[view]) end
     for _, b in ipairs(win.headBtns) do
         b:SetShown(not TEXT_VIEW[view] and b.fs:IsShown() and (b.fs:GetText() or "") ~= "" and (b.col ~= "c" or b.fs.slot ~= nil))
     end
@@ -1334,6 +1377,23 @@ function Refresh()
     win.list:SetItems(items, true)
     Headings()
     local st = M.Stats()
+    -- the figures across the top: the ledger's totals (a missing one is left off)
+    do
+        local t = type(st) == "table" and st.totals or nil
+        local figs = {}
+        local function fig(v, label, money)
+            if type(v) == "number" then figs[#figs + 1] = { money and Money(v) or tostring(v), label } end
+        end
+        if type(t) == "table" then
+            fig(t.day, "today, after the cut", true)
+            fig(t.week, "last 7 days", true)
+            fig(t.month, "last 30 days", true)
+            fig(t.liveUnits, "units up now")
+            fig(t.liveValue, "up now, at your prices", true)
+        end
+        win.figList = figs
+        win.figures:Set(figs)
+    end
     if view == "sell" and M.SellPlan then
         local total, n = 0, 0
         for _, d in ipairs(items) do
@@ -1390,9 +1450,9 @@ local function Build()
     end)
     win.durBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-        GameTooltip:SetText("Listing length")
-        GameTooltip:AddLine("The auction length you usually post at. Chances to sell, deposits and how many to make are worked out for it.", 0.85, 0.85, 0.88, true)
-        GameTooltip:AddLine("Post and Post next pick the shortest length that covers how long an item usually takes you to sell (the button says which); click here and they use this length for the rest of the session.", 0.85, 0.85, 0.88, true)
+        GameTooltip:SetText("Listing length", UI.INK[1], UI.INK[2], UI.INK[3])
+        GameTooltip:AddLine("The auction length you usually post at. Chances to sell, deposits and how many to make are worked out for it.", UI.INK[1], UI.INK[2], UI.INK[3], true)
+        GameTooltip:AddLine("Post and Post next pick the shortest length that covers how long an item usually takes you to sell (the button says which); click here and they use this length for the rest of the session.", UI.INK[1], UI.INK[2], UI.INK[3], true)
         GameTooltip:Show()
     end)
     win.durBtn:SetScript("OnLeave", UI.HideTip)
@@ -1405,21 +1465,30 @@ local function Build()
     end)
     win.styleBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-        GameTooltip:SetText("Style")
-        GameTooltip:AddLine("Steady: ranks by a cautious estimate of gold a day, and marks down items whose price jumps about or whose supply has piled up. Best for reliable income.", 0.85, 0.85, 0.88, true)
-        GameTooltip:AddLine("Balanced: halfway.", 0.85, 0.85, 0.88, true)
-        GameTooltip:AddLine("Bold: ranks by the average estimate and ignores market risk.", 0.85, 0.85, 0.88, true)
+        GameTooltip:SetText("Style", UI.INK[1], UI.INK[2], UI.INK[3])
+        GameTooltip:AddLine("Steady: ranks by a cautious estimate of gold a day, and marks down items whose price jumps about or whose supply has piled up. Best for reliable income.", UI.INK[1], UI.INK[2], UI.INK[3], true)
+        GameTooltip:AddLine("Balanced: halfway.", UI.INK[1], UI.INK[2], UI.INK[3], true)
+        GameTooltip:AddLine("Bold: ranks by the average estimate and ignores market risk.", UI.INK[1], UI.INK[2], UI.INK[3], true)
         GameTooltip:Show()
     end)
     win.styleBtn:SetScript("OnLeave", UI.HideTip)
 
+    -- the ledger's figures, large, under the top row (as many as there is room for)
+    win.figures = UI.Figures(win, 12, -62, 5, 190)
+
     local panel = UI.Panel(win)
-    panel:SetPoint("TOPLEFT", 10, -84)
+    panel:SetPoint("TOPLEFT", 10, -84 - UI.FIGURES_H - 8)
     panel:SetPoint("BOTTOMRIGHT", -10, 30)
     win.panel = panel
+    -- (the line under the column headings is the strong one)
+    win.headRule = panel:CreateTexture(nil, "ARTWORK")
+    win.headRule:SetColorTexture(UI.RGB(UI.MUTED, 0.8))
+    win.headRule:SetPoint("TOPLEFT"); win.headRule:SetPoint("TOPRIGHT")
+    win.headRule:SetHeight(1)
 
     -- column headings (a row built like the list's, without the stripe)
     win.head = CreateRow(win)
+    win.head.isHead = true
     win.head:SetHeight(18)
     win.head:SetPoint("BOTTOMLEFT", panel, "TOPLEFT", 4, 2)
     win.head:SetPoint("BOTTOMRIGHT", panel, "TOPRIGHT", -14, 2)
@@ -1428,7 +1497,7 @@ local function Build()
     win.head.stripe:Hide()
     win.head.text:Hide(); win.head.right:Hide()
     win.headName = win.head.name
-    for _, fs in ipairs({ win.head.name, win.head.who, unpack(win.head.c) }) do fs:SetTextColor(0.62, 0.62, 0.66) end
+    for _, fs in ipairs({ win.head.name, win.head.who, unpack(win.head.c) }) do fs:SetTextColor(UI.MUTED[1], UI.MUTED[2], UI.MUTED[3]) end
     -- every heading sorts, and says what its column means
     win.headBtns = {}
     local function HeadClick(self)
@@ -1451,12 +1520,12 @@ local function Build()
         local view = db.view
         local spec = COLS[view] or {}
         local col = self.col == "c" and self.fs.slot or self.col
-        local label = (self.fs:GetText() or ""):gsub("|T.-|t", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+        local label = (col == "name" and "Item") or (col == "who" and spec.who) or (type(col) == "number" and spec[col] and spec[col][1]) or ""
         local tip = (col == "name" and NAME_TIP) or (col == "who" and spec.whoTip) or (type(col) == "number" and spec[col] and spec[col][3]) or nil
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText(label)
-        if tip then GameTooltip:AddLine(tip, 1, 1, 1, true) end
-        GameTooltip:AddLine("Click to sort by it, again to reverse, a third time for the usual order.", 0.62, 0.62, 0.66, true)
+        GameTooltip:SetText(label, UI.INK[1], UI.INK[2], UI.INK[3])
+        if tip then GameTooltip:AddLine(tip, UI.INK[1], UI.INK[2], UI.INK[3], true) end
+        GameTooltip:AddLine("Click to sort by it, again to reverse, a third time for the usual order.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
         GameTooltip:Show()
     end
     local heads = { { win.head.name, "name" }, { win.head.who, "who" } }
@@ -1466,7 +1535,7 @@ local function Build()
         b.fs, b.col = h[1], h[2]
         b:SetPoint("TOPLEFT", h[1], "TOPLEFT", -2, 3)
         b:SetPoint("BOTTOMRIGHT", h[1], "BOTTOMRIGHT", 2, -3)
-        UI.Fill(b, 1, 1, 1, 0.08, "HIGHLIGHT")
+        UI.Hover(b)
         b:SetScript("OnClick", HeadClick)
         b:SetScript("OnEnter", HeadEnter)
         b:SetScript("OnLeave", UI.HideTip)
@@ -1479,9 +1548,9 @@ local function Build()
     -- (resized: the headings follow the rows)
     win.list:HookScript("OnSizeChanged", function() if win:IsShown() then Headings() end end)
 
-    win.status = UI.Text(win, 11, 0.62, 0.62, 0.66)
+    win.status = UI.Text(win, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
     win.status:SetPoint("BOTTOMLEFT", 14, 10)
-    win.hint = UI.Text(win, 11, 0.62, 0.62, 0.66, "RIGHT")
+    win.hint = UI.Text(win, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "RIGHT")
     win.hint:SetPoint("BOTTOMRIGHT", -24, 10)
     win.hint:SetText("Hover a row for the working.  * = this character")
 
@@ -1490,10 +1559,10 @@ local function Build()
     win.postBtn:SetScript("OnClick", function() if M.PostNext then M.PostNext() end end)
     win.postBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Post next")
-        GameTooltip:AddLine(POST_NEXT_TIP, 0.85, 0.85, 0.88, true)
+        GameTooltip:SetText("Post next", UI.INK[1], UI.INK[2], UI.INK[3])
+        GameTooltip:AddLine(POST_NEXT_TIP, UI.INK[1], UI.INK[2], UI.INK[3], true)
         local nx = NextText()
-        if nx then GameTooltip:AddLine(nx, 0.35, 0.85, 0.35, true) end
+        if nx then GameTooltip:AddLine(nx, UI.GOOD_RGB[1], UI.GOOD_RGB[2], UI.GOOD_RGB[3], true) end
         -- the listing length it will use, and the deposit for it
         local n2 = M.SellNext and M.SellNext()
         if n2 and n2.hours and M.DepositFor then
@@ -1501,13 +1570,13 @@ local function Build()
             if ok and type(dep) == "number" then
                 GameTooltip:AddLine(("Posts for %dh (%s). Deposit about %s%s."):format(n2.hours,
                     n2.advised and "the shortest length that covers how long yours take to sell" or "your Listing length",
-                    Money(dep * (n2.qty or 1)), from == "guess" and " (estimated)" or ""), 0.85, 0.85, 0.88, true)
+                    Money(dep * (n2.qty or 1)), from == "guess" and " (estimated)" or ""), UI.INK[1], UI.INK[2], UI.INK[3], true)
             end
         end
         local fresh, age = M.ScanFresh()
         if age then
             GameTooltip:AddLine(("Your last full scan was %s ago%s."):format(M.Hours(age / 3600), fresh and "" or ": too old to post on, scan again"),
-                fresh and 0.62 or 1, fresh and 0.62 or 0.5, fresh and 0.66 or 0.35, true)
+                unpack(fresh and { UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true } or { UI.BAD_RGB[1], UI.BAD_RGB[2], UI.BAD_RGB[3], true }))
         end
         GameTooltip:Show()
     end)
@@ -1517,12 +1586,12 @@ local function Build()
     win.planBtn:SetScript("OnClick", function() if M.PlanSales then M.PlanSales() end end)
     win.planBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Plan sales")
-        GameTooltip:AddLine("Takes every material you and your alts hold whose hint says sell (sell: high, turning / falling: sell soon) and plans getting it to this character: your bank and mail, and a job for each alt. Then Post next posts it.", 0.85, 0.85, 0.88, true)
+        GameTooltip:SetText("Plan sales", UI.INK[1], UI.INK[2], UI.INK[3])
+        GameTooltip:AddLine("Takes every material you and your alts hold whose hint says sell (sell: high, turning / falling: sell soon) and plans getting it to this character: your bank and mail, and a job for each alt. Then Post next posts it.", UI.INK[1], UI.INK[2], UI.INK[3], true)
         local fresh, age = M.ScanFresh()
         GameTooltip:AddLine(fresh and ("Full scan %s ago: fresh."):format(M.Hours(age / 3600))
-            or "Needs a full scan (Auctionator) from the last 3 hours, so the hints are on today's prices.", fresh and 0.35 or 1, fresh and 0.85 or 0.5, 0.35, true)
-        GameTooltip:AddLine("Left out: what earns 10% more crafted, and materials you right-clicked to keep.", 0.62, 0.62, 0.66, true)
+            or "Needs a full scan (Auctionator) from the last 3 hours, so the hints are on today's prices.", unpack(fresh and { UI.GOOD_RGB[1], UI.GOOD_RGB[2], UI.GOOD_RGB[3], true } or { UI.BAD_RGB[1], UI.BAD_RGB[2], UI.BAD_RGB[3], true }))
+        GameTooltip:AddLine("Left out: what earns 10% more crafted, and materials you right-clicked to keep.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
         GameTooltip:Show()
     end)
     win.planBtn:SetScript("OnLeave", UI.HideTip)
@@ -1562,7 +1631,11 @@ local function Build()
     end)
 
     win:SetScript("OnShow", Refresh)
-    win:HookScript("OnSizeChanged", function() TopBar() end)
+    win:HookScript("OnSizeChanged", function()
+        TopBar()
+        -- (wider or narrower: more or fewer figures fit)
+        if win.figList then win.figures:Set(win.figList) end
+    end)
     M.OnChange(Refresh)
     JQ.Hub.Attach(win, "market")
 end

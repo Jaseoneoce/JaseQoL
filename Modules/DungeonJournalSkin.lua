@@ -1,21 +1,26 @@
 -------------------------------------------------------------------------------
---  JaseTools: Dungeon Journal skin (EllesmereUI)
+--  JaseTools: Dungeon Journal skin (the Ledger look)
 --
---  Paints the ForeverDungeonJournal window in the EllesmereUI house style
---  through EllesmereUI's third-party skinning API (EllesmereUI.RegisterSkin),
---  the same path EUI uses for other addons. That means:
---    * the window gets EUI's Shell (themed backdrop, top bar, window border)
---      and follows Modern / EllesmereUI style and accent changes live;
---    * buttons, the close button and scroll bars use EUI's primitives;
---    * text uses your EUI font;
---    * it also shows up in EllesmereUI > Blizzard Skins+ > Window Skins >
---      Third-Party Addons as "ForeverDungeonJournal" (either switch turns it off).
+--  Paints the ForeverDungeonJournal window from JaseTools' own palette
+--  (JQ.UI), so it sits beside the JaseTools windows:
+--    * the window is the window colour with one rule round it, its title in
+--      amber, its close button the muted "x" JaseTools windows have;
+--    * buttons lose their art: an amber wash under the mouse, a line under
+--      the label, ink text (dim while greyed out); scroll bars are a thin
+--      muted thumb;
+--    * text uses the font JaseTools uses (your EllesmereUI font when it is
+--      there), at the journal's own sizes.
+--  With EllesmereUI it is applied through its third-party skinning API
+--  (EllesmereUI.RegisterSkin), so it shows up in EllesmereUI > Blizzard
+--  Skins+ > Window Skins > Third-Party Addons as "ForeverDungeonJournal"
+--  (either switch turns it off). Without EllesmereUI it is applied at login.
 --
 --  The journal draws its own panels with BackdropTemplate and recolours them
---  per dungeon. Those backdrops are flattened to a 1px border and their dark,
---  tinted fills are shifted to neutral greys of the same brightness, so
---  hover / selected rows still read. Light fills (the parchment quest page,
---  coloured status pills) keep their colour so text on them stays readable.
+--  per dungeon. Those backdrops are flattened to a 1px rule and their dark,
+--  tinted fills are shifted to the window colour, lifted by their own
+--  brightness, so hover / selected rows still read. Light fills (the
+--  parchment quest page, coloured status pills) keep their colour so text on
+--  them stays readable.
 --
 --  Rows the journal builds later are picked up while the window is open.
 --  Turning the skin off needs a /reload.
@@ -27,14 +32,14 @@ local SKIN_NAME = "ForeverDungeonJournal"
 JQ.AddModule({
     key = KEY,
     label = "Dungeon Journal Skin",
-    description = "Gives the Dungeon Journal window the EllesmereUI look. Needs EllesmereUI Blizzard Skins+.",
-    longDescription = "Skins the Dungeon Journal (ForeverDungeonJournal) window in the EllesmereUI style. Needs EllesmereUI Blizzard Skins+.",
+    description = "Gives the Dungeon Journal window the JaseTools Ledger look.",
+    longDescription = "Skins the Dungeon Journal (ForeverDungeonJournal) window in the JaseTools Ledger look: the black window, rule-coloured edges and amber title. With EllesmereUI installed it needs EllesmereUI Blizzard Skins+ switched on.",
     default = true,
     needsReload = true,
 })
 
+local UI = JQ.UI
 local WHITE = "Interface\\Buttons\\WHITE8X8"
-local S                       -- EUI skin facade, set when the callback runs
 local done = setmetatable({}, { __mode = "k" })    -- frames already handled
 local busy = setmetatable({}, { __mode = "k" })    -- re-entry guards for hooks
 local fonted = setmetatable({}, { __mode = "k" })  -- FontStrings already re-fonted
@@ -42,28 +47,30 @@ local reFont = true
 
 do
     local loc = GetLocale and GetLocale() or "enUS"
-    -- EUI fonts may lack CJK / Cyrillic glyphs: keep the journal's own fonts there.
+    -- The EUI font may lack CJK / Cyrillic glyphs: keep the journal's own fonts there.
     if loc == "koKR" or loc == "zhCN" or loc == "zhTW" or loc == "ruRU" then reFont = false end
 end
 
 local function Lum(r, g, b) return 0.299 * r + 0.587 * g + 0.114 * b end
 
--- Dark tinted fills -> neutral grey of similar brightness (keeps hover/selected
--- contrast); light or strongly coloured fills are left alone.
+-- Dark tinted fills -> the window colour, lifted towards ink by their own
+-- brightness (keeps hover/selected contrast); light or strongly coloured
+-- fills are left alone.
 local function MapFill(r, g, b, a)
     if not r then return r, g, b, a end
     local l = Lum(r, g, b)
     if l >= 0.30 then return r, g, b, a end
-    local v = 0.035 + l * 0.75
-    return v, v, v, a
+    local k = l * 0.75
+    local BG, INK = UI.BG, UI.INK
+    return BG[1] + (INK[1] - BG[1]) * k, BG[2] + (INK[2] - BG[2]) * k, BG[3] + (INK[3] - BG[3]) * k, a
 end
 
--- Dull borders -> black hairline; bright ones (gold highlight, glows) keep
+-- Dull borders -> a rule; bright ones (the journal's highlight, glows) keep
 -- their colour so selection and status still show.
 local function MapBorder(r, g, b, a)
     if not r then return r, g, b, a end
     if Lum(r, g, b) > 0.45 then return r, g, b, a end
-    return 0, 0, 0, (a or 1)
+    return UI.RGB(UI.RULE, a or 1)
 end
 
 local function KeepsTexture(bg)
@@ -116,26 +123,98 @@ function FlattenBackdrop(f, rehook)
     if br then f:SetBackdropBorderColor(br, bg, bb, ba) end
 end
 
+-- The art of a frame (its own textures) made see-through; keep = { [texture] = true }.
+local function FadeRegions(f, keep)
+    local regions = { f:GetRegions() }
+    for i = 1, #regions do
+        local rg = regions[i]
+        if rg:GetObjectType() == "Texture" and not (keep and keep[rg]) then rg:SetAlpha(0) end
+    end
+    return regions
+end
+
 -- UIPanelScrollFrameTemplate's bar is a Slider with up/down buttons: fade the
--- art, keep the buttons clickable, thin white thumb like EUI's scroll bars.
+-- art, keep the buttons clickable, thin muted thumb like JaseTools' lists.
 local function SkinSliderScrollBar(sb)
     if done[sb] then return end
     done[sb] = true
     local thumb = sb.GetThumbTexture and sb:GetThumbTexture()
-    S.FadeRegions(sb, thumb and { [thumb] = true } or nil)
+    FadeRegions(sb, thumb and { [thumb] = true } or nil)
     local name = sb:GetName()
     local up = sb.ScrollUpButton or (name and _G[name .. "ScrollUpButton"])
     local down = sb.ScrollDownButton or (name and _G[name .. "ScrollDownButton"])
-    if up then S.FadeRegions(up) end
-    if down then S.FadeRegions(down) end
+    if up then FadeRegions(up) end
+    if down then FadeRegions(down) end
     if thumb then
-        thumb:SetColorTexture(1, 1, 1, 0.3)
+        thumb:SetColorTexture(UI.RGB(UI.MUTED, 0.6))
         thumb:SetWidth(4)
     end
 end
 
 local function IsPanelButton(f)
     return f.Left and f.Middle and f.Right and f.GetFontString
+end
+
+-- A panel button the way UI.Button draws one: no art, the amber wash under
+-- the mouse, one line under the label; the label ink, dim while greyed out.
+local function SkinButton(btn)
+    FadeRegions(btn)
+    for _, getter in ipairs({ "GetNormalTexture", "GetPushedTexture", "GetDisabledTexture", "GetHighlightTexture" }) do
+        local t = btn[getter] and btn[getter](btn)
+        if t then t:SetAlpha(0) end
+    end
+    UI.Hover(btn)
+    UI.Rule(btn, "BOTTOM"):SetColorTexture(UI.RGB(UI.MUTED, 0.45))
+    local lab = btn.Text or btn:GetFontString()
+    if not lab then return end
+    -- (a button takes its font object's colour again when it is switched on or off)
+    local function reflect()
+        lab:SetTextColor(UI.RGB(btn:IsEnabled() and UI.INK or UI.DIM))
+    end
+    btn:HookScript("OnEnable", reflect)
+    btn:HookScript("OnDisable", reflect)
+    reflect()
+end
+
+-- The window's close button: the muted "x" of a JaseTools window, amber under the mouse.
+local function SkinCloseButton(btn)
+    if done[btn] then return end
+    done[btn] = true
+    for _, setter in ipairs({ "SetNormalTexture", "SetPushedTexture", "SetHighlightTexture", "SetDisabledTexture" }) do
+        if btn[setter] then btn[setter](btn, "") end
+    end
+    FadeRegions(btn)
+    local x = UI.Text(btn, 13, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "CENTER")
+    x:SetPoint("CENTER", -2, 0)
+    x:SetText("x")
+    btn:HookScript("OnEnter", function() x:SetTextColor(UI.Accent()) end)
+    btn:HookScript("OnLeave", function() x:SetTextColor(UI.RGB(UI.MUTED)) end)
+end
+
+-- JaseTools' font at the size (and outline) the journal gave the text. Its
+-- shadow stays the journal's own: some of its text sits on light parchment.
+local function ReFont(fs)
+    local _, size, flags = fs:GetFont()
+    if not size then return end
+    local sr, sg, sb, sa = fs:GetShadowColor()
+    local sx, sy = fs:GetShadowOffset()
+    UI.SetFont(fs, size, flags ~= "" and flags or nil)
+    if sx then fs:SetShadowOffset(sx, sy) end
+    if sr then fs:SetShadowColor(sr, sg, sb, sa) end
+end
+
+-- The window itself floats on the game world: its own art (rock backdrop,
+-- title strip) goes, and it gets the ground every JaseTools window has.
+local shellArt
+local function FadeShell()
+    for i = 1, #(shellArt or {}) do
+        local rg = shellArt[i]
+        if rg:GetObjectType() == "Texture" then rg:SetAlpha(0) end
+    end
+end
+local function Shell(f)
+    shellArt = FadeRegions(f)
+    UI.Surface(f)
 end
 
 local function SkinTree(root, depth)
@@ -151,8 +230,7 @@ local function SkinTree(root, depth)
                 FlattenBackdrop(root)
             end
             if otype == "Button" and IsPanelButton(root) then
-                S.Button(root)
-                S.StateButtonLabel(root)
+                SkinButton(root)
             end
         end
     end
@@ -163,7 +241,7 @@ local function SkinTree(root, depth)
             local rg = regions[i]
             if not fonted[rg] and rg:GetObjectType() == "FontString" then
                 fonted[rg] = true
-                S.Font(rg)
+                ReFont(rg)
             end
         end
     end
@@ -181,9 +259,9 @@ local PARCHMENTS = {
 local function SkinMain(f)
     if not done[f] then
         done[f] = true
-        S.Shell(f)
-        if f.closeButton then S.CloseButton(f.closeButton) end
-        if f.mainTitle then S.White(f.mainTitle) end
+        Shell(f)
+        if f.closeButton then SkinCloseButton(f.closeButton) end
+        if f.mainTitle then f.mainTitle:SetTextColor(UI.Accent()) end
         for _, k in ipairs(PARCHMENTS) do
             if f[k] and f[k].Hide then f[k]:Hide() end
         end
@@ -209,6 +287,7 @@ local function Attach()
     if not f then return false end
     SkinMain(f)
     f:HookScript("OnShow", function(self)
+        FadeShell()        -- (a backdrop the journal set again shows its art again)
         SkinTree(self, 0)
         StartWatching(self)
     end)
@@ -216,10 +295,9 @@ local function Attach()
     return true
 end
 
-local function Apply(facade)
-    S = facade
+local function Apply()
     if Attach() then return end
-    -- EUI dispatches at PLAYER_LOGIN, which can be before the journal builds
+    -- This runs at PLAYER_LOGIN, which can be before the journal builds
     -- its window (also at PLAYER_LOGIN): retry briefly.
     local tries = 0
     local function retry()
@@ -235,6 +313,17 @@ JQ.byKey[KEY].onLoad = function(enabled)
     -- The journal is an OptionalDep, so if it is enabled it has loaded by now.
     if not _G.ForeverDungeonJournal_NS then return end
     if EllesmereUI and EllesmereUI.RegisterSkin then
-        EllesmereUI.RegisterSkin(SKIN_NAME, Apply)
+        -- (applied when EllesmereUI says, and under its Third-Party Addons switches)
+        EllesmereUI.RegisterSkin(SKIN_NAME, function() Apply() end)
+    elseif IsLoggedIn and IsLoggedIn() then
+        Apply()
+    else
+        -- without EllesmereUI: at login, when it would have
+        local boot = CreateFrame("Frame")
+        boot:RegisterEvent("PLAYER_LOGIN")
+        boot:SetScript("OnEvent", function(self)
+            self:UnregisterAllEvents()
+            JQ.Try("Dungeon Journal skin", Apply)
+        end)
     end
 end

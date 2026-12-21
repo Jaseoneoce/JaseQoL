@@ -54,7 +54,7 @@ JQ.AddModule({
 
 local UI = JQ.UI
 -- (the shared colours; set here too in case UI.lua is an older one)
-UI.GOOD, UI.BAD, UI.WARN = UI.GOOD or "59d959", UI.BAD or "ff7070", UI.WARN or "ffb040"
+UI.GOOD, UI.BAD, UI.WARN = UI.GOOD or "9fd08a", UI.BAD or "ff8a65", UI.WARN or "ffb040"
 local win, db
 local classic = false      -- the game's own window was asked for, until it closes
 local tucked               -- the game's window's own scale and alpha while it is out of sight
@@ -64,7 +64,7 @@ local byOut = {}           -- [item made] = recipe
 local byName = {}
 local selected             -- recipe id
 local pending = false
-local RefreshDetail, RefreshGuide, SetList   -- forward (below)
+local RefreshDetail, RefreshGuide, SetList, RefreshFigures   -- forward (below)
 local PlanGuideStep, PlanGuideTo, NextOrderEntry, SetTab   -- forward (the guide, below)
 
 -- Skill lines, to switch profession from this window (the game's own tabs are out of sight).
@@ -328,8 +328,11 @@ end
 local function ListItems()
     local needle = win and win.search:Needle() or ""
     local shown = {}
+    local nCan, nUps = 0, 0      -- (for the figures across the top: of every recipe, not only those listed)
     for _, r in ipairs(recipes) do
         local can = CanMake(r)
+        if can > 0 then nCan = nCan + 1 end
+        if r.diff and r.diff < 3 then nUps = nUps + 1 end
         local show = needle == "" or r.name:lower():find(needle, 1, true) ~= nil
         if show and db.canMake and can < 1 then show = false end
         if show and db.skillUps and r.diff == 3 then show = false end
@@ -380,6 +383,7 @@ local function ListItems()
             or (needle ~= "" and "No recipe matches your search.")
             or "No recipe passes the lit buttons above (Can make, Skill ups). Switch one off to see more."
     end
+    items.canNow, items.ups = nCan, nUps
     return items
 end
 
@@ -393,6 +397,7 @@ function SetList(keep)
         win.listEmpty:SetShown(items.empty ~= nil)
     end
     if win.LayoutHeads then win.LayoutHeads() end
+    if RefreshFigures then JQ.Try("professions window: figures", RefreshFigures, items) end
 end
 
 -- A click on a recipe-list heading, as on every JaseTools list: sort by it
@@ -460,17 +465,17 @@ end
 local function HeadButton(parent, label, justify, tipTitle, tipText, onClick)
     local b = CreateFrame("Button", nil, parent)
     b:SetHeight(18)
-    UI.Fill(b, 1, 1, 1, 0.08, "HIGHLIGHT")
+    UI.Hover(b)
     b.text = UI.Text(b, 10, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], justify)
     b.text:SetAllPoints()
-    b.label = label
-    b.text:SetText(label)
+    b.label = label:upper()   -- (column headings are capitals, as UI.SortHeading's are)
+    b.text:SetText(b.label)
     b:SetScript("OnClick", onClick)
     b:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText(tipTitle, 1, 1, 1)
-        GameTooltip:AddLine(tipText, 0.8, 0.8, 0.8, true)
-        GameTooltip:AddLine("Click to sort by it, again to reverse, a third time for the usual order.", 0.62, 0.62, 0.66, true)
+        GameTooltip:SetText(tipTitle, UI.INK[1], UI.INK[2], UI.INK[3])
+        GameTooltip:AddLine(tipText, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
+        GameTooltip:AddLine("Click to sort by it, again to reverse, a third time for the usual order.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
         GameTooltip:Show()
     end)
     b:SetScript("OnLeave", UI.HideTip)
@@ -500,11 +505,35 @@ local function CutTip(fs, parent)
     f:SetScript("OnEnter", function(self)
         if not (fs.IsTruncated and fs:IsTruncated()) then return end
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText(fs:GetText() or "", 1, 1, 1, 1, true)
+        GameTooltip:SetText(fs:GetText() or "", UI.INK[1], UI.INK[2], UI.INK[3], 1, true)
         GameTooltip:Show()
     end)
     f:SetScript("OnLeave", UI.HideTip)
     return f
+end
+
+-- A small menu or box that opens over the window's own contents: it needs a
+-- ground of its own, or what is under it would show through.
+local function Popup(parent)
+    local f = CreateFrame("Frame", nil, parent)
+    UI.Surface(f, 1)
+    return f
+end
+
+-- An edit box is an underline, not a box.
+local function Underline(box)
+    UI.Rule(box, "BOTTOM"):SetColorTexture(UI.RGB(UI.MUTED, 0.7))
+end
+
+-- The picked row is an inverted block (amber, its text in the window colour).
+-- Colour codes inside the text would stay as they are on the amber, so the
+-- picked row's text goes in without them.
+local function Plain(text)
+    return (tostring(text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+end
+local function SetPicked(fs, on, text, r, g, b)
+    fs:SetText(on and Plain(text) or text)
+    UI.InvertText(fs, on, r, g, b)
 end
 
 -------------------------------------------------------------------------------
@@ -681,8 +710,8 @@ end
 local function CostLines(r, n, rows)
     if not HasPrices() then
         -- (two short lines: one line here can't wrap)
-        return { "|cff9e9ea8Gold costs aren't shown: they need auction prices,|r",
-            "|cff9e9ea8read by the Auctionator or Mastercraft addon.|r" }
+        return { "|cff" .. UI.MUTED_HEX .. "Gold costs aren't shown: they need auction prices,|r",
+            "|cff" .. UI.MUTED_HEX .. "read by the Auctionator or Mastercraft addon.|r" }
     end
     local lines = {}
     local all, unpriced, vendor, made = 0, 0, false, 0
@@ -698,10 +727,10 @@ local function CostLines(r, n, rows)
     if made > 0 then note[#note + 1] = ("making %d of them yourself"):format(made) end
     if unpriced > 0 then note[#note + 1] = ("%d with no price yet"):format(unpriced) end
     if vendor then note[#note + 1] = "vendor goods not counted" end
-    local noteText = #note > 0 and ("  |cff9e9ea8(" .. table.concat(note, ", ") .. ")|r") or ""
+    local noteText = #note > 0 and ("  |cff" .. UI.MUTED_HEX .. "(" .. table.concat(note, ", ") .. ")|r") or ""
     if all > 0 or unpriced == 0 then
-        lines[#lines + 1] = ("Materials for %d: |cffffffff%s|r%s%s"):format(n, Gold(all),
-            n > 1 and ("  |cff9e9ea8" .. Gold(all / n) .. " each|r") or "", noteText)
+        lines[#lines + 1] = ("Materials for %d: |cff" .. UI.INK_HEX .. "%s|r%s%s"):format(n, Gold(all),
+            n > 1 and ("  |cff" .. UI.MUTED_HEX .. "" .. Gold(all / n) .. " each|r") or "", noteText)
     else
         lines[#lines + 1] = "No price yet: scan with Auctionator or Mastercraft." .. noteText
     end
@@ -716,7 +745,7 @@ local function CostLines(r, n, rows)
     end
     if missing > 0 then
         -- (the figure first: the end of a line is the part a narrow window cuts off)
-        lines[#lines + 1] = ("Still to buy: |cffffffff%s|r  |cff9e9ea8(what you and your alts don't have)|r"):format(Gold(toBuy))
+        lines[#lines + 1] = ("Still to buy: |cff" .. UI.INK_HEX .. "%s|r  |cff" .. UI.MUTED_HEX .. "(what you and your alts don't have)|r"):format(Gold(toBuy))
     elseif #rows > 0 then
         lines[#lines + 1] = "|cff" .. UI.GOOD .. "Nothing to buy: you and your alts have it all.|r"
     end
@@ -731,10 +760,10 @@ local function CostLines(r, n, rows)
                 local c, how = BestCost(g.id, Short(g.id, g.per * n), 0, {})
                 if how ~= "vendor" and c then spend = spend + c end
             end
-            note2 = "  |cff9e9ea8(your and your alts' stock counted as free)|r"
+            note2 = "  |cff" .. UI.MUTED_HEX .. "(your and your alts' stock counted as free)|r"
         end
         local diff = worth - spend
-        lines[#lines + 1] = ("Sells for about |cffffffff%s|r: |cff%s%s %s|r%s"):format(Gold(worth),
+        lines[#lines + 1] = ("Sells for about |cff" .. UI.INK_HEX .. "%s|r: |cff%s%s %s|r%s"):format(Gold(worth),
             diff >= 0 and UI.GOOD or UI.BAD, diff >= 0 and "profit" or "loss", Gold(math.abs(diff)), note2)
     end
     return lines
@@ -749,40 +778,40 @@ local function RowEnter(self)
     if qty > 0 and JQ.Requests then
         local _, how, buy, make = BestCost(self.itemID, qty, 0, {})
         if not HasPrices() and how ~= "vendor" then
-            GameTooltip:AddLine("Gold costs need the Auctionator or Mastercraft addon.", 0.62, 0.62, 0.66, true)
+            GameTooltip:AddLine("Gold costs need the Auctionator or Mastercraft addon.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
         elseif how == "vendor" then
-            GameTooltip:AddLine("Sold by vendors: no auction price counted.", 0.62, 0.62, 0.66, true)
+            GameTooltip:AddLine("Sold by vendors: no auction price counted.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
         else
-            if buy then GameTooltip:AddDoubleLine(("Buy %d"):format(qty), Gold(buy), 0.9, 0.9, 0.9, 1, 1, 1) end
+            if buy then GameTooltip:AddDoubleLine(("Buy %d"):format(qty), Gold(buy), UI.INK[1], UI.INK[2], UI.INK[3], UI.INK[1], UI.INK[2], UI.INK[3]) end
             if make then
-                GameTooltip:AddDoubleLine(("Make %d yourself"):format(qty), Gold(make), 0.9, 0.9, 0.9, 1, 1, 1)
+                GameTooltip:AddDoubleLine(("Make %d yourself"):format(qty), Gold(make), UI.INK[1], UI.INK[2], UI.INK[3], UI.INK[1], UI.INK[2], UI.INK[3])
                 local rec = JQ.Requests.MakeRecipe(self.itemID, JQ.Alts.MyName())
                 local crafts = rec and math.ceil(qty / math.max(1, rec.n or 1)) or 0
                 for rid, q in pairs(rec and rec.r or {}) do
                     local c = BestCost(rid, q * crafts, 1, { [self.itemID] = true })
                     GameTooltip:AddDoubleLine("   " .. (q * crafts) .. " " .. (UI.ItemNameQuality(rid)),
-                        c and Gold(c) or "no price", 0.62, 0.62, 0.66, 0.62, 0.62, 0.66)
+                        c and Gold(c) or "no price", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
                 end
             end
             if buy and make then
-                GameTooltip:AddLine(make < buy and "Cheaper to make." or "Cheaper to buy.", 0.35, 0.85, 0.35)
+                GameTooltip:AddLine(make < buy and "Cheaper to make." or "Cheaper to buy.", UI.RGB(UI.GOOD_RGB))
             elseif not buy and not make then
-                GameTooltip:AddLine(NO_PRICE_HINT, 0.62, 0.62, 0.66, true)
+                GameTooltip:AddLine(NO_PRICE_HINT, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
             end
         end
         if self.sub then
             local crafts = math.max(1, math.ceil((self.makeQty or 1) / math.max(1, self.sub.per or 1)))
-            GameTooltip:AddLine(("Click: make %d here (%d craft%s)."):format(crafts * math.max(1, self.sub.per or 1), crafts, crafts == 1 and "" or "s"), 0.35, 0.85, 0.35, true)
+            GameTooltip:AddLine(("Click: make %d here (%d craft%s)."):format(crafts * math.max(1, self.sub.per or 1), crafts, crafts == 1 and "" or "s"), UI.ACCENT[1], UI.ACCENT[2], UI.ACCENT[3], true)
         end
         -- can be made: plans may make it, or always buy it (right-click)
         local R = JQ.Requests
         if R.MakeRecipe(self.itemID, JQ.Alts.MyName()) and R.BuyOnly then
             if not JQ.IsEnabled("planSubMats") then
-                GameTooltip:AddLine("Plans buy it: Plans make sub-materials is switched off.", 1, 0.82, 0.35, true)
+                GameTooltip:AddLine("Plans buy it: Plans make sub-materials is switched off.", UI.WARN_RGB[1], UI.WARN_RGB[2], UI.WARN_RGB[3], true)
             elseif R.BuyOnly(self.itemID) then
-                GameTooltip:AddLine("Plans always buy it. Right-click: let plans make it again.", 1, 0.82, 0.35, true)
+                GameTooltip:AddLine("Plans always buy it. Right-click: let plans make it again.", UI.WARN_RGB[1], UI.WARN_RGB[2], UI.WARN_RGB[3], true)
             else
-                GameTooltip:AddLine("Right-click: plans always buy it, never make it.", 0.62, 0.62, 0.66, true)
+                GameTooltip:AddLine("Right-click: plans always buy it, never make it.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
             end
         end
     end
@@ -810,7 +839,7 @@ local ICON = {
 }
 local KIND_TEXT = {
     ok = ICON.bags .. " |cff" .. UI.GOOD .. "in bags|r", alts = ICON.alts .. " |cff" .. UI.WARN .. "from alts|r",
-    vendor = ICON.vendor .. " |cff9e9ea8vendor|r", missing = ICON.buy .. " |cff" .. UI.BAD .. "buy|r",
+    vendor = ICON.vendor .. " |cff" .. UI.MUTED_HEX .. "vendor|r", missing = ICON.buy .. " |cff" .. UI.BAD .. "buy|r",
 }
 
 -------------------------------------------------------------------------------
@@ -944,7 +973,7 @@ local function ShowTargetMenu(anchor)
     end
     if targetMenu and targetMenu:IsShown() then targetMenu:Hide() return end
     if not targetMenu then
-        targetMenu = UI.Panel(win)
+        targetMenu = Popup(win)
         targetMenu:SetFrameStrata("DIALOG")
         targetMenu:EnableMouse(true)
         targetMenu.buttons = {}
@@ -1016,7 +1045,7 @@ local function RefreshTarget(r, shown)
         row.info:SetText(tag .. ("%d item%s it fits: click to pick"):format(#targets, #targets == 1 and "" or "s"))
     else
         row.icon:SetTexture(134400)
-        row.name:SetText("|cff9e9ea8No item for it here|r")
+        row.name:SetText("|cff" .. UI.MUTED_HEX .. "No item for it here|r")
         row.info:SetText(tag .. "nothing you wear or carry takes this enchant")
     end
     row:Show()
@@ -1032,6 +1061,7 @@ function RefreshDetail()
         d.summary:SetText("")
         d.req:SetText("")
         for _, g in ipairs(d.gold) do g:SetText("") end
+        if d.goldHead then d.goldHead:Hide(); d.goldRule:Hide() end
         for _, row in ipairs(d.rows) do row:Hide() end
         d.target.pick = nil
         d.target:Hide()
@@ -1047,10 +1077,10 @@ function RefreshDetail()
     d.icon.tex:SetTexture(r.icon or (r.out and UI.ItemIcon(r.out)) or 134400)
     d.icon:Show()
     d.name:SetText(r.name)
-    d.name:SetTextColor(1, 1, 1)
+    d.name:SetTextColor(UI.RGB(UI.INK))
     local dc = DIFF[r.diff or -1]
     -- (one line that can't wrap: kept short so all of it shows)
-    d.sub:SetText(("Makes %d  •  can make |cff%s%d|r now%s"):format(r.per, can > 0 and UI.GOOD or UI.BAD, can,
+    d.sub:SetText(("Makes |cff" .. UI.INK_HEX .. "%d|r  •  can make |cff%s%d|r now%s"):format(r.per, can > 0 and UI.GOOD or UI.BAD, can,
         (dc and SKILL_WORD[r.diff]) and ("  •  skill-up: |cff%02x%02x%02x%s|r"):format(dc[1] * 255, dc[2] * 255, dc[3] * 255, SKILL_WORD[r.diff]) or ""))
     local miss = Missing(r)
     win.missKey = table.concat(miss or {}, ",")   -- (the tick redraws when this changes)
@@ -1069,7 +1099,7 @@ function RefreshDetail()
     if r.out then
         local ok, mine, alts = pcall(OwnCounts, r.out)
         if ok and mine and mine + (alts or 0) > 0 then
-            local own = ("|cff9e9ea8You have %d%s|r"):format(mine, alts and (", alts have %d"):format(alts) or "")
+            local own = ("|cff" .. UI.MUTED_HEX .. "You have %d%s|r"):format(mine, alts and (", alts have %d"):format(alts) or "")
             under = under ~= "" and (under .. "  •  " .. own) or own
         end
     end
@@ -1083,7 +1113,8 @@ function RefreshDetail()
     -- only the rows there is room for (the gold lines and the summary sit under them)
     local fit = #d.rows
     local midH = d.mid and d.mid:GetHeight() or 0
-    if midH > 0 then fit = math.max(1, math.min(fit, math.floor((midH - 118 - 96) / 36))) end
+    -- (d.roomy: the Gold heading has a line of its own above the gold lines)
+    if midH > 0 then fit = math.max(1, math.min(fit, math.floor((midH - 118 - (d.roomy and 122 or 96)) / 36))) end
     if (r.enchant or not r.out) and fit > 1 then fit = fit - 1 end   -- (the Enchant on row goes under them)
     local bags = R and R.Holdings(JQ.Alts.MyName()) or {}
     for i, row in ipairs(d.rows) do
@@ -1111,9 +1142,9 @@ function RefreshDetail()
                 or (row.sub and row.sub.per) or 1
             if row.sub and e.kind ~= "make" then tag = tag .. (tag ~= "" and "  " or "") .. ICON.make end
             local cost, how = BestCost(e.id, e.need, 0, {})
-            local price = (how == "vendor" and "|cff9e9ea8vendor|r")
+            local price = (how == "vendor" and "|cff" .. UI.MUTED_HEX .. "vendor|r")
                 or (cost and ((how == "make" and "|cff" .. UI.WARN .. "cheaper made:|r " or "") .. Gold(cost)))
-                or (priced and "|cff9e9ea8no price|r") or ""
+                or (priced and "|cff" .. UI.MUTED_HEX .. "no price|r") or ""
             -- second line: where it comes from, and what the lot costs
             row.info:SetText((tag ~= "" and (tag .. "   ") or "") .. price)
             -- need, have, alts: a cell each, under its heading
@@ -1134,7 +1165,7 @@ function RefreshDetail()
     if toFetch > 0 then parts[#parts + 1] = ("%d material(s) are in your own bank or mail."):format(toFetch) end
     if tot.request - tot.still > 0 then parts[#parts + 1] = ("%d to ask your alts for."):format(tot.request - tot.still) end
     if tot.still > 0 then parts[#parts + 1] = ("|cff" .. UI.BAD .. "%d on no alt: to buy.|r"):format(tot.still) end
-    if tot.vendor > 0 then parts[#parts + 1] = ("|cff9e9ea8%d from a vendor.|r"):format(tot.vendor) end
+    if tot.vendor > 0 then parts[#parts + 1] = ("|cff" .. UI.MUTED_HEX .. "%d from a vendor.|r"):format(tot.vendor) end
     if #parts == 0 and #rows > 0 then
         parts[1] = can >= n and (miss and "Every material is in your bags." or "|cff" .. UI.GOOD .. "Everything is in your bags.|r") or ""
     end
@@ -1144,6 +1175,11 @@ function RefreshDetail()
     -- gold: one line each (a wrapped text misplaces the coin icons)
     local gold = (R and #r.reagents > 0) and CostLines(r, n, rows) or {}
     for i, g in ipairs(d.gold) do g:SetText(gold[i] or "") end
+    if d.goldHead then
+        local on = (d.roomy and gold[1] ~= nil) and true or false
+        d.goldHead:SetShown(on)
+        d.goldRule:SetShown(on)
+    end
 
     d.make.text:SetText(((d.target.pick and "Enchant %d" or "Make %d")):format(math.min(n, math.max(can, 1))))
     d.make:SetEnabledLook(can > 0 and not miss)
@@ -1330,7 +1366,7 @@ local function PlanForMenu(anchor)
         return
     end
     if not planMenu then
-        planMenu = UI.Panel(win)
+        planMenu = Popup(win)
         planMenu:SetFrameStrata("DIALOG")
         planMenu.buttons = {}
         planMenu.head = UI.Text(planMenu, 10, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
@@ -1384,7 +1420,7 @@ local function RefreshHeader()
     local r, g, b = UI.Accent()
     local title = name and name ~= "" and name or "Professions"
     if info and info.skillLevel and info.maxSkillLevel and info.maxSkillLevel > 0 then
-        title = title .. ("  |cff9e9ea8%d / %d|r"):format(info.skillLevel, info.maxSkillLevel)
+        title = title .. ("  |cff" .. UI.MUTED_HEX .. "%d / %d|r"):format(info.skillLevel, info.maxSkillLevel)
     end
     win.title:SetText(("|cff%02x%02x%02x%s|r"):format(r * 255, g * 255, b * 255, title))
 
@@ -1715,7 +1751,7 @@ local function ShowImport()
     end
     if importWin and importWin:IsShown() then importWin:Hide() return end
     if not importWin then
-        local f = UI.Panel(win)
+        local f = Popup(win)
         importWin = f
         f:SetFrameStrata("DIALOG")
         f:SetSize(560, 440)
@@ -1729,6 +1765,7 @@ local function ShowImport()
         f.help:SetWordWrap(true)
         f.help:SetText("On wowhead.com/forever/profession-leveling-guides pick this profession and a guide. Select its Steps list with the mouse (or Ctrl+A for the whole page) and copy it with Ctrl+C. Click in the box below, paste with Ctrl+V, then press Import.")
         local box = UI.Panel(f)
+        UI.Rule(box, "BOTTOM")   -- (the paste area: a rule above and one below)
         box:SetPoint("TOPLEFT", 10, -84)
         box:SetPoint("BOTTOMRIGHT", -10, 70)
         local scroll = CreateFrame("ScrollFrame", nil, box, "UIPanelScrollFrameTemplate")
@@ -1746,7 +1783,7 @@ local function ShowImport()
         box:EnableMouse(true)
         box:SetScript("OnMouseDown", function() edit:SetFocus() end)
         f.edit = edit
-        f.status = UI.Text(f, 11, 1, 0.44, 0.44)
+        f.status = UI.Text(f, 11, UI.RGB(UI.BAD_RGB))
         -- (its own two lines across the box, above the buttons: the reason an import failed shows whole)
         f.status:SetPoint("BOTTOMLEFT", 12, 38)
         f.status:SetPoint("RIGHT", -12, 0)
@@ -1996,6 +2033,7 @@ function RefreshGuide()
     card.makeNext:Hide()
     card.skillBg:Hide()
     card.skillBar:Hide()
+    if card.rule then card.rule:Hide() end
     card.order = nil
     card.hint:SetText("")
     card.next:SetText("")
@@ -2045,16 +2083,16 @@ function RefreshGuide()
     end
     card.skipBtn.key = StepKey(step)
     card.skipBtn:Show()
-    card.next:SetText(nextStep and ("|cff9e9ea8Next: %d+  %s|r"):format(nextStep.min or 0, tostring(nextStep.title or "")) or "")
+    card.next:SetText(nextStep and ("|cff" .. UI.MUTED_HEX .. "Next: %d+  %s|r"):format(nextStep.min or 0, tostring(nextStep.title or "")) or "")
     -- a trainer to see before this step's skill runs out
     local remind
     if step.remind and skill < (tonumber(step.remind:match("before (%d+)")) or 0) then
         remind = "|cff" .. UI.WARN .. step.remind .. "|r"
     end
     if step.tool then
-        card.head:SetText(("|cff%sTOOL|r  |cff9e9ea8make one and keep it|r"):format(UI.AccentHex()))
+        card.head:SetText(("|cff%sTOOL|r  |cff" .. UI.MUTED_HEX .. "make one and keep it|r"):format(UI.AccentHex()))
     else
-        card.head:SetText(("|cff%sNOW|r  |cff9e9ea8skill %d - %d|r  |cffffffff%d|r"):format(UI.AccentHex(), step.min, step.max, skill))
+        card.head:SetText(("|cff%sNOW|r  |cff" .. UI.MUTED_HEX .. "skill %d - %d|r  |cff" .. UI.INK_HEX .. "%d|r"):format(UI.AccentHex(), step.min, step.max, skill))
         -- how far into this step your skill is
         local span = math.max(1, step.max - step.min)
         local frac = math.max(0, math.min(1, (skill - step.min) / span))
@@ -2090,7 +2128,7 @@ function RefreshGuide()
         end
         return
     end
-    card.title:SetText(("%s  |cff9e9ea8x%d%s%s|r"):format(main.name, crafts, step.safe and " to be safe" or "",
+    card.title:SetText(("%s  |cff" .. UI.MUTED_HEX .. "x%d%s%s|r"):format(main.name, crafts, step.safe and " to be safe" or "",
         stepTo < step.max and (", to %d"):format(stepTo) or ""))
     local order = WorkOrder(main, crafts)
     local subs = #order - 1
@@ -2099,6 +2137,7 @@ function RefreshGuide()
         or "Nothing to make first: straight to the main craft.")
     card.hint:SetText(remind or (step.warn and ("|cff" .. UI.WARN .. step.warn .. "|r")) or "")
     card.order = order
+    if card.rule then card.rule:Show() end
     -- only the rows there is room for (the hint, the Next line and the buttons sit under them);
     -- when the order is longer, its first steps and the main craft, numbered as in the whole order
     local fit = #card.rows
@@ -2117,12 +2156,13 @@ function RefreshGuide()
         if e then
             row.entry = e
             local r = e.recipe
-            row.sel:SetShown(r ~= nil and r.id == selected)
+            local picked = r ~= nil and r.id == selected
+            row.sel:SetShown(picked)
             if e.main then
                 local can = CanMake(r)
                 row.itemID = r.out
                 row.icon:SetTexture(r.icon or (r.out and UI.ItemIcon(r.out)) or 134400)
-                row.name:SetText(("%d. |cffffffff%d %s|r"):format(i, e.need, r.name))
+                SetPicked(row.name, picked, ("%d. %d %s"):format(i, e.need, r.name))
                 local miss = Missing(r)
                 -- none can be made: what one craft is short of, and where that is
                 local short
@@ -2139,9 +2179,9 @@ function RefreshGuide()
                 end
                 -- (the reason comes first: the end of the line is the part that gets cut off)
                 local tail = ("   |cff%smain craft|r"):format(UI.AccentHex())
-                row.info:SetText((miss and ("|cff" .. UI.BAD .. "%s|r"):format(MissingText(miss))
+                SetPicked(row.info, picked, (miss and ("|cff" .. UI.BAD .. "%s|r"):format(MissingText(miss))
                     or short and ("|cff" .. UI.BAD .. "%s|r"):format(short)
-                    or ("can make |cff%s%d|r now"):format(can > 0 and UI.GOOD or UI.BAD, can)) .. tail)
+                    or ("can make |cff%s%d|r now"):format(can > 0 and UI.GOOD or UI.BAD, can)) .. tail, UI.RGB(UI.MUTED))
                 row.btn.text:SetText(("Make %d"):format(math.max(1, math.min(e.need, math.max(can, 1)))))
                 row.btn:SetEnabledLook(can > 0 and not miss)
                 row.btn:Show()
@@ -2149,19 +2189,19 @@ function RefreshGuide()
             else
                 row.itemID = e.id
                 row.icon:SetTexture(UI.ItemIcon(e.id))
-                row.name:SetText(("%d. |cffffffff%d %s|r"):format(i, e.need, (UI.ItemNameQuality(e.id))))
+                SetPicked(row.name, picked, ("%d. %d %s"):format(i, e.need, (UI.ItemNameQuality(e.id))))
                 if e.make <= 0 then
-                    row.info:SetText(("|cff" .. UI.GOOD .. "have %d: enough|r"):format(e.have))
+                    SetPicked(row.info, picked, ("|cff" .. UI.GOOD .. "have %d: enough|r"):format(e.have), UI.RGB(UI.MUTED))
                     row.btn:Hide()
                     row.done:Show()
                 else
                     local can = r and CanMake(r) or nil
                     local miss = r and Missing(r) or nil
                     -- (what stops it first, then the counts)
-                    local why = (e.learn and ("|cff" .. UI.WARN .. JQ.Requests.LearnText(e.learn) .. "|r   ")) or (e.other and "|cff9e9ea8another profession|r   ")
+                    local why = (e.learn and ("|cff" .. UI.WARN .. JQ.Requests.LearnText(e.learn) .. "|r   ")) or (e.other and "|cff" .. UI.MUTED_HEX .. "another profession|r   ")
                         or (miss and ("|cff" .. UI.BAD .. MissingText(miss) .. "|r   "))
                         or (can and can < 1 and "|cff" .. UI.BAD .. "materials not in your bags|r   ") or ""
-                    row.info:SetText(("%s|cffffffffmake %d|r   have %d"):format(why, e.make, e.have))
+                    SetPicked(row.info, picked, ("%s|cff" .. UI.INK_HEX .. "make %d|r   have %d"):format(why, e.make, e.have), UI.RGB(UI.MUTED))
                     -- (Learn stays clickable: it says in chat where the recipe is learned)
                     row.btn.text:SetText(e.learn and "Learn" or ("Make %d"):format(e.make))
                     row.btn:SetEnabledLook((e.learn or e.other or (can ~= nil and can > 0 and not miss)) and true or false)
@@ -2180,7 +2220,7 @@ function RefreshGuide()
     card.planBtn.main, card.planBtn.crafts, card.planBtn.upTo = main, crafts, stepTo
     card.planBtn:Show()
     card.makeNext:Show()
-    card.next:SetText(nextStep and ("|cff9e9ea8Next: %d+  %s|r"):format(nextStep.min or 0, tostring(nextStep.title or "")) or "")
+    card.next:SetText(nextStep and ("|cff" .. UI.MUTED_HEX .. "Next: %d+  %s|r"):format(nextStep.min or 0, tostring(nextStep.title or "")) or "")
 end
 
 -- The right column's tabs: Plan (the docked request plan) or Guide (the step as an order of work).
@@ -2254,8 +2294,20 @@ local function Fit()
         d.subBtn:SetWidth(tight and 112 or 150)
         d.heads.name:SetPoint("TOPLEFT", tight and 130 or 170, -98)
     end
+    -- the figures across the top, in a window tall enough for them (a small
+    -- screen's shorter window keeps the room for its recipes and materials)
+    local strip = (win:GetHeight() or MIN_H) >= MIN_H - 0.5
+    local stripChanged = win.strip ~= strip
+    if stripChanged then
+        win.strip, d.roomy = strip, strip
+        local top = strip and (58 + UI.FIGURES_H + 8) or 58
+        win.left:SetPoint("TOPLEFT", 10, -top)
+        win.right:SetPoint("TOPRIGHT", -10, -top)
+    end
     if was ~= narrow and win.list then SetList(true) end
-    if changed and d.summary and win:IsShown() then JQ.Try("professions window: resize", RefreshDetail) end
+    if (changed or stripChanged) and d.summary and win:IsShown() then JQ.Try("professions window: resize", RefreshDetail) end
+    -- (a wider window has room for more of them)
+    if win.figures then JQ.Try("professions window: figures", RefreshFigures) end
 end
 
 -- Reading every recipe from the game is the slow part, so it is done only when
@@ -2264,6 +2316,53 @@ end
 local needRead, forceRead, lastRead, costAt, readFor, retry = true, false, 0, 0, nil, false
 local pricesSeen           -- JQ.Market.priceVersion when the costs were last worked out
 local Queue
+
+-- The figures across the top: your skill, how many recipes you know, how many
+-- you can make now, how many still give skill points and the best profit of
+-- one craft. All from what the window has already read; the profit is worked
+-- out once for the open profession and kept a minute (or until prices change).
+local best = { at = 0 }
+local function BestProfit()
+    if db.hideGold or not HasPrices() then return nil end
+    local key = tostring(readFor) .. "|" .. #recipes .. "|" .. tostring(db.ownStock) .. "|" .. tostring(pricesSeen)
+    local now = GetTime()
+    if best.key ~= key or now - best.at > 60 then
+        best.key, best.at, best.v = key, now, nil
+        for _, r in ipairs(recipes) do
+            local ok, p = pcall(RecipeProfit, r)
+            if ok and type(p) == "number" and (not best.v or p > best.v) then best.v = p end
+        end
+    end
+    return best.v
+end
+
+local figCounts   -- { canNow, ups } as the recipe list last counted them
+function RefreshFigures(items)
+    if not (win and win.figures) then return end
+    if items and items.canNow then figCounts = { canNow = items.canNow, ups = items.ups or 0 } end
+    if not win.strip then win.figures:Set(nil) return end
+    local list = {}
+    local info = ProfessionInfo()
+    if info and type(info.skillLevel) == "number" then
+        local name = type(info.professionName) == "string" and info.professionName ~= "" and info.professionName or nil
+        local max = type(info.maxSkillLevel) == "number" and info.maxSkillLevel > 0 and info.maxSkillLevel or nil
+        list[#list + 1] = { max and ("%d|cff%s / %d|r"):format(info.skillLevel, UI.MUTED_HEX, max) or tostring(info.skillLevel),
+            name and (name .. " skill") or "skill" }
+    end
+    if #recipes > 0 then
+        list[#list + 1] = { tostring(#recipes), "recipes known" }
+        if figCounts then
+            list[#list + 1] = { tostring(figCounts.canNow), "can make now" }
+            list[#list + 1] = { tostring(figCounts.ups), "give skill points" }
+        end
+        local profit = BestProfit()
+        if profit then
+            list[#list + 1] = { ("|cff%s%s%s|r"):format(profit >= 0 and UI.GOOD or UI.BAD, profit >= 0 and "+" or "-", GoldShort(math.abs(profit))),
+                "best profit a craft" }
+        end
+    end
+    win.figures:Set(list)
+end
 
 local function Refresh()
     pending = false
@@ -2340,6 +2439,7 @@ local function BuildHeads(left)
     heads:SetPoint("TOPLEFT", 4, -30)
     heads:SetPoint("TOPRIGHT", -4, -30)
     heads:SetHeight(18)
+    UI.Rule(heads, "BOTTOM"):SetColorTexture(UI.RGB(UI.MUTED, 0.8))   -- (the headings' own rule)
     local h = {}
     h.name = HeadButton(heads, "Recipe", "LEFT", "Recipe", "The recipe's name.", function() SortBy("name", false) end)
     h.skill = HeadButton(heads, "Skill", "RIGHT", "Skill-up chance", "Arrows: how likely one craft is to give a skill point. Three is certain or nearly, none is no chance.", function() SortBy("skill", true) end)
@@ -2356,10 +2456,10 @@ local function BuildHeads(left)
     end)
     win.goldBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Gold columns", 1, 1, 1)
+        GameTooltip:SetText("Gold columns", UI.INK[1], UI.INK[2], UI.INK[3])
         GameTooltip:AddLine(db.hideGold and "Off: the list has no Profit or Per day column, so recipe names have more room. Click to show them again."
             or "Lit: the list shows Profit and Per day. Click to hide them, so recipe names have more room. The gold is still in each recipe's tooltip and under its materials.",
-            0.8, 0.8, 0.8, true)
+            UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
         GameTooltip:Show()
     end)
     win.goldBtn:SetScript("OnLeave", UI.HideTip)
@@ -2413,13 +2513,13 @@ local function MakeTip(self)
     if not d then return end
     if d.missing then
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Can't make it here", 1, 0.35, 0.3)
-        GameTooltip:AddLine(MissingText(d.missing) .. ".", 0.9, 0.9, 0.9, true)
+        GameTooltip:SetText("Can't make it here", UI.RGB(UI.BAD_RGB))
+        GameTooltip:AddLine(MissingText(d.missing) .. ".", UI.INK[1], UI.INK[2], UI.INK[3], true)
         GameTooltip:Show()
     elseif d.short then
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Materials aren't in your bags", 1, 0.35, 0.3)
-        GameTooltip:AddLine("The red numbers under \"have\" are what you're short of. Press Plan mats to get them from your bank, your alts or the buy list.", 0.9, 0.9, 0.9, true)
+        GameTooltip:SetText("Materials aren't in your bags", UI.RGB(UI.BAD_RGB))
+        GameTooltip:AddLine("The red numbers under \"have\" are what you're short of. Press Plan mats to get them from your bank, your alts or the buy list.", UI.INK[1], UI.INK[2], UI.INK[3], true)
         GameTooltip:Show()
     end
 end
@@ -2429,34 +2529,34 @@ local function RecipeRowEnter(self)
     local r = self.rid and byID[self.rid]
     if not r then return end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    if r.out then GameTooltip:SetItemByID(r.out) else GameTooltip:SetText(r.name, 1, 1, 1) end
+    if r.out then GameTooltip:SetItemByID(r.out) else GameTooltip:SetText(r.name, UI.RGB(UI.INK)) end
     -- (a name the column cut short: all of it)
     if r.out and self.name and self.name.IsTruncated and self.name:IsTruncated() then
-        GameTooltip:AddLine(r.name, 1, 1, 1, true)
+        GameTooltip:AddLine(r.name, UI.INK[1], UI.INK[2], UI.INK[3], true)
     end
     local miss = Missing(r)
-    if miss then GameTooltip:AddLine("Can't make it here: " .. MissingText(miss):lower() .. ".", 1, 0.35, 0.3, true) end
+    if miss then GameTooltip:AddLine("Can't make it here: " .. MissingText(miss):lower() .. ".", UI.BAD_RGB[1], UI.BAD_RGB[2], UI.BAD_RGB[3], true) end
     if not HasPrices() then
-        GameTooltip:AddLine("Gold costs need the Auctionator or Mastercraft addon.", 0.62, 0.62, 0.66, true)
+        GameTooltip:AddLine("Gold costs need the Auctionator or Mastercraft addon.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
         GameTooltip:Show()
         return
     end
     -- gold: what one craft costs in materials, and what it sells for
     local cost, unpriced = RecipeCost(r)
     if cost then
-        GameTooltip:AddDoubleLine(db.ownStock and "Still to buy for one craft" or "Materials for one craft", Gold(cost), 0.9, 0.9, 0.9, 1, 1, 1)
+        GameTooltip:AddDoubleLine(db.ownStock and "Still to buy for one craft" or "Materials for one craft", Gold(cost), UI.INK[1], UI.INK[2], UI.INK[3], UI.INK[1], UI.INK[2], UI.INK[3])
         local worth = r.out and JQ.CostToBuy and JQ.CostToBuy(r.out, r.per)
         if worth then
-            GameTooltip:AddDoubleLine(r.per > 1 and ("Sells for (%d made)"):format(r.per) or "Sells for", Gold(worth), 0.9, 0.9, 0.9, 1, 1, 1)
+            GameTooltip:AddDoubleLine(r.per > 1 and ("Sells for (%d made)"):format(r.per) or "Sells for", Gold(worth), UI.INK[1], UI.INK[2], UI.INK[3], UI.INK[1], UI.INK[2], UI.INK[3])
             local diff = worth - cost
             GameTooltip:AddDoubleLine(diff >= 0 and "Profit" or "Loss", Gold(math.abs(diff)),
-                0.9, 0.9, 0.9, diff >= 0 and 0.35 or 1, diff >= 0 and 0.85 or 0.44, diff >= 0 and 0.35 or 0.44)
+                UI.INK[1], UI.INK[2], UI.INK[3], UI.RGB(diff >= 0 and UI.GOOD_RGB or UI.BAD_RGB))
         end
     end
     local day = PerDay(r)
-    if day then GameTooltip:AddDoubleLine("Gold a day (sales advisor)", Gold(day), 0.9, 0.9, 0.9, 1, 1, 1) end
+    if day then GameTooltip:AddDoubleLine("Gold a day (sales advisor)", Gold(day), UI.INK[1], UI.INK[2], UI.INK[3], UI.INK[1], UI.INK[2], UI.INK[3]) end
     if (unpriced or 0) > 0 then
-        GameTooltip:AddLine(("%d material%s with no price. %s"):format(unpriced, unpriced == 1 and "" or "s", NO_PRICE_HINT), 0.62, 0.62, 0.66, true)
+        GameTooltip:AddLine(("%d material%s with no price. %s"):format(unpriced, unpriced == 1 and "" or "s", NO_PRICE_HINT), UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
     end
     GameTooltip:Show()
 end
@@ -2467,23 +2567,30 @@ local function BuildGuideCard()
     win.guideCard = card
     card:SetPoint("TOPLEFT", 0, -24)
     card:SetPoint("BOTTOMRIGHT", 0, 0)
-    card.head = UI.Text(card, 11)
-    card.head:SetPoint("TOPLEFT", 10, -10)
+    card.head = UI.Text(card, 13)
+    card.head:SetPoint("TOPLEFT", 10, -9)
     card.title = UI.Text(card, 15)
     card.title:SetPoint("TOPLEFT", 10, -28)
     card.title:SetPoint("RIGHT", -10, 0)
-    card.sub = UI.Text(card, 11, 0.86, 0.86, 0.88)
+    card.sub = UI.Text(card, 11)
     card.sub:SetPoint("TOPLEFT", 10, -50)
     card.sub:SetPoint("RIGHT", -10, 0)
     card.sub:SetWordWrap(true)
+    -- the order of work is a section: a rule over its first row, a faint one under each
+    card.rule = card:CreateTexture(nil, "BORDER")
+    card.rule:SetColorTexture(UI.RGB(UI.MUTED, 0.8))
+    card.rule:SetHeight(1)
+    card.rule:SetPoint("TOPLEFT", 8, -83)
+    card.rule:SetPoint("TOPRIGHT", -8, -83)
+    card.rule:Hide()
     card.rows = {}
     for i = 1, 9 do
         local row = CreateFrame("Button", nil, card)
         row:SetHeight(38)
         row:SetPoint("TOPLEFT", 8, -86 - (i - 1) * 42)
         row:SetPoint("RIGHT", -8, 0)
-        UI.Fill(row, 1, 1, 1, 0.04)
-        UI.Fill(row, 1, 1, 1, 0.05, "HIGHLIGHT")
+        UI.Rule(row, "BOTTOM", 0.35)
+        UI.Hover(row)
         row.icon = row:CreateTexture(nil, "ARTWORK")
         row.icon:SetSize(26, 26)
         row.icon:SetPoint("LEFT", 6, 0)
@@ -2510,7 +2617,11 @@ local function BuildGuideCard()
         row.info = UI.Text(row, 10, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3])
         row.info:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -3)
         row.info:SetPoint("RIGHT", row.btn, "LEFT", -6, 0)
-        row.sel = UI.Fill(row, 1, 1, 1, 0.10)
+        -- picked: the inverted block, up to the row's own button
+        row.sel = UI.Fill(row, UI.RGB(UI.ACCENT, 1))
+        row.sel:ClearAllPoints()
+        row.sel:SetPoint("TOPLEFT")
+        row.sel:SetPoint("BOTTOMRIGHT", -88, 0)
         row.sel:Hide()
         row:SetScript("OnEnter", function(self)
             UI.ItemEnter(self)
@@ -2518,7 +2629,7 @@ local function BuildGuideCard()
             if not (e and GameTooltip:IsOwned(self)) then return end
             if e.recipe then
                 local n = e.main and e.need or math.ceil(((e.make or 0) > 0 and e.make or e.need) / math.max(1, e.recipe.per or 1))
-                GameTooltip:AddLine(("Click: pick it in the middle with %d craft%s, ready for Make or Plan mats."):format(n, n == 1 and "" or "s"), 0.05, 0.82, 0.62, true)
+                GameTooltip:AddLine(("Click: pick it in the middle with %d craft%s, ready for Make or Plan mats."):format(n, n == 1 and "" or "s"), UI.ACCENT[1], UI.ACCENT[2], UI.ACCENT[3], true)
             end
             GameTooltip:Show()
         end)
@@ -2551,8 +2662,7 @@ local function BuildGuideCard()
     win.toBox:SetMaxLetters(3)
     win.toBox:SetJustifyH("CENTER")
     UI.SetFont(win.toBox, 12)
-    UI.Fill(win.toBox, 0, 0, 0, 0.5)
-    UI.Border(win.toBox)
+    Underline(win.toBox)
     local function planTo()
         win.toBox:ClearFocus()
         JQ.Try("professions window: plan the guide to a skill", PlanGuideTo, win.toBox:GetText())
@@ -2562,8 +2672,8 @@ local function BuildGuideCard()
     win.toBox:SetScript("OnEscapePressed", win.toBox.ClearFocus)
     win.toBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Plan mats to this skill", 1, 1, 1)
-        GameTooltip:AddLine("Adds up the materials of every guide step from your skill to the one in the box, with the guide's \"to be safe\" crafts, into one plan: one bank run, one round of alts, one buy list. Steps you skipped stay out. Planning again replaces it.", 0.8, 0.8, 0.8, true)
+        GameTooltip:SetText("Plan mats to this skill", UI.INK[1], UI.INK[2], UI.INK[3])
+        GameTooltip:AddLine("Adds up the materials of every guide step from your skill to the one in the box, with the guide's \"to be safe\" crafts, into one plan: one bank run, one round of alts, one buy list. Steps you skipped stay out. Planning again replaces it.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
         GameTooltip:Show()
     end)
     win.toBtn:SetScript("OnLeave", UI.HideTip)
@@ -2572,8 +2682,8 @@ local function BuildGuideCard()
     end)
     card.planBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Plan mats for this step", 1, 1, 1)
-        GameTooltip:AddLine("Everything this step needs, sub-crafts included: bank run, alts, make and buy. The craft itself stays on the plan as its last step until it's made.", 0.8, 0.8, 0.8, true)
+        GameTooltip:SetText("Plan mats for this step", UI.INK[1], UI.INK[2], UI.INK[3])
+        GameTooltip:AddLine("Everything this step needs, sub-crafts included: bank run, alts, make and buy. The craft itself stays on the plan as its last step until it's made.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
         GameTooltip:Show()
     end)
     card.planBtn:SetScript("OnLeave", UI.HideTip)
@@ -2592,19 +2702,19 @@ local function BuildGuideCard()
     card.makeNext:SetScript("OnEnter", function(self)
         local e = NextOrderEntry(card.order)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Make the next one", 1, 1, 1)
+        GameTooltip:SetText("Make the next one", UI.INK[1], UI.INK[2], UI.INK[3])
         if e then
             local name = e.main and e.recipe.name or (UI.ItemNameQuality(e.id))
-            GameTooltip:AddLine(("Next: %d %s%s."):format(e.main and e.need or e.make, name, e.main and " (the main craft)" or ""), 0.9, 0.9, 0.9, true)
+            GameTooltip:AddLine(("Next: %d %s%s."):format(e.main and e.need or e.make, name, e.main and " (the main craft)" or ""), UI.INK[1], UI.INK[2], UI.INK[3], true)
         end
-        GameTooltip:AddLine("Works down the list: each click makes the next sub-craft still short, then the main craft. Crafting needs a click each time.", 0.62, 0.62, 0.66, true)
+        GameTooltip:AddLine("Works down the list: each click makes the next sub-craft still short, then the main craft. Crafting needs a click each time.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
         GameTooltip:Show()
     end)
     card.makeNext:SetScript("OnLeave", UI.HideTip)
     card.makeNext:Hide()
     -- where your skill is in this step
     card.skillBg = card:CreateTexture(nil, "ARTWORK")
-    card.skillBg:SetColorTexture(1, 1, 1, 0.10)
+    card.skillBg:SetColorTexture(UI.RGB(UI.RULE))
     card.skillBg:SetHeight(5)
     card.skillBg:SetPoint("LEFT", card.head, "RIGHT", 8, 0)
     card.skillBg:SetPoint("RIGHT", card.makeNext, "LEFT", -10, 0)
@@ -2628,8 +2738,8 @@ local function BuildGuideCard()
     end)
     card.skipBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Skip this step", 1, 1, 1)
-        GameTooltip:AddLine("Moves on to the next step of the guide, for this character. Undo skips brings them back.", 0.8, 0.8, 0.8, true)
+        GameTooltip:SetText("Skip this step", UI.INK[1], UI.INK[2], UI.INK[3])
+        GameTooltip:AddLine("Moves on to the next step of the guide, for this character. Undo skips brings them back.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
         GameTooltip:Show()
     end)
     card.skipBtn:SetScript("OnLeave", UI.HideTip)
@@ -2741,6 +2851,8 @@ local function Build()
     win.search = UI.SearchBox(win, "Search recipes", function() SetList() end)
     win.search:SetWidth(220)
     win.search:SetPoint("RIGHT", classicBtn, "LEFT", -8, 0)
+    -- the open profession's figures, large, across the top (see Fit: left off in a short window)
+    win.figures = UI.Figures(win, 12, -58, 5, 200)
 
     -- left: recipes
     local left = UI.Panel(win)
@@ -2760,9 +2872,9 @@ local function Build()
     win.chipOwn:SetPoint("LEFT", win.chipUps, "RIGHT", 4, 0)
     win.chipOwn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:AddLine("Profit using my stock", 1, 1, 1)
-        GameTooltip:AddLine("On: materials you and your alts already have (bags, bank and mail) count as free, so profit is what a craft sells for less only what you'd still have to buy.", 0.9, 0.9, 0.9, true)
-        GameTooltip:AddLine("Off: every material is priced at the auction house, as if bought.", 0.9, 0.9, 0.9, true)
+        GameTooltip:AddLine("Profit using my stock", UI.INK[1], UI.INK[2], UI.INK[3])
+        GameTooltip:AddLine("On: materials you and your alts already have (bags, bank and mail) count as free, so profit is what a craft sells for less only what you'd still have to buy.", UI.INK[1], UI.INK[2], UI.INK[3], true)
+        GameTooltip:AddLine("Off: every material is priced at the auction house, as if bought.", UI.INK[1], UI.INK[2], UI.INK[3], true)
         GameTooltip:Show()
     end)
     win.chipOwn:SetScript("OnLeave", UI.HideTip)
@@ -2770,23 +2882,23 @@ local function Build()
     BuildHeads(left)
     win.list = UI.List(left, 24, function(L)
         local row = CreateFrame("Button", nil, L)
-        row.sel = UI.Fill(row, 1, 1, 1, 0.10)
-        UI.Fill(row, 1, 1, 1, 0.06, "HIGHLIGHT")
+        row.sel = UI.Fill(row, UI.RGB(UI.ACCENT, 1))   -- picked: the inverted block
+        UI.Hover(row)
         row.icon = row:CreateTexture(nil, "ARTWORK")
         row.icon:SetSize(18, 18)
         row.icon:SetPoint("LEFT", 6, 0)
         row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-        row.can = UI.Text(row, 11, 0.62, 0.62, 0.66, "RIGHT")
+        row.can = UI.Text(row, 11, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], "RIGHT")
         row.can:SetPoint("RIGHT", -6, 0)
         row.can:SetWidth(COL_CAN)
         -- (the columns between the name and Make are placed when the row is drawn: see Cols)
-        row.day = UI.Text(row, 10, 0.8, 0.8, 0.82, "RIGHT")    -- the sales advisor's gold a day
+        row.day = UI.Text(row, 10, nil, nil, nil, "RIGHT")    -- the sales advisor's gold a day
         row.day:SetWidth(COL_DAY)
-        row.cost = UI.Text(row, 10, 0.8, 0.8, 0.82, "RIGHT")   -- the profit of one craft
+        row.cost = UI.Text(row, 10, nil, nil, nil, "RIGHT")   -- the profit of one craft
         row.cost:SetWidth(COL_PROFIT)
         row.skill = row:CreateTexture(nil, "ARTWORK")          -- the game's skill-up chevrons
         row.skill:SetSize(14, 14)
-        row.skillText = UI.Text(row, 10, 1, 1, 1, "RIGHT")
+        row.skillText = UI.Text(row, 10, nil, nil, nil, "RIGHT")
         row.skillText:SetWidth(26)
         row.name = UI.Text(row, 12)
         row.name:SetPoint("LEFT", 30, 0)
@@ -2796,10 +2908,18 @@ local function Build()
         row:SetScript("OnLeave", UI.HideTip)
         return row
     end, function(row, data)
+        -- a group's name is a section heading: larger, a rule of its own under it; recipes get a faint one
+        local big = data.head and true or false
+        if row.big ~= big then
+            row.big = big
+            UI.SetFont(row.name, big and 13 or 12)
+            if row.rule then row.rule:SetColorTexture(UI.RGB(big and UI.MUTED or UI.RULE, big and 0.8 or 0.35)) end
+        end
         if data.head then
             row.rid = nil
             row.icon:Hide()
             row.sel:Hide()
+            UI.InvertText(row.name, false)
             row.can:SetText("")
             row.cost:SetText("")
             row.day:SetText("")
@@ -2816,21 +2936,21 @@ local function Build()
             row:EnableMouse(true)
             row.icon:SetTexture(r.icon or (r.out and UI.ItemIcon(r.out)) or 134400)
             row.icon:Show()
-            row.sel:SetShown(r.id == selected)
+            local picked = r.id == selected
+            row.sel:SetShown(picked)
             -- the columns, from the right: Make, Per day (sales advisor on), Profit (a price addon here), Skill
             local dayX, profitX, skillX = Cols()
             row.name:ClearAllPoints()
             row.name:SetPoint("LEFT", 30, 0)
             row.name:SetPoint("RIGHT", skillX - 30, 0)
             -- (every enchant starts with "Enchant ": without it the part that tells them apart fits the column)
-            row.name:SetText(r.enchant and (r.name:gsub("^Enchant ", "")) or r.name)
-            row.name:SetTextColor(0.9, 0.9, 0.92)
+            SetPicked(row.name, picked, r.enchant and (r.name:gsub("^Enchant ", "")) or r.name)
             -- profit of one craft: green when it pays, red when it costs
             local profit = profitX and RecipeProfit(r)
             row.cost:ClearAllPoints()
             if profit then
                 row.cost:SetPoint("RIGHT", profitX, 0)
-                row.cost:SetText((profit >= 0 and "|cff" .. UI.GOOD .. "+" or "|cff" .. UI.BAD .. "-") .. GoldShort(math.abs(profit)) .. "|r")
+                SetPicked(row.cost, picked, (profit >= 0 and "|cff" .. UI.GOOD .. "+" or "|cff" .. UI.BAD .. "-") .. GoldShort(math.abs(profit)) .. "|r")
             else
                 row.cost:SetText("")
             end
@@ -2839,7 +2959,7 @@ local function Build()
             row.day:ClearAllPoints()
             if day then
                 row.day:SetPoint("RIGHT", dayX, 0)
-                row.day:SetText(GoldShort(day))
+                SetPicked(row.day, picked, GoldShort(day))
             else
                 row.day:SetText("")
             end
@@ -2860,10 +2980,11 @@ local function Build()
                 row.skillText:SetPoint("RIGHT", skillX, 0)
                 row.skillText:SetText((SKILL_TEXT[r.diff or -1] or "") .. many)
             end
-            if c then row.skillText:SetTextColor(c[1], c[2], c[3]) end
+            -- (the game's own skill-up colour; the window colour on the picked row)
+            UI.InvertText(row.skillText, picked, c and c[1], c and c[2], c and c[3])
             local can = data.can or CanMake(r)
             -- the count is orange while something else it needs isn't here (an anvil, a forge)
-            row.can:SetText(can > 0 and ((Missing(r) and "|cff" .. UI.WARN or "|cff" .. UI.GOOD) .. can .. "|r") or "")
+            SetPicked(row.can, picked, can > 0 and ((Missing(r) and "|cff" .. UI.WARN or "|cff" .. UI.GOOD) .. can .. "|r") or "", UI.RGB(UI.MUTED))
         end
     end)
     win.list:SetPoint("TOPLEFT", 4, -50)
@@ -2909,8 +3030,8 @@ local function Build()
     end)
     win.clearBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Cancel plan", 1, 1, 1)
-        GameTooltip:AddLine("Drops this character's whole plan: what it asked alts for, its bank run and what it was going to make. Nothing already sent is taken back. For a few seconds after, the button brings it back.", 0.8, 0.8, 0.8, true)
+        GameTooltip:SetText("Cancel plan", UI.INK[1], UI.INK[2], UI.INK[3])
+        GameTooltip:AddLine("Drops this character's whole plan: what it asked alts for, its bank run and what it was going to make. Nothing already sent is taken back. For a few seconds after, the button brings it back.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
         GameTooltip:Show()
     end)
     win.clearBtn:SetScript("OnLeave", UI.HideTip)
@@ -2919,13 +3040,13 @@ local function Build()
     win.guideHost:SetPoint("TOPLEFT", 0, -26)
     win.guideHost:SetPoint("BOTTOMRIGHT", 0, 0)
     -- the Guide tab: the step you're on as an order of work, from the plan imported from Wowhead
-    win.importBtn = UI.Button(win.guideHost, "Import from Wowhead", 150, 18)
+    win.importBtn = UI.Button(win.guideHost, "Import from Wowhead", 150, 20)
     win.importBtn:SetPoint("TOPRIGHT", 0, 0)
     win.importBtn:SetScript("OnClick", function() JQ.Try("professions window: import a guide", ShowImport) end)
     win.importBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Import a Wowhead leveling plan", 1, 1, 1)
-        GameTooltip:AddLine(IMPORT_HELP, 0.8, 0.8, 0.8, true)
+        GameTooltip:SetText("Import a Wowhead leveling plan", UI.INK[1], UI.INK[2], UI.INK[3])
+        GameTooltip:AddLine(IMPORT_HELP, UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
         GameTooltip:Show()
     end)
     win.importBtn:SetScript("OnLeave", UI.HideTip)
@@ -2935,6 +3056,8 @@ local function Build()
     local mid = UI.Panel(win)
     mid:SetPoint("TOPLEFT", left, "TOPRIGHT", 6, 0)
     mid:SetPoint("BOTTOMRIGHT", right, "BOTTOMLEFT", -6, 0)
+    UI.Rule(mid, "LEFT")
+    UI.Rule(mid, "RIGHT")
     local d = { rows = {}, mid = mid }
     -- (a taller or shorter window shows more or fewer material rows)
     mid:SetScript("OnSizeChanged", function()
@@ -2966,7 +3089,7 @@ local function Build()
     d.sub:SetPoint("TOPLEFT", d.name, "BOTTOMLEFT", 0, -6)
     d.sub:SetPoint("RIGHT", -12, 0)
     -- what's missing besides materials (an anvil, a forge, a tool): red, under it
-    d.req = UI.Text(mid, 11, 1, 0.35, 0.3)
+    d.req = UI.Text(mid, 11, UI.RGB(UI.BAD_RGB))
     d.req:SetPoint("TOPLEFT", d.sub, "BOTTOMLEFT", 0, -3)
     d.req:SetPoint("RIGHT", -12, 0)
     d.req:SetWordWrap(false)
@@ -2983,8 +3106,7 @@ local function Build()
     win.count:SetMaxLetters(4)
     win.count:SetJustifyH("CENTER")
     UI.SetFont(win.count, 12)
-    UI.Fill(win.count, 0, 0, 0, 0.5)
-    UI.Border(win.count)
+    Underline(win.count)
     win.count:SetText("1")
     win.count:SetScript("OnTextChanged", CountChanged)
     win.count:SetScript("OnEnterPressed", win.count.ClearFocus)
@@ -3011,9 +3133,9 @@ local function Build()
     end)
     d.plan:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Plan the materials", 1, 1, 1)
-        GameTooltip:AddLine("Plans a bank run for what's in your own bank or mail, asks your alts for the rest, adds a make step for what you can craft, and puts what nobody has on the buy list. The plan shows on the right.", 0.8, 0.8, 0.8, true)
-        GameTooltip:AddLine("Right-click: plan it for another character that makes it.", 0.62, 0.62, 0.66, true)
+        GameTooltip:SetText("Plan the materials", UI.INK[1], UI.INK[2], UI.INK[3])
+        GameTooltip:AddLine("Plans a bank run for what's in your own bank or mail, asks your alts for the rest, adds a make step for what you can craft, and puts what nobody has on the buy list. The plan shows on the right.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
+        GameTooltip:AddLine("Right-click: plan it for another character that makes it.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
         GameTooltip:Show()
     end)
     d.plan:SetScript("OnLeave", UI.HideTip)
@@ -3028,11 +3150,11 @@ local function Build()
     end)
     d.subBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Sub-materials", 1, 1, 1)
+        GameTooltip:SetText("Sub-materials", UI.INK[1], UI.INK[2], UI.INK[3])
         GameTooltip:AddLine(JQ.IsEnabled("planSubMats")
             and "Make: when nobody has enough of a material you can make (bars, heavier leather), the plan makes it from its own materials. Click to buy them instead."
-            or "Buy: materials nobody has go on the buy list, even ones you could make. Click to make them again.", 0.8, 0.8, 0.8, true)
-        GameTooltip:AddLine("Right-click a material to always buy just that one.", 0.62, 0.62, 0.66, true)
+            or "Buy: materials nobody has go on the buy list, even ones you could make. Click to make them again.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
+        GameTooltip:AddLine("Right-click a material to always buy just that one.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
         GameTooltip:Show()
     end)
     d.subBtn:SetScript("OnLeave", UI.HideTip)
@@ -3051,6 +3173,12 @@ local function Build()
     d.heads.need:SetWidth(36)
     d.heads.name:SetPoint("TOPLEFT", 170, -98)
     d.heads.name:SetPoint("RIGHT", d.heads.need, "LEFT", -4, 0)
+    -- (the headings' own rule, as over the recipe list)
+    local headRule = mid:CreateTexture(nil, "BORDER")
+    headRule:SetColorTexture(UI.RGB(UI.MUTED, 0.8))
+    headRule:SetHeight(1)
+    headRule:SetPoint("TOPLEFT", 12, -117)
+    headRule:SetPoint("TOPRIGHT", -12, -117)
     function d.MarkHeads()
         local s = db.matSort
         for key, b in pairs(d.heads) do b:Mark(s ~= nil and s.col == key, s and s.desc) end
@@ -3061,14 +3189,15 @@ local function Build()
         row:SetHeight(34)
         row:SetPoint("TOPLEFT", 12, -118 - (i - 1) * 36)
         row:SetPoint("RIGHT", -12, 0)
-        UI.Fill(row, 1, 1, 1, 0.05, "HIGHLIGHT")
+        UI.Rule(row, "BOTTOM", 0.35)
+        UI.Hover(row)
         row.icon = row:CreateTexture(nil, "ARTWORK")
         row.icon:SetSize(24, 24)
         row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
         -- need, have, alts: a cell each, under its heading
         row.cells = {}
         for c = 1, 3 do
-            local cell = UI.Text(row, 11, 1, 1, 1, "RIGHT")
+            local cell = UI.Text(row, 11, nil, nil, nil, "RIGHT")
             cell:SetPoint("RIGHT", -(3 - c) * 36, 0)
             cell:SetWidth(34)
             row.cells[c] = cell
@@ -3097,9 +3226,10 @@ local function Build()
     -- an enchant: the item it goes on, picked here (placed under its materials)
     d.target = CreateFrame("Button", nil, mid)
     d.target:SetHeight(36)
-    UI.Fill(d.target, 1, 1, 1, 0.04)
-    UI.Fill(d.target, 1, 1, 1, 0.06, "HIGHLIGHT")
-    UI.Border(d.target)
+    -- (no box: a rule above and one below set it apart from the materials)
+    UI.Rule(d.target, "TOP")
+    UI.Rule(d.target, "BOTTOM")
+    UI.Hover(d.target)
     d.target.icon = d.target:CreateTexture(nil, "ARTWORK")
     d.target.icon:SetSize(24, 24)
     d.target.icon:SetPoint("LEFT", 6, 0)
@@ -3123,17 +3253,17 @@ local function Build()
     d.target:SetScript("OnEnter", function(self)
         if not TargetTip(self, self.pick) then
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText("Item to enchant", 1, 1, 1)
+            GameTooltip:SetText("Item to enchant", UI.INK[1], UI.INK[2], UI.INK[3])
         end
         GameTooltip:AddLine(self.pick and "Make puts the enchant on this item. Click: pick another. Right-click: none."
-            or "Click: pick one of the items you wear or carry that this enchant fits. Make then puts it straight on that item.", 0.05, 0.82, 0.62, true)
+            or "Click: pick one of the items you wear or carry that this enchant fits. Make then puts it straight on that item.", UI.ACCENT[1], UI.ACCENT[2], UI.ACCENT[3], true)
         if not self.pick then
-            GameTooltip:AddLine("With none picked, Make gives you the game's enchant cursor to click an item with.", 0.62, 0.62, 0.66, true)
+            GameTooltip:AddLine("With none picked, Make gives you the game's enchant cursor to click an item with.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
         elseif self.pick.worn then
-            GameTooltip:AddLine("You're wearing it: the game asks \"replace?\" before every cast over an old enchant, and casts one a click. Its Yes comes up under your mouse, so click again.", 1, 0.82, 0.35, true)
-            GameTooltip:AddLine("To cast the whole count in one go with no question, pick an item that's in your bags.", 0.62, 0.62, 0.66, true)
+            GameTooltip:AddLine("You're wearing it: the game asks \"replace?\" before every cast over an old enchant, and casts one a click. Its Yes comes up under your mouse, so click again.", UI.WARN_RGB[1], UI.WARN_RGB[2], UI.WARN_RGB[3], true)
+            GameTooltip:AddLine("To cast the whole count in one go with no question, pick an item that's in your bags.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
         else
-            GameTooltip:AddLine("It's in your bags: one click casts the whole count in a row, without the game asking.", 0.62, 0.62, 0.66, true)
+            GameTooltip:AddLine("It's in your bags: one click casts the whole count in a row, without the game asking.", UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
         end
         GameTooltip:Show()
     end)
@@ -3149,11 +3279,21 @@ local function Build()
     -- gold: three single lines above it
     d.gold = {}
     for i = 1, 3 do
-        local g = UI.Text(mid, 11, 0.86, 0.86, 0.88)
+        local g = UI.Text(mid, 11)
         g:SetPoint("BOTTOMLEFT", 12, 40 + (3 - i) * 16)
         g:SetPoint("RIGHT", -12, 0)
         d.gold[i] = g
     end
+    -- their heading, in a window with the room for it (d.roomy, see Fit)
+    d.goldHead = UI.Heading(mid, "Gold", 13)
+    d.goldHead:SetPoint("BOTTOMLEFT", 12, 96)
+    d.goldRule = mid:CreateTexture(nil, "BORDER")
+    d.goldRule:SetColorTexture(UI.RGB(UI.MUTED, 0.8))
+    d.goldRule:SetHeight(1)
+    d.goldRule:SetPoint("BOTTOMLEFT", 12, 92)
+    d.goldRule:SetPoint("BOTTOMRIGHT", -12, 92)
+    d.goldHead:Hide()
+    d.goldRule:Hide()
 
     classicBtn:SetScript("OnClick", function()
         classic = true
@@ -3208,9 +3348,9 @@ function ShowSwitch()
         end)
         switchBtn:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:SetText("JaseTools professions window", 1, 1, 1)
+            GameTooltip:SetText("JaseTools professions window", UI.INK[1], UI.INK[2], UI.INK[3])
             GameTooltip:AddLine("One window for recipes, materials, gold, your plan and a Wowhead leveling guide. Click to go back to it from Classic view.",
-                0.8, 0.8, 0.8, true)
+                UI.MUTED[1], UI.MUTED[2], UI.MUTED[3], true)
             GameTooltip:Show()
         end)
         switchBtn:SetScript("OnLeave", UI.HideTip)
