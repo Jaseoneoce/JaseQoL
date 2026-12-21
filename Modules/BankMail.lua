@@ -862,13 +862,11 @@ local function BuildSetup()
         row.sel:SetVertexColor(UI.RGB(UI.ACCENT, sel and 1 or 0))
         UI.InvertText(row.name, sel)
         UI.InvertText(row.count, sel)
-        UI.InvertText(row.who.text, sel)
-        UI.InvertText(row.who.arrow, sel, UI.RGB(UI.MUTED))
+        -- (the recipient sits on its own dark button, picked row or not)
         row.name:SetText(d.cat)
         row.count:SetText(d.n > 0 and d.n or "")
         local who = WhoSummary(d.cat) or "|cff" .. UI.BAD .. "nobody|r"
         -- (on the amber block the names lose their own colours: one ink on it)
-        if sel then who = who:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") end
         row.who.text:SetText(who)
     end)
     setup.cats:SetPoint("TOPLEFT", 2, -24)
@@ -1017,7 +1015,7 @@ local function BuildSetup()
             row.name:ClearAllPoints()
             row.name:SetPoint("LEFT", 6, 0)
             row.name:SetPoint("RIGHT", row.add, "LEFT", -6, 0)
-            row.name:SetText(("|cff%s%s|r  |cff" .. UI.MUTED_HEX .. "(%d)|r"):format(UI.AccentHex(), tostring(d.text):upper(), #d.ids))
+            row.name:SetText(("|cff%s%s|r  |cff" .. UI.MUTED_HEX .. "(%d)|r"):format(UI.AccentHex(), (tostring(d.text):match(": (.+)$") or tostring(d.text)):upper(), #d.ids))
             row.add.text:SetText("+ all")
         else
             row.itemID = d.id

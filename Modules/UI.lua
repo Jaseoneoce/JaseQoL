@@ -234,9 +234,22 @@ function UI.Figures(parent, x, y, n, cellW)
     end
     function F:Set(list)
         local w = parent:GetWidth() or 0
+        -- the figures share the width: closer together in a narrow window, and
+        -- only left off when they would be too tight to read
+        local n = math.min(list and #list or 0, #self.cells)
+        local x0 = x or 12
+        local cw = self.w
+        if w > 0 and n > 0 then
+            cw = math.min(self.w, (w - 2 * x0) / n)
+            while cw < 130 and n > 1 do n = n - 1; cw = math.min(self.w, (w - 2 * x0) / n) end
+        end
         for i, c in ipairs(self.cells) do
             local f = list and list[i]
-            local show = f ~= nil and (w <= 0 or c.x + self.w <= w)
+            local show = f ~= nil and i <= n
+            c.x = x0 + (i - 1) * cw
+            c.num:ClearAllPoints(); c.num:SetPoint("TOPLEFT", c.x, y or -54)
+            c.label:ClearAllPoints(); c.label:SetPoint("TOPLEFT", c.x, (y or -54) - 26)
+            c.num:SetWidth(cw - 12); c.label:SetWidth(cw - 12)
             c.num:SetShown(show); c.label:SetShown(show)
             if f then
                 c.num:SetText(tostring(f[1] or ""))

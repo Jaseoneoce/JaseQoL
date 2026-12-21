@@ -2226,6 +2226,7 @@ local function Rows()
     -- Items the quests in the log still need: one Plan button a quest.
     local quests = QuestPlanRows()
     if #quests > 0 then
+        stats.quests, stats.questCost = #quests, 0
         add({ head = "Items your quests need" })
         local planned = {}
         for _, label in ipairs((plan and plan.recipes) or {}) do planned[label] = true end
@@ -2235,6 +2236,7 @@ local function Rows()
                 local c = CostToBuy(it.id, it.total - it.have)
                 if c then cost, priced = cost + c, priced + 1 end
             end
+            stats.questCost = stats.questCost + cost
             local about = priced > 0 and ("about %s to buy%s"):format(Money(cost),
                 priced < #q.items and (" (%d without a price)"):format(#q.items - priced) or "") or ""
             add({ text = ("|cff" .. UI.ACCENT_HEX .. "%s|r  |cff" .. UI.MUTED_HEX .. "%s|r"):format(q.quest, about), indent = true,
@@ -2683,12 +2685,22 @@ local function Build()
                 if r.head and #shown > 0 then shown[#shown + 1] = { space = true } end
                 shown[#shown + 1] = r
             end
-            local f = { { tostring(stats and stats.jobs or 0), "jobs to send from here" },
-                        { tostring(stats and stats.alts or 0), "alts to log in on" },
-                        { tostring(stats and stats.make or 0), "kinds to make here" } }
-            if stats and (stats.buy or 0) > 0 then
-                f[#f + 1] = { tostring(stats.buy), "kinds to buy" }
-                if (stats.cost or 0) > 0 then f[#f + 1] = { Money(stats.cost), "to buy at auction" } end
+            -- only what the page has something of (an empty page says so with noughts)
+            stats = stats or {}
+            local trades = 0
+            for _, r in ipairs(rows or {}) do if r.button == "Fill trade" then trades = trades + 1 end end
+            local f = {}
+            local function fig(n, label) if (n or 0) > 0 then f[#f + 1] = { tostring(n), label } end end
+            fig(stats.jobs, "jobs to send from here")
+            fig(stats.alts, "alts to log in on")
+            fig(stats.make, "kinds to make here")
+            fig(stats.buy, "kinds to buy")
+            if (stats.cost or 0) > 0 then f[#f + 1] = { Money(stats.cost), "to buy at auction" } end
+            fig(trades, trades == 1 and "recipe to hand over" or "recipes to hand over")
+            fig(stats.quests, stats.quests == 1 and "quest to plan for" or "quests to plan for")
+            if (stats.questCost or 0) > 0 then f[#f + 1] = { Money(stats.questCost), "to buy for quests" } end
+            if #f == 0 then
+                f = { { "0", "jobs to send from here" }, { "0", "alts to log in on" }, { "0", "kinds to make here" } }
             end
             self.figures:Set(f)
             self.list:SetItems(shown, true)

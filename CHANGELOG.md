@@ -2,6 +2,19 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.29.1 - 2026-12-21
+
+### Fixed
+- **Errors in the menu** - the Errors entry could not be read while its page was open (orange on amber). It is dark on amber like every other open page.
+- **Settings** - a switch's slash command no longer sits on top of the end of its description.
+- **Send mats** - on the picked profession, the name of who gets its materials was dark on a dark button. It keeps its class colour.
+- **Figures in a narrow window** - a page's last figure (Inventory's total worth, for one) was left off when the window was not wide enough for full spacing. The figures now move closer together to fit.
+
+### Changed
+- **Plans figures** - the top of the Plans page counts what is on it: recipes to hand over, quests to plan for and the gold their items cost, as well as jobs, alts and what to make or buy. Noughts are left off.
+- **Inventory** - with every character shown, no character button is lit (picking all of them is the same as picking none), and the summary line that repeated the figures is gone.
+- **Send mats** - item-type headings in your bags are short enough to read ("FOOD & DRINK" rather than "CONSUMABLE: FOOD...").
+
 ## v1.29.0 - 2026-12-21
 
 ### New

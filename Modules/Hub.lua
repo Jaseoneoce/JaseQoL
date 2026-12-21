@@ -411,8 +411,10 @@ function Hub.UpdateTabs()
                 local ok, text = pcall(spec.menuLabel)
                 if ok and type(text) == "string" then label = text end
             end
-            b.name:SetText(label)
             local sel = spec.open ~= nil and open == spec.key
+            -- (on the amber block a label's own colour does not read: plain there)
+            if sel then label = label:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") end
+            b.name:SetText(label)
             local up = spec.on and spec.on() and true or false
             -- the open page is the Ledger's inverted block: black on amber
             b.bg:SetVertexColor(r, g, bl, sel and 1 or 0)

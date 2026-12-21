@@ -230,7 +230,7 @@ local function Build()
     -- a picked chip is the inverted block, its name in the window colour (a
     -- class colour does not read on amber); unpicked, the name is class-coloured
     local function ChipOn(c)
-        local on = state.only[c.alt] == true
+        local on = state.only[c.alt] == true and not state.everyone
         c:SetOn(on)
         c.text:SetText(on and (c.plain or "") or (c.coloured or ""))
     end
@@ -303,6 +303,11 @@ local function Build()
                 end
             end
         end
+        -- (every character picked is the same as none picked: no chip is lit)
+        local picked = 0
+        for _, e in ipairs(alts) do if state.only[e.name] then picked = picked + 1 end end
+        state.everyone = #alts > 0 and picked == #alts
+        if state.everyone then for k in pairs(state.only) do state.only[k] = nil end end
         local items = {}
         local anyWorth, worthAll, countAll, shownAlts = false, 0, 0, 0
         for _, e in ipairs(alts) do
@@ -350,6 +355,7 @@ local function Build()
         self.figures:Set(f)
         self.showWorth = anyWorth
         self.worthHead:SetShown(anyWorth)
+        self.summary:Hide()   -- (the figures across the top say it now)
         self.summary:SetText(("%d item%s  •  %d character%s%s"):format(#items, #items == 1 and "" or "s", #alts, #alts == 1 and "" or "s",
             anyWorth and ("  •  worth about " .. Money(worthAll)) or ""))
         if #items == 0 then
