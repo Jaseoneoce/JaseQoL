@@ -43,7 +43,7 @@ local ROW_H = 38
 local FIG = (UI.FIGURES_H or 44) + 8    -- the figures across the top: everything under them starts this much lower
 local RESULT_MAX = 200
 
-local IMPORT_HELP = "On Wowhead open the best-in-slot gear guide for your spec (wowhead.com/forever/guide/classes, then your class, spec and BiS Gear). Press Ctrl+A to select the whole page, Ctrl+C to copy, then paste here with Ctrl+V. Each slot's list becomes the guide's items in its order, rated BIS, Great, Good or Option. Picks of your own that the guide doesn't mention stay underneath."
+local IMPORT_HELP = "On Wowhead open the best-in-slot gear guide for your spec (wowhead.com/forever/guide/classes, then your class, spec and BiS Gear). Press Ctrl+A to select the whole page, Ctrl+C to copy, then paste here with Ctrl+V. Each slot's list becomes the guide's items in its order, rated BIS, Great, Good or Option. Where you already have one of a slot's items, the guide's items rated the same or lower are left out unless you have them. Picks of your own that the guide doesn't mention stay underneath."
 
 -- Where to go: key, heading, width, sorts high-first by default
 local PLACE_COLS = {
@@ -854,13 +854,18 @@ local function ShowImport()
                 local spec = W.Spec()
                 local res = W.ImportBis(rows, spec)
                 local n = res.added + res.updated
-                if n == 0 then
+                local skipped = res.skipped or 0
+                if n == 0 and skipped > 0 then
+                    f.status:SetText(("Nothing to import: all %d of the guide's items are rated the same as or lower than what you already have."):format(skipped))
+                    return
+                elseif n == 0 then
                     f.status:SetText("None of the guide's items could be found by name. Check it is a best-in-slot gear guide you copied.")
                     return
                 end
-                JQ.Print(("Imported the Wowhead guide onto your %s: %d item%s (%d new)%s."):format(
+                JQ.Print(("Imported the Wowhead guide onto your %s: %d item%s (%d new)%s%s."):format(
                     #W.Specs() > 1 and (spec .. " wishlist") or "wishlist", n, n == 1 and "" or "s", res.added,
-                    res.kept > 0 and (", %d of your own pick%s kept"):format(res.kept, res.kept == 1 and "" or "s") or ""))
+                    res.kept > 0 and (", %d of your own pick%s kept"):format(res.kept, res.kept == 1 and "" or "s") or "",
+                    skipped > 0 and (", %d left out (rated the same as or lower than what you already have)"):format(skipped) or ""))
                 state.add, state.view = nil, nil
                 win.search:SetText("")
                 win:Refresh()

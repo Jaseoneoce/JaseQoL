@@ -2,6 +2,12 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.30.0 - 2026-12-23
+
+### Changed
+- **Wishlist import skips what you have beaten** - importing a Wowhead guide now leaves out a slot's items rated the same as or lower than one you already have (in your bags, bank or worn), unless you have the item itself. Own a Great head and only the BIS head and yours come in. You wear two rings and two trinkets, so there the second best you have sets the bar. Picks already on your list are left as they were, and the chat line says how many were left out.
+- **Item and recipe lists rebuilt for 1.60.1.71619** - 61 new epics (item level 65 to 75) can be found in the Wishlist search and by a Wowhead import, 621 items have their current quality and item level, and recipes have their current materials (several Enchanting and Blacksmithing recipes changed).
+
 ## v1.29.1 - 2026-12-21
 
 ### Fixed

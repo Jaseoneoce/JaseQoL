@@ -1129,7 +1129,7 @@ end
 
 -- Put a parsed guide (W.ParseBis) on a spec's list. Each slot the guide covers
 -- becomes the guide's items in its order, rated; picks of yours it doesn't
--- mention stay, underneath. Returns { added, updated, kept, missing = { names } }.
+-- mention stay, underneath. Returns { added, updated, kept, skipped, missing = { names } }.
 function W.ImportBis(rows, spec)
     spec = spec or W.Spec()
     local lists = W.Lists(spec)
@@ -1137,7 +1137,7 @@ function W.ImportBis(rows, spec)
     for _, list in pairs(lists) do
         for _, e in ipairs(list) do old[e.id] = e end
     end
-    local res = { added = 0, updated = 0, kept = 0, missing = {} }
+    local res = { added = 0, updated = 0, kept = 0, skipped = 0, missing = {} }
     local new, placed, saidMissing = {}, {}, {}
     for _, r in ipairs(rows) do
         for _, name in ipairs(r.names) do
@@ -1167,6 +1167,38 @@ function W.ImportBis(rows, spec)
                 table.insert(new[r.slot], e)
                 if was then res.updated = res.updated + 1 else res.added = res.added + 1 end
             end
+        end
+    end
+    -- a slot you already have a rated pick for: the guide's items with that rating
+    -- or a lower one are not worth chasing, so they are left out unless you have
+    -- them (two rings and two trinkets are worn: there the second best you have
+    -- sets the bar). One that was on your list already stays as it was.
+    for slot, list in pairs(new) do
+        local have = {}
+        for _, e in ipairs(list) do
+            if W.Owned(e.id) then have[#have + 1] = W.TierOrder(e) end
+        end
+        for _, e in ipairs(lists[slot] or {}) do
+            if not placed[e.id] and W.Owned(e.id) then have[#have + 1] = W.TierOrder(e) end
+        end
+        table.sort(have)
+        local bar = have[WORN[slot] or 1]
+        if bar then
+            local keep = {}
+            for _, e in ipairs(list) do
+                if W.TierOrder(e) < bar or W.Owned(e.id) then
+                    keep[#keep + 1] = e
+                else
+                    res.skipped = res.skipped + 1
+                    if old[e.id] then
+                        res.updated = res.updated - 1
+                        placed[e.id] = nil
+                    else
+                        res.added = res.added - 1
+                    end
+                end
+            end
+            new[slot] = #keep > 0 and keep or nil
         end
     end
     -- your own picks the guide doesn't mention: under the guide's, in the slot they were in
