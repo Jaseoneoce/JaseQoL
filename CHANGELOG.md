@@ -2,6 +2,11 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.30.1 - 2026-12-23
+
+### Changed
+- **JaseTools looks the same for everyone** - JaseTools now ships its own font and always uses it, instead of following the font EllesmereUI is set to. Windows, panels and the GuildOS and Mastercraft skins look the same on every machine, with or without EllesmereUI and whatever profile it is on. The new font file needs a full game restart, not a /reload.
+
 ## v1.30.0 - 2026-12-23
 
 ### Changed

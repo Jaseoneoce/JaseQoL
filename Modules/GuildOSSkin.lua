@@ -20,7 +20,7 @@ JQ.AddModule({
     key = KEY,
     label = "GuildOS skin",
     description = "Gives GuildOS the JaseTools Ledger look. Needs GuildOS.",
-    longDescription = "Skins GuildOS in the JaseTools Ledger look: black windows, rule-coloured lines, amber instead of GuildOS's gold, and the game font EllesmereUI is set to when it is installed. Works on GuildOS's flat 'GuildOS' style (its 'WoW: Forever' style is left alone).",
+    longDescription = "Skins GuildOS in the JaseTools Ledger look: black windows, rule-coloured lines, amber instead of GuildOS's gold, and JaseTools' own font. Works on GuildOS's flat 'GuildOS' style (its 'WoW: Forever' style is left alone).",
     default = true,
     needsReload = true,
 })
@@ -58,16 +58,9 @@ local function Palette()
     }
 end
 
--- The font EllesmereUI is set to (the lookup JQ.UI.SetFont does); nil when
--- EllesmereUI is not there, and GuildOS's own font stays.
+-- JaseTools' own font (the one JQ.UI.SetFont uses)
 local function EUIFont()
-    if S and S.GetFont then
-        local p, f = S.GetFont()
-        if p then return p, f or "" end
-    elseif EllesmereUI and EllesmereUI.GetFontPath then
-        local ok, p = pcall(EllesmereUI.GetFontPath)
-        if ok and type(p) == "string" then return p, "" end
-    end
+    return JQ.UI.FONT, ""
 end
 
 local function Repoint()

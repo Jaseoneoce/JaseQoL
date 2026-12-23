@@ -22,7 +22,7 @@ JQ.AddModule({
     key = KEY,
     label = "Mastercraft skin",
     description = "Gives Mastercraft the JaseTools Ledger look. Needs Mastercraft.",
-    longDescription = "Skins Mastercraft in the JaseTools Ledger look: black windows, rule-coloured lines, amber instead of Mastercraft's blue, and the game font EllesmereUI is set to when it is installed. Puts Mastercraft on its flat Classic look underneath (your own choice comes back if you switch this off).",
+    longDescription = "Skins Mastercraft in the JaseTools Ledger look: black windows, rule-coloured lines, amber instead of Mastercraft's blue, and JaseTools' own font. Puts Mastercraft on its flat Classic look underneath (your own choice comes back if you switch this off).",
     default = true,
     needsReload = true,
 })
@@ -102,16 +102,9 @@ local function MapText(r, g, b, a)
     return r, g, b, a
 end
 
--- The font EllesmereUI is set to (the lookup JQ.UI.SetFont does); nil when
--- EllesmereUI is not there, and Mastercraft's own font stays.
+-- JaseTools' own font (the one JQ.UI.SetFont uses)
 local function EUIFont()
-    if S and S.GetFont then
-        local p = S.GetFont()
-        if p then return p end
-    elseif EllesmereUI and EllesmereUI.GetFontPath then
-        local ok, p = pcall(EllesmereUI.GetFontPath)
-        if ok and type(p) == "string" then return p end
-    end
+    return JQ.UI.FONT
 end
 
 -------------------------------------------------------------------------------
@@ -165,7 +158,7 @@ local function HookText(fs)
     if fonted[fs] then return end
     fonted[fs] = true
     if reFont then
-        -- the same text at its own size and flags, in the EllesmereUI font
+        -- the same text at its own size and flags, in the JaseTools font
         local path = EUIFont()
         local _, size, flags = fs:GetFont()
         if path and size then fs:SetFont(path, size, flags or "") end

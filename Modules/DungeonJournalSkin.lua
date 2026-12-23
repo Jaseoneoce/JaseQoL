@@ -8,8 +8,7 @@
 --    * buttons lose their art: an amber wash under the mouse, a line under
 --      the label, ink text (dim while greyed out); scroll bars are a thin
 --      muted thumb;
---    * text uses the font JaseTools uses (your EllesmereUI font when it is
---      there), at the journal's own sizes.
+--    * text uses the font JaseTools uses, at the journal's own sizes.
 --  With EllesmereUI it is applied through its third-party skinning API
 --  (EllesmereUI.RegisterSkin), so it shows up in EllesmereUI > Blizzard
 --  Skins+ > Window Skins > Third-Party Addons as "ForeverDungeonJournal"

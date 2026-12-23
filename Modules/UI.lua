@@ -1,6 +1,7 @@
 -------------------------------------------------------------------------------
 --  JaseTools: shared UI helpers (the Ledger look: amber on black, rules
---  instead of boxes, the game font EllesmereUI is set to when it is there)
+--  instead of boxes, JaseTools' own font: the same on every machine, whatever
+--  fonts or profiles other addons are set to)
 --
 --  JQ.UI.Window(name, title, w, h)  draggable, resizable window with title + close
 --  JQ.UI.Button(parent, label, w, h) flat button with :SetOn(bool)
@@ -18,16 +19,15 @@ local UI = {}
 JQ.UI = UI
 
 local WHITE = "Interface\\Buttons\\WHITE8X8"
-local S    -- EllesmereUI skin facade, if present (only its font is used)
 
 -- The Ledger palette. Everything JaseTools draws takes its colours from here.
 UI.BG   = { 0.043, 0.043, 0.039 }   -- the window
 UI.INK  = { 0.910, 0.890, 0.835 }   -- text
 UI.RULE = { 0.180, 0.172, 0.149 }   -- lines
 
-if EllesmereUI and EllesmereUI.RegisterSkin then
-    EllesmereUI.RegisterSkin("JaseTools Windows", function(facade) S = facade end)
-end
+-- The Ledger font, shipped with JaseTools (Media/Fonts, license beside it).
+-- Everything JaseTools draws is set in it; no other addon's font setting is read.
+UI.FONT = "Interface\\AddOns\\JaseQoL\\Media\\Fonts\\EUI Highway.ttf"
 
 function UI.Accent()
     return 1, 0.69, 0
@@ -129,15 +129,10 @@ function UI.ResetPositions()
 end
 
 function UI.SetFont(fs, size, flags)
-    local path, fl = STANDARD_TEXT_FONT, ""
-    if S and S.GetFont then
-        local p, f = S.GetFont()
-        if p then path, fl = p, f or "" end
-    elseif EllesmereUI and EllesmereUI.GetFontPath then
-        local ok, p = pcall(EllesmereUI.GetFontPath)
-        if ok and type(p) == "string" then path = p end
+    -- (the game's own font only if the file can't be loaded)
+    if fs:SetFont(UI.FONT, size or 12, flags or "") == false then
+        fs:SetFont(STANDARD_TEXT_FONT, size or 12, flags or "")
     end
-    fs:SetFont(path, size or 12, flags or fl)
     fs:SetShadowOffset(1, -1)
     fs:SetShadowColor(0, 0, 0, 0.8)
 end
