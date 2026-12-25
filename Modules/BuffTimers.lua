@@ -24,6 +24,7 @@
 --  /jbuff add <spell ID>     watch a buff
 --  /jbuff remove <spell ID>  stop watching it
 --  /jbuff list               the watch list, in chat
+--  /jbuff here               every buff on you now, with its spell ID
 --
 --  JaseQoLDB.buffTimers = { ids = { spell IDs }, names = { [id] = name },
 --      offline = "paused" | "ticking" (nil = not known yet), sort = { key, rev },
@@ -57,7 +58,16 @@ local function DB()
         for i, id in ipairs(DEFAULT_IDS) do d.ids[i] = id end
     end
     d.names = d.names or {}
+    d.icons = d.icons or {}
     d.chars = d.chars or {}
+    -- v1.32.0 filed characters under their first name only: those records
+    -- can't be told apart, so they go (the next login reads them again)
+    if not d.fullNames then
+        d.fullNames = true
+        for key, c in pairs(d.chars) do
+            if type(c) ~= "table" or not c.full then d.chars[key] = nil end
+        end
+    end
     d.sort = d.sort or {}
     return d
 end
@@ -68,8 +78,9 @@ local function Realm()
     return JQ.Alts and JQ.Alts.Realm and JQ.Alts.Realm() or "?"
 end
 
+-- (the whole name, "First Last": two characters can share a first name)
 local function CharKey()
-    return (UnitName("player") or "?") .. "-" .. Realm()
+    return (JQ.CharName() or "?") .. "-" .. Realm()
 end
 
 -- A spell's name, remembered once the game gives it ("Spell 460939" until then).
@@ -88,6 +99,22 @@ local function SpellName(id)
     return d.names[id] or ("Spell " .. id)
 end
 
+-- A spell's icon, remembered once the game gives it.
+local function SpellIcon(id)
+    local d = DB()
+    local icon
+    if C_Spell and C_Spell.GetSpellTexture then
+        local ok, v = pcall(C_Spell.GetSpellTexture, id)
+        if ok then icon = v end
+    end
+    if not icon and GetSpellTexture then
+        local ok, v = pcall(GetSpellTexture, id)
+        if ok then icon = v end
+    end
+    if icon and Plain(icon) and (type(icon) == "number" or type(icon) == "string") then d.icons[id] = icon end
+    return d.icons[id] or "Interface\\Icons\\INV_Misc_QuestionMark"
+end
+
 -------------------------------------------------------------------------------
 --  Reading the buffs
 -------------------------------------------------------------------------------
@@ -101,36 +128,84 @@ end
 
 -- Time left on one buff: seconds, NO_TIMER (up, no timer), 0 (not up), or nil
 -- (can't tell right now).
-local function ReadLeft(id)
+-- Buff number i on you: name, icon, expiry time, spell ID; nil at the end of
+-- the list; false when this game version has no way to list buffs, or the
+-- game refused.
+local function BuffAt(i)
     local AU = C_UnitAuras
-    if AU and AU.GetPlayerAuraBySpellID then
-        local ok, a = pcall(AU.GetPlayerAuraBySpellID, id)
-        if not ok then return nil end
-        if a == nil then return 0 end
-        if not Plain(a) or type(a) ~= "table" then return nil end
-        return FromExpiry(a.expirationTime)
-    end
-    if AU and AU.GetBuffDataByIndex then
-        for i = 1, 60 do
-            local ok, a = pcall(AU.GetBuffDataByIndex, "player", i)
-            if not ok then return nil end
-            if a == nil then return 0 end
-            if not Plain(a) or type(a) ~= "table" or not Plain(a.spellId) then return nil end
-            if a.spellId == id then return FromExpiry(a.expirationTime) end
-        end
-        return 0
+    local byIndex = AU and (AU.GetBuffDataByIndex or AU.GetAuraDataByIndex)
+    if byIndex then
+        local ok, a = pcall(byIndex, "player", i, "HELPFUL")
+        if not ok then return false end
+        if a == nil then return nil end
+        if not Plain(a) or type(a) ~= "table" then return false end
+        return a.name, a.icon, a.expirationTime, a.spellId
     end
     if UnitBuff then
-        for i = 1, 60 do
-            local ok, name, _, _, _, _, expires, _, _, _, spellId = pcall(UnitBuff, "player", i)
-            if not ok then return nil end
-            if name == nil then return 0 end
-            if not Plain(spellId) then return nil end
-            if spellId == id then return FromExpiry(expires) end
-        end
-        return 0
+        local ok, name, icon, _, _, _, expires, _, _, _, spellId = pcall(UnitBuff, "player", i)
+        if not ok then return false end
+        return name, icon, expires, spellId
     end
-    return nil
+    return false
+end
+
+-- (a name and icon seen on the buff itself are the surest ones)
+local function Learnt(id, name, icon)
+    local d = DB()
+    if type(name) == "string" and name ~= "" and Plain(name) then d.names[id] = name end
+    if icon and Plain(icon) and (type(icon) == "number" or type(icon) == "string") then d.icons[id] = icon end
+end
+
+local function ReadLeft(id)
+    local AU = C_UnitAuras
+    local asked = false
+    -- the straight question first
+    if AU and AU.GetPlayerAuraBySpellID then
+        local ok, a = pcall(AU.GetPlayerAuraBySpellID, id)
+        if ok then
+            asked = true
+            if a ~= nil then
+                if not Plain(a) or type(a) ~= "table" then return nil end
+                Learnt(id, a.name, a.icon)
+                return FromExpiry(a.expirationTime)
+            end
+        end
+    end
+    -- That can answer "no" for a buff that is up (the game only answers it
+    -- for some spells), so look through the buffs themselves: by spell ID,
+    -- and by name, for a server that gives the buff a different ID.
+    local want = DB().names[id]
+    local unsure = false
+    for i = 1, 80 do
+        local name, icon, expires, spellId = BuffAt(i)
+        if name == false then
+            if i == 1 and not asked then return nil end
+            unsure = i > 1 or unsure
+            break
+        end
+        if name == nil then break end
+        if not Plain(spellId) or not Plain(name) then
+            unsure = true
+        elseif spellId == id or (want and name == want) then
+            Learnt(id, name, icon)
+            return FromExpiry(expires)
+        end
+    end
+    if unsure then return nil end
+    return 0
+end
+
+-- Every buff on you now, for /jbuff here: { { id, name, left }, ... }
+local function Here()
+    local out = {}
+    for i = 1, 80 do
+        local name, _, expires, spellId = BuffAt(i)
+        if not name then break end
+        if Plain(name) and Plain(spellId) then
+            out[#out + 1] = { id = spellId, name = name, left = FromExpiry(expires) }
+        end
+    end
+    return out
 end
 
 -- (an aura the game hides can throw when looked into: that is "can't tell" too)
@@ -144,8 +219,8 @@ end
 -- (very early in a login the name reads as "Unknown").
 local function Me()
     local d = DB()
-    local name = UnitName("player")
-    if type(name) ~= "string" or name == "" or name == UNKNOWNOBJECT or name == "Unknown" or not Plain(name) or Realm() == "?" then return nil end
+    local name = JQ.CharName()
+    if not name or Realm() == "?" then return nil end
     local key = CharKey()
     local c = d.chars[key]
     if type(c) ~= "table" then
@@ -153,7 +228,7 @@ local function Me()
         d.chars[key] = c
     end
     c.buffs = c.buffs or {}
-    c.name, c.realm = UnitName("player") or "?", Realm()
+    c.name, c.realm, c.full = name, Realm(), true
     local _, class = UnitClass("player")
     if type(class) == "string" and Plain(class) then c.class = class end
     return c
@@ -480,12 +555,29 @@ local function Build()
                         sortClick(me, button)
                     end
                 end)
+                -- the buff's icon before its name, and the game's own tooltip for it
+                h.icon = h:CreateTexture(nil, "ARTWORK")
+                h.icon:SetSize(14, 14)
+                h.icon:SetPoint("RIGHT", h, "LEFT", -3, 0)
+                h.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+                h:SetScript("OnEnter", function(me)
+                    GameTooltip:SetOwner(me, "ANCHOR_TOP")
+                    local shown = GameTooltip.SetSpellByID and pcall(GameTooltip.SetSpellByID, GameTooltip, me.key)
+                    if not shown or (GameTooltip.NumLines and (GameTooltip:NumLines() or 0) == 0) then
+                        GameTooltip:SetText(SpellName(me.key), IR, IG, IB)
+                    end
+                    GameTooltip:AddLine(" ")
+                    GameTooltip:AddLine(("Spell ID %d"):format(me.key), MR, MG, MB)
+                    GameTooltip:AddLine("Click to sort by it. Right-click to stop watching it.", MR, MG, MB, true)
+                    GameTooltip:Show()
+                end)
                 self.buffHeads[i] = h
             end
             h.label = SpellName(id)
+            h.icon:SetTexture(SpellIcon(id))
             h:ClearAllPoints()
-            h:SetPoint("LEFT", NAME_W + 18 + (i - 1) * self.colW, 0)
-            h:SetWidth(self.colW - 8)
+            h:SetPoint("LEFT", NAME_W + 18 + 17 + (i - 1) * self.colW, 0)
+            h:SetWidth(self.colW - 8 - 17)
             h:Show()
             h:Update()
             self.heads[#self.heads + 1] = h
@@ -505,7 +597,7 @@ local function Build()
     -- the figures count down while the page is open
     local ticker
     win:SetScript("OnShow", function(self)
-        if JQ.IsEnabled(KEY) and not (InCombatLockdown and InCombatLockdown()) then JQ.Try("buff timers", Scan) end
+        if JQ.IsEnabled(KEY) and not leaving and not (InCombatLockdown and InCombatLockdown()) then JQ.Try("buff timers", Scan) end
         self:Refresh()
         if not ticker then ticker = C_Timer.NewTicker(10, function() JQ.Try("buffs page", Redraw) end) end
     end)
@@ -531,12 +623,14 @@ JQ.Hub.Register({
 -------------------------------------------------------------------------------
 local ev = CreateFrame("Frame")
 local queued
+local leaving   -- on the way out (a loading screen or a logout): buffs can read as gone, so nothing is read
 
 local function ScanSoon()
     if queued then return end
     queued = true
     C_Timer.After(0.5, function()
         queued = false
+        if leaving then return end
         JQ.Try("buff timers", Scan)
         JQ.Try("buffs page", Redraw)
     end)
@@ -544,13 +638,26 @@ end
 
 ev:SetScript("OnEvent", function(_, event, unit)
     if event == "PLAYER_LOGOUT" then
-        -- the last reading, marked as the one from logout
+        -- The last reading, counted down to now and marked as the one from
+        -- logout. Not read again here: by now the game can say every buff
+        -- is gone, which would wipe the figures.
         JQ.Try("buff timers (logging out)", function()
-            Scan()
             local c = Me()
-            if c then c.out = true end
+            if not (c and c.at) then return end
+            local now = time()
+            local gone = c.out and 0 or math.max(0, now - c.at)
+            for id, left in pairs(c.buffs) do
+                if left > 0 then
+                    left = left - gone
+                    c.buffs[id] = left > 0 and left or nil
+                end
+            end
+            c.at, c.out = now, true
         end)
+    elseif event == "PLAYER_LEAVING_WORLD" then
+        leaving = true
     elseif event == "PLAYER_ENTERING_WORLD" then
+        leaving = false
         -- (before the first reading replaces the one from logout)
         JQ.Try("buff timers (login)", Learn)
         ScanSoon()
@@ -561,7 +668,7 @@ ev:SetScript("OnEvent", function(_, event, unit)
     end
 end)
 
-local EVENTS = { "PLAYER_ENTERING_WORLD", "PLAYER_LOGOUT", "UNIT_AURA", "PLAYER_REGEN_ENABLED" }
+local EVENTS = { "PLAYER_ENTERING_WORLD", "PLAYER_LEAVING_WORLD", "PLAYER_LOGOUT", "UNIT_AURA", "PLAYER_REGEN_ENABLED" }
 
 local function Enable()
     for _, e in ipairs(EVENTS) do pcall(ev.RegisterEvent, ev, e) end
@@ -589,6 +696,13 @@ SlashCmdList.JASEQOLBUFF = function(msg)
         else
             JQ.Print("Buffs: " .. why .. ".")
         end
+    elseif cmd == "here" then
+        -- every buff on you with its spell ID: the number to give /jbuff add
+        local out = {}
+        for _, b in ipairs(Here()) do
+            out[#out + 1] = ("%s (%d)%s"):format(b.name, b.id, b.left and b.left > 0 and (" " .. Span(b.left)) or "")
+        end
+        JQ.Print("Buffs on you: " .. (#out > 0 and table.concat(out, ", ") or "none that the game will show") .. ".")
     elseif cmd == "list" then
         local out = {}
         for _, id in ipairs(DB().ids) do out[#out + 1] = ("%s (%d)"):format(SpellName(id), id) end

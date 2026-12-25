@@ -56,8 +56,10 @@ local function DB()
     return d
 end
 
+-- (the whole name: two characters can share a first name)
 local function CharKey()
-    return (UnitName("player") or "?") .. "-" .. (GetRealmName and GetRealmName() or "")
+    local name = JQ.CharName()
+    return name and (name .. "-" .. (GetRealmName and GetRealmName() or ""))
 end
 
 -- The number of the chat window in use under this name (or one of its other
@@ -151,6 +153,7 @@ local function Run(byHand)
         return
     end
     local d, key = DB(), CharKey()
+    if not key then return end   -- (the game doesn't know who you are yet)
     if not byHand and d.chars[key] then return end
     local made, had, why = Setup()
     if #made > 0 then

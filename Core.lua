@@ -29,6 +29,20 @@ function JQ.IsEnabled(key)
     return spec and spec.default or false
 end
 
+-- This character's whole name. WoW Forever characters have a last name
+-- (UnitName gives it second) and two of them can share a first name, so
+-- anything kept per character is filed under "First Last". nil while the game
+-- doesn't know who you are yet (very early in a login).
+function JQ.CharName()
+    local first, last = (UnitNameUnmodified or UnitName)("player")
+    local function ok(s)
+        return type(s) == "string" and s ~= "" and s ~= UNKNOWNOBJECT and s ~= "Unknown" and not (issecretvalue and issecretvalue(s))
+    end
+    if not ok(first) then return nil end
+    if ok(last) then return first .. " " .. last end
+    return first
+end
+
 function JQ.Print(msg)
     print("|cffffb000JaseTools|r: " .. tostring(msg))
 end

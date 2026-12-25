@@ -2,6 +2,15 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.32.1 - 2026-12-25
+
+### Changed
+- **Buff timers: icons and tooltips** - each buff's column heading on the Buffs page shows the buff's icon, and hovering it shows the game's own tooltip for the buff with its spell ID. `/jbuff here` lists every buff on you with its spell ID, the number to give `/jbuff add`.
+
+### Fixed
+- **Buff timers recorded nothing** - a watched buff could read as not up while it was on you, and the figures could be wiped as you logged out, so other characters showed "-". Buffs are now also looked for in your buff list (by spell ID, then by name), and the last reading is kept through the logout.
+- **Characters that share a first name** - buff timers and Chat windows for new characters filed each character under its first name only, so two characters with the same first name were treated as one. They now use the whole name. Characters show on the Buffs page again after their next login.
+
 ## v1.32.0 - 2026-12-25
 
 ### New
