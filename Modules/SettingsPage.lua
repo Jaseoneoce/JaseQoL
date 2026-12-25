@@ -28,8 +28,8 @@ local GROUPS = {
         "profView", "mcRequest", "planConfirm", { "planSubMats", { "planMakeCheaper" } }, "craftProgress",
         { "goldTracker", { "goldPanel", "goldRunSay" } },
         "boeGuard", "ahCopperWarn" } },
-    { "Alts", "Plans, Send mats, the alt inventory and crates", {
-        { "altTracker", { "altTooltip", "altInventory", "bankMail", "altRequest", "requestMini", "requestMiniAttach" } }, "questPlan" } },
+    { "Alts", "Plans, Send mats, the alt inventory, crates and buff timers", {
+        { "altTracker", { "altTooltip", "altInventory", "bankMail", "altRequest", "requestMini", "requestMiniAttach" } }, "questPlan", "buffTimers" } },
     { "Gear", "Wishlist and the Dungeon Journal", { "wishlist", "wishlistTracker", "djOverhaul", "djSkin" } },
     { "Panels", "The small panels and the buttons that open JaseTools", {
         { "handInCounter", { "handInRepBar" } }, "specSwap",
@@ -52,14 +52,14 @@ local GROUPS = {
 local SLASH = {
     home = "/jt", salesLedger = "/jmarket", altRequest = "/jplan",
     djOverhaul = "/jdj", altInventory = "/jinv", bankMail = "/jmats", ahDebug = "/jahlog", errorNotify = "/jq errors",
-    handInCounter = "/jhandin", specSwap = "/jspec", chatSetup = "/jchat", wishlist = "/jwish", profView = "/jprof", goldTracker = "/jgold",
+    handInCounter = "/jhandin", specSwap = "/jspec", chatSetup = "/jchat", buffTimers = "/jbuff", wishlist = "/jwish", profView = "/jprof", goldTracker = "/jgold",
 }
 
 -- Switches whose feature has a window or panel: the row gets an Open button
 -- (a page of the JaseTools window, or a panel shown if it is hidden).
 local OPENS = {
     home = "home",
-    djOverhaul = "journal", wishlist = "wishlist", altInventory = "inventory", bankMail = "mats",
+    djOverhaul = "journal", wishlist = "wishlist", altInventory = "inventory", bankMail = "mats", buffTimers = "buffs",
     altRequest = "requests", salesLedger = "market", errorNotify = "errors",
     handInCounter = "handInPanel", specSwap = "specSwapPanel", goldTracker = "gold",
 }

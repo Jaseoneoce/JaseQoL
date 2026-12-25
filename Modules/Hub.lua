@@ -96,7 +96,7 @@ local GROUP_ORDER = { "Gold", "Alts", "Gear", "Panels", "JaseTools" }
 local ORDER = {
     home = 1,
     market = 10, professions = 20,
-    requests = 10, mats = 20, inventory = 30,
+    requests = 10, mats = 20, inventory = 30, buffs = 40,
     wishlist = 10, journal = 20,
     settings = 10, help = 20, errors = 90,
 }

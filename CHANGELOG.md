@@ -2,6 +2,11 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.32.0 - 2026-12-25
+
+### New
+- **Buff timers** - JaseTools remembers how long each character had left on the buffs you watch when you logged out, so you can see which alt still has its world buffs without logging in. The new Buffs page (`/jbuff`, under Alts) lists every character with a column per buff; every heading sorts on click. It starts with Rallying Cry of the Dragonslayer (22888) and 460939. Add a buff by spell ID on the page or with `/jbuff add <spell ID>`; right-click its heading or `/jbuff remove <spell ID>` to stop watching it. JaseTools works out whether timers stop or keep running while a character is logged out, and shows the time left to match. A character is listed once you have logged in on it with this version.
+
 ## v1.31.0 - 2026-12-25
 
 ### New
