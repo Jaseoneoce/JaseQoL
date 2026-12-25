@@ -39,6 +39,7 @@ local GROUPS = {
         "windowOpacity", { "fadeMoving", { "fadeMovingLevel" } }, "hubKeys" } },
     { "Quests", "Quest items and escorts", {
         "questItemGuard", "questBagCategory", { "escortGuard", { "escortAnnounce" } } } },
+    { "Chat", "Chat tabs for new characters", { "chatSetup" } },
     { "Experience", "XP in chat and XP colours", {
         { "xpChat", { "xpBreakdown", "xpMissedRested", "xpMissedFood" } }, "xpLevelColor" } },
     { "Combat", "HoT and DoT forecast, and the combat log", {
@@ -51,7 +52,7 @@ local GROUPS = {
 local SLASH = {
     home = "/jt", salesLedger = "/jmarket", altRequest = "/jplan",
     djOverhaul = "/jdj", altInventory = "/jinv", bankMail = "/jmats", ahDebug = "/jahlog", errorNotify = "/jq errors",
-    handInCounter = "/jhandin", specSwap = "/jspec", wishlist = "/jwish", profView = "/jprof", goldTracker = "/jgold",
+    handInCounter = "/jhandin", specSwap = "/jspec", chatSetup = "/jchat", wishlist = "/jwish", profView = "/jprof", goldTracker = "/jgold",
 }
 
 -- Switches whose feature has a window or panel: the row gets an Open button

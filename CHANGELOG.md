@@ -2,6 +2,11 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.31.0 - 2026-12-25
+
+### New
+- **Chat windows for new characters** - the first time you log in on a character, JaseTools adds three chat tabs after General and Combat Log: Whisper (whispers), Party (party, raid, raid warnings and instance chat) and Guild (guild, officer and guild achievements). A tab the character already has is left as it is, General is not changed, and a tab you close afterwards stays closed. A box then offers a reload, which the new tabs need. Off until you switch it on in Settings (/jq), under Chat; `/jchat` makes any missing tabs on the character you are on.
+
 ## v1.30.1 - 2026-12-23
 
 ### Changed
