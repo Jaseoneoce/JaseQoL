@@ -147,6 +147,7 @@ local function Tooltip(self)
                 or (e.kind == "vendor" and "|cff" .. UI.MUTED_HEX .. "from a vendor|r")
                 or (e.kind == "alts" and "|cff" .. UI.WARN .. "from alts|r")
                 or (e.kind == "make" and UI.Color(UI.WARN, ("make %d"):format(e.makeQty or 0)))
+                or (e.help and UI.Color(UI.WARN, JQ.Alts.Display(e.help) .. " makes it"))
                 or "|cff" .. UI.BAD .. "buy it|r"
             GameTooltip:AddDoubleLine(("   "):rep(e.depth) .. JQ.Requests.ItemText(e.id, e.need),
                 ("have %d, alts %d  %s"):format(e.have, e.alts, what), UI.INK[1], UI.INK[2], UI.INK[3], UI.RGB(UI.MUTED))

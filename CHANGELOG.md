@@ -2,6 +2,14 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.33.1 - 2026-12-27
+
+### Changed
+- **Plans have your alts craft what you can't** - when a plan needs something this character can't make and an alt can, that alt now gets the job. The plan popout and Plans page go through it in order: buy what's missing, send the materials to the alt, collect them there, buy any vendor items, make it, send it back. The box before a plan names who makes what and what is still to buy. With Make sub-materials only when cheaper on, an alt is only asked when the materials you still have to buy cost less than buying the item made. Cancelling the plan, or buying the item yourself, takes the alt's job away too. Plans you already have open switch over by themselves.
+
+### Fixed
+- **Plans told you to make things you can't** - a recipe known only by an alt was treated as this character's own, so a plan could give you a make step, and materials to buy, for something you couldn't craft.
+
 ## v1.33.0 - 2026-12-27
 
 ### New

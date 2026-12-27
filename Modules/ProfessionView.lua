@@ -1133,6 +1133,8 @@ function RefreshDetail()
                 tag = ICON.make .. (" |cff" .. UI.WARN .. "make %d|r"):format(e.makeQty or 0)
             elseif e.kind == "ok" and inBags < e.need then
                 tag = ICON.bank .. " |cff" .. UI.WARN .. "your bank / mail|r"
+            elseif e.help then
+                tag = ICON.alts .. (" |cff" .. UI.WARN .. "%s makes it|r"):format(JQ.Alts.Display(e.help))
             end
             row.need = e.need
             -- made in this window: a click makes what's short in your bags (or one craft)

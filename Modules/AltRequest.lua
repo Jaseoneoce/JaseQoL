@@ -142,9 +142,10 @@ end
 -- How many of id this alt can give: total minus the keep amount. Bags first,
 -- then the mailbox (they're at one to send anyway), then the bank.
 -- Returns take, fromBags, fromBank, fromMail.
-local function Give(bags, bank, id, want, mail, alt)
+-- res = {[id] = n} its own plans count on (left with it).
+local function Give(bags, bank, id, want, mail, alt, res)
     local b, m, k = bags[id] or 0, (mail and mail[id]) or 0, bank[id] or 0
-    local take = math.min(want, math.max(0, b + m + k - Keep(id) - (alt and QuestKeep(alt, id) or 0)))
+    local take = math.min(want, math.max(0, b + m + k - Keep(id) - (alt and QuestKeep(alt, id) or 0) - (res and res[id] or 0)))
     local fromBags = math.min(take, b)
     local fromMail = math.min(take - fromBags, m)
     return take, fromBags, take - fromBags - fromMail, fromMail
@@ -301,7 +302,7 @@ local function AddMake(recipient, makes, label)
             local r = RequestOf(recipient, true)
             r.make = r.make or {}
             local m = r.make[id]
-            if m and not m.goal then
+            if m then
                 m.n = (m.n or 0) + n
             else
                 m = { n = n, base = (bags[id] or 0) + (bank[id] or 0) + (mail[id] or 0) }
@@ -467,8 +468,23 @@ local function TidyOwn()
     local r = me and RequestOf(me)
     if not (r and (r.own or r.make or next(r.items))) or (MailFrame and MailFrame:IsShown()) then return end
     local changed = false
-    -- what no alt had and you've since bought (or farmed): that part is done
-    local _, short = Plan(me)
+    local _, short, coming = Plan(me)
+    -- a plan from before alts were asked to craft: ask them now, once
+    if not r.helped then
+        r.helped = true
+        for id, n in pairs(short or {}) do
+            if Learn.WouldHelp(id, n, me) and Learn.Help(me, id, n, (r.recipes or {})[1]) then changed = true end
+        end
+        if changed then _, short, coming = Plan(me) end
+    end
+    -- what no alt had and you've since bought (or farmed): that part is done,
+    -- an alt that was to make it needn't
+    if coming and next(coming) then
+        local all = {}
+        for id, n in pairs(short or {}) do all[id] = n end
+        for id, c in pairs(coming) do all[id] = (all[id] or 0) + c.n end
+        short = all
+    end
     if short and next(short) then
         local bags, bank, mail = Holdings(me)
         for id, left in pairs(short) do
@@ -506,6 +522,7 @@ local function TidyOwn()
         if not next(r.own) then r.own, changed = nil, true end
     end
     if changed then Tidy(me) end
+    Learn.SweepHelp()
     -- a plan's craft is made: say so, and let the Professions window offer the next step
     for _, g in ipairs(made) do
         JQ.Print(("Made %s: that's %s done."):format(ItemText(g.id, g.n), g.label))
@@ -516,7 +533,8 @@ end
 -------------------------------------------------------------------------------
 --  Planner
 -------------------------------------------------------------------------------
--- steps = { {alt, items = {[id] = {bags = n, bank = n, mail = n}}, bankTown}, ... }, short = {[id] = n}
+-- steps = { {alt, items = {[id] = {bags = n, bank = n, mail = n}}, bankTown}, ... }, short = {[id] = n},
+-- coming = {[id] = { n, who }}: what an alt is to make for it (not in short)
 function Plan(recipient)
     -- while the Requests list is being drawn, each character's plan is worked out once
     local memo = Learn and Learn.memo
@@ -525,23 +543,26 @@ function Plan(recipient)
         if not m then
             memo["plan:" .. recipient] = {}   -- (so the sums below don't land here again)
             Learn.memo = nil
-            local ok, steps, short = pcall(Plan, recipient)
+            local ok, steps, short, coming = pcall(Plan, recipient)
             Learn.memo = memo
             if not ok then error(steps, 0) end
-            m = { steps, short }
+            m = { steps, short, coming }
             memo["plan:" .. recipient] = m
         end
-        return m[1], m[2]
+        return m[1], m[2], m[3]
     end
     local rem = Remaining(recipient)
     if not next(rem) then return nil end
     local realm = Alts.RealmTable()
+    local helping = RequestOf(recipient).helper
+    helping = helping and next(helping) and true or false
     local faction = realm[recipient] and realm[recipient].faction
     local cands = {}
     for name, data in pairs(realm) do
         if name ~= recipient and (not faction or not data.faction or data.faction == faction) then
             local bags, bank, mail = Holdings(name)
-            cands[#cands + 1] = { name = name, bags = bags, bank = bank, mail = mail, town = Alts.InBankTown(name) }
+            cands[#cands + 1] = { name = name, bags = bags, bank = bank, mail = mail, town = Alts.InBankTown(name),
+                res = helping and Learn.Uses(name) or nil }
         end
     end
     table.sort(cands, function(a, b) return a.name < b.name end)
@@ -552,7 +573,7 @@ function Plan(recipient)
             if not used[c.name] then
                 local cover, fromBags = 0, 0
                 for id, want in pairs(rem) do
-                    local take, fb, _, fm = Give(c.bags, c.bank, id, want, c.mail, c.name)
+                    local take, fb, _, fm = Give(c.bags, c.bank, id, want, c.mail, c.name, c.res)
                     cover, fromBags = cover + take, fromBags + fb + fm
                 end
                 if cover > 0 then
@@ -566,7 +587,7 @@ function Plan(recipient)
         used[best.name] = true
         local step = { alt = best.name, items = {}, town = best.town, needsBank = false }
         for id, want in pairs(rem) do
-            local take, fb, fk, fm = Give(best.bags, best.bank, id, want, best.mail, best.name)
+            local take, fb, fk, fm = Give(best.bags, best.bank, id, want, best.mail, best.name, best.res)
             if take > 0 then
                 step.items[id] = { bags = fb, bank = fk, mail = fm }
                 if fk > 0 then step.needsBank = true end
@@ -576,7 +597,30 @@ function Plan(recipient)
         end
         steps[#steps + 1] = step
     end
-    return steps, rem
+    -- what an alt is still to make for it isn't short
+    local coming = {}
+    for who, hr in pairs(RealmRequests()) do
+        if who ~= recipient and hr.helper and next(hr.helper) then
+            local left
+            for _, h in pairs(hr.helper) do
+                if h.to == recipient and rem[h.id] then
+                    if not left then
+                        left = {}
+                        for _, m in ipairs(MakeLeft(who)) do left[m.id] = m.n end
+                    end
+                    local n = math.min(rem[h.id], h.n or 0, left[h.id] or 0)
+                    if n > 0 then
+                        local c = coming[h.id] or { n = 0, who = who }
+                        c.n = c.n + n
+                        coming[h.id] = c
+                        left[h.id] = left[h.id] - n
+                        rem[h.id] = rem[h.id] > n and rem[h.id] - n or nil
+                    end
+                end
+            end
+        end
+    end
+    return steps, rem, coming
 end
 
 -- This character's jobs: { {to = recipient, items = {[id] = {bags, bank, mail}}, needsBank}, ... }
@@ -1047,7 +1091,17 @@ function MakeRecipe(id, me)
     if type(learned) == "table" and learned.r and next(learned.r) then
         local makers = {}
         for who in pairs(learned.by or {}) do makers[#makers + 1] = who end
-        return { n = learned.n or 1, r = learned.r }, (learned.by or {})[me] and true or false, makers
+        local mine = (learned.by or {})[me] and true or false
+        -- (a bar an alt's Smelting window showed: this character's own Mining makes it too)
+        if not mine and SMELT[id] then
+            local data = Alts.RealmTable()[me]
+            local rank = data and data.profs and data.profs.Mining
+            if rank and rank >= SMELT[id].skill then
+                mine = true
+                makers[#makers + 1] = me
+            end
+        end
+        return { n = learned.n or 1, r = learned.r }, mine, makers
     end
     local smelt = SMELT[id]
     if not smelt then return nil end
@@ -1113,6 +1167,22 @@ function Learn.Recipe(id, who)
     local rec, can = MakeRecipe(id, who)
     if rec and can then return rec end
     return Learn.Able(id, who, true) or rec
+end
+
+-- Who else can make id when who can't, now or by learning it: a character's
+-- name, false when its maker is gone, nil when who can make it itself (or nobody
+-- is known to).
+function Learn.OtherMaker(id, who)
+    local rec, can, makers = MakeRecipe(id, who)
+    if not rec or can or Learn.Able(id, who, true) then return nil end
+    table.sort(makers or {})
+    local realm = Alts.RealmTable()
+    local mine = realm[who] and realm[who].faction
+    for _, m in ipairs(makers or {}) do
+        local d = realm[m]
+        if m ~= who and d and (not mine or not d.faction or d.faction == mine) then return m end
+    end
+    return false
 end
 
 -- "learn it first" for a recipe: where and at what skill.
@@ -1553,6 +1623,13 @@ local function BuyList(me)
         local _, short = Plan(me)
         for id, n in pairs(short or {}) do want(id, n) end
     end
+    -- and what an alt needs to craft something for this character
+    for who in pairs(RealmRequests()) do
+        if who ~= me and Learn.HelpsWho(who, me) then
+            local _, short = Plan(who)
+            for id, n in pairs(short or {}) do want(id, n) end
+        end
+    end
     return toBuy, order
 end
 
@@ -1751,6 +1828,8 @@ function Learn.NextLogin()
             end
         elseif recipient ~= me and r.done and next(r.done) then
             collect = collect or ("log in on %s and collect the mail"):format(NameOf(recipient))
+        elseif recipient ~= me and r.helper and next(r.helper) and #MakeLeft(recipient) > 0 then
+            collect = collect or ("log in on %s and make what it's asked for"):format(NameOf(recipient))
         end
     end
     return collect
@@ -2215,7 +2294,10 @@ local function Rows()
         local nx = NextMake(me)
         for _, m in ipairs(toMake) do
             local first = nx and nx.id == m.id
-            add({ icon = m.id, indent = true, text = ItemText(m.id, m.n) .. (m.goal and "  |cff" .. UI.MUTED_HEX .. "(what the plan is for)|r"
+            local other = Learn.OtherMaker(m.id, me)
+            add({ icon = m.id, indent = true, text = ItemText(m.id, m.n) .. (other ~= nil and ("  |cff" .. UI.BAD .. "(%s)|r"):format(
+                    other and "this character can't make it: " .. NameOf(other) .. " can" or "this character can't make it")
+                or m.goal and "  |cff" .. UI.MUTED_HEX .. "(what the plan is for)|r"
                 or "  |cff" .. UI.MUTED_HEX .. "(once the materials are in your bags)|r"),
                 button = first and "Make" or nil, enabled = first and not InCombatLockdown(), why = "You can't craft in combat.",
                 prep = first and function() JQ.Requests.MakePrepare(m.id) end or nil,
@@ -2268,17 +2350,18 @@ local function Rows()
                 if mine.crates[i].id == id then table.remove(mine.crates, i) end
             end
             Tidy(me)
+            Learn.SweepHelp()
             if win then win:Refresh() end
             QueueMini()
         end
     end
     if mine and next(mine.items) then
-        local steps = Plan(me)
+        local steps, short, coming = Plan(me)
         stats.alts = steps and #steps or 0
         -- one list: under each alt, what it sends (with Remove, and how many
         -- each alt keeps: right-click a row to change that)
         add({ head = "From your alts" })
-        if not steps or #steps == 0 then
+        if (not steps or #steps == 0) and next(short or {}) then
             add({ text = "None of your alts on this faction has these (as far as JaseTools has seen): they are on the shopping list below.", muted = true, indent = true })
         end
         -- an item a line, under the alt that has it
@@ -2308,6 +2391,16 @@ local function Rows()
                       button = "Remove", enabled = true, action = RemoveItem(it.id) })
             end
             add({ text = "Then at a mailbox: send to " .. NameOf(me), indent = true, muted = true })
+        end
+        -- what an alt makes for this character
+        local made = {}
+        for id, c in pairs(coming or {}) do made[#made + 1] = { id = id, n = c.n, who = c.who } end
+        table.sort(made, byName)
+        for _, c in ipairs(made) do
+            nextUp = nextUp or ("log in on " .. NameOf(c.who) .. " to make its part and send it")
+            add({ icon = c.id, itemID = c.id, indent = true,
+                  text = ItemText(c.id, c.n) .. ("  %s |cff"):format(NameOf(c.who)) .. UI.MUTED_HEX .. "makes it and sends it|r",
+                  button = "Remove", enabled = true, action = RemoveItem(c.id) })
         end
         -- (what no alt has is listed once, just below: the shopping list)
     end
@@ -3217,6 +3310,9 @@ end
 -- The next make step: the first in craft order that can be made now, else the first in order.
 function NextMake(who)
     local list = MakeLeft(who)
+    for i = #list, 1, -1 do
+        if Learn.OtherMaker(list[i].id, who) ~= nil then table.remove(list, i) end
+    end
     if who == Alts.MyName() then
         for _, m in ipairs(list) do
             if ReadyToMake(m.id) then return m end
@@ -3343,14 +3439,25 @@ local function MiniLines()
     local lines, names = {}, {}
     for recipient in pairs(RealmRequests()) do names[#names + 1] = recipient end
     table.sort(names, function(a, b)
+        -- (an alt crafting for this character: its part comes first)
+        local ha, hb = Learn.HelpsWho(a, me), Learn.HelpsWho(b, me)
+        if ha ~= hb then return ha end
         if (a == me) ~= (b == me) then return a == me end
         return a < b
     end)
     for _, recipient in ipairs(names) do
         local first = #lines + 1
         local r = RequestOf(recipient)
-        local steps, short = Plan(recipient)
+        local steps, short, coming = Plan(recipient)
         steps = steps or {}
+        local await = {}      -- what an alt makes for it: { {id, n, who}, ... }
+        for id, c in pairs(coming or {}) do await[#await + 1] = { id = id, n = c.n, who = c.who } end
+        table.sort(await, function(a, b)
+            if a.who ~= b.who then return a.who < b.who end
+            return ItemName(a.id) < ItemName(b.id)
+        end)
+        local helpsTo = Learn.HelpsOnly(r)
+        local forMe = Learn.HelpsWho(recipient, me)
         local inPlan, sent = {}, {}
         for _, s in ipairs(steps) do inPlan[s.alt] = true end
         -- an alt with more still to send shows as a step, not as done
@@ -3362,7 +3469,7 @@ local function MiniLines()
         -- collecting is a step while an alt still has something to send, or while
         -- something sent is still in the mailbox (as last recorded: the sender
         -- adds it, the inbox takes it off) - not once it has all been taken out
-        local collect = #steps > 0
+        local collect = #steps > 0 or #await > 0
         if not collect and #sent > 0 then
             local data = Alts.RealmTable()[recipient]
             local inMail = (data and data.mail) or {}
@@ -3378,10 +3485,11 @@ local function MiniLines()
         table.sort(buy, function(a, b) return ItemName(a.id) < ItemName(b.id) end)
         local vend = VendorLeft(recipient, makes)
         local total = #sent + #steps + (#own > 0 and 1 or 0) + (collect and 1 or 0) + (#buy > 0 and 1 or 0)
-            + (#vend > 0 and 1 or 0) + (#makes > 0 and 1 or 0)
+            + (#vend > 0 and 1 or 0) + (#makes > 0 and 1 or 0) + (#await > 0 and 1 or 0) + (helpsTo and #makes > 0 and 1 or 0)
         do
-            lines[#lines + 1] = { head = true, text = total > 0 and ("For %s  |cff" .. UI.MUTED_HEX .. "step %d of %d|r"):format(
-                NameOf(recipient), math.min(#sent + 1, total), total) or ("For " .. NameOf(recipient)),
+            local title = helpsTo and ("%s crafts for %s"):format(NameOf(recipient), NameOf(helpsTo)) or ("For " .. NameOf(recipient))
+            lines[#lines + 1] = { head = true, text = total > 0 and ("%s  |cff" .. UI.MUTED_HEX .. "step %d of %d|r"):format(
+                title, math.min(#sent + 1, total), total) or title,
                 prog = total > 1 and { done = #sent, total = total } or nil }
             for _, alt in ipairs(sent) do
                 lines[#lines + 1] = { text = ("%s %s  |cff" .. UI.MUTED_HEX .. "sent %d|r"):format(TICK, NameOf(alt), Sum(r.done[alt])) }
@@ -3417,6 +3525,38 @@ local function MiniLines()
                         text = ("|cff" .. UI.INK_HEX .. "Mailbox:|r take %d item%s out of the mail"):format(fromMail, fromMail == 1 and "" or "s") }
                 end
             end
+            -- what no alt has: the auction house (or farm it), before anything is made from it
+            local function BuyStep()
+                if #buy == 0 then return end
+                n = n + 1
+                -- (for an alt crafting for this character: bought here, then sent with the rest)
+                local mineStep = recipient == me or forMe
+                local bags, bank, mail = Holdings(recipient)
+                lines[#lines + 1] = { now = true, gap = true, mine = forMe, what = "buy at the auction house", text = StepHead(n, "auction house", mineStep, recipient) }
+                local cost, priced, priceFrom = 0, 0, nil
+                for i, b in ipairs(buy) do
+                    if i > 6 then
+                        lines[#lines + 1] = { sub = true, text = ("and %d more - see Details"):format(#buy - 6) }
+                        break
+                    end
+                    local e = r.items[b.id]
+                    local have = (bags[b.id] or 0) + (bank[b.id] or 0) + (mail[b.id] or 0)
+                    local got = e and e.base and math.max(0, have - e.base) or 0
+                    local price, _, src, age = CostToBuy(b.id, b.n)
+                    if src then priceFrom = FromScan(src, age) end
+                    if price then cost, priced = cost + price, priced + 1 end
+                    lines[#lines + 1] = { sub = true, now = true, item = b.id, text = ItemText(b.id, b.n),
+                        tag = got > 0 and ("|cff" .. UI.GOOD .. "bought %d|r"):format(math.min(got, b.n))
+                            or (price and Money(price)) or "no price yet" }
+                end
+                local api = ShoppingListAPI() ~= nil
+                lines[#lines + 1] = { sub = true, now = true, text = ("|cff" .. UI.INK_HEX .. "Auction house:|r buy %s%s"):format(
+                    #buy == 1 and "it" or "them",
+                    (priced > 0 and ("  |cff" .. UI.MUTED_HEX .. "about %s%s|r"):format(Money(cost), priceFrom and (" (" .. priceFrom .. ")") or "") or "")
+                    .. (api and (mineStep and "  |cff" .. UI.MUTED_HEX .. "(press Shopping list there)|r" or "") or "  |cff" .. UI.MUTED_HEX .. "(or farm it)|r")) }
+            end
+            -- (for an alt crafting for this character: bought first, so it all goes in one mail)
+            if forMe then BuyStep() end
             for i, s in ipairs(steps) do
                 n = n + 1
                 local mineStep = s.alt == me
@@ -3446,40 +3586,22 @@ local function MiniLines()
                 lines[#lines + 1] = { sub = true, now = now, auto = "send", text = ("|cff" .. UI.INK_HEX .. "Mailbox:|r send %d item%s to %s"):format(
                     count, count == 1 and "" or "s", NameOf(recipient)) }
             end
+            if #await > 0 then
+                n = n + 1
+                local now = #steps == 0
+                lines[#lines + 1] = { now = now, gap = true, what = await[1].who == me and "made on this character" or "wait for " .. NameOf(await[1].who),
+                    text = ("%d. |cff" .. UI.ACCENT_HEX .. "Made by an alt|r"):format(n) }
+                for _, c in ipairs(await) do
+                    lines[#lines + 1] = { sub = true, now = now, item = c.id, text = ItemText(c.id, c.n), tag = NameOf(c.who) .. " makes and sends" }
+                end
+            end
             if collect then
                 lines[#lines + 1] = { now = #steps == 0, gap = true, what = "collect the mail", text = ("%d. %s"):format(n + 1,
                     recipient == me and "|cff" .. UI.ACCENT_HEX .. "This character|r" or ("Log in on " .. NameOf(recipient))) }
                 lines[#lines + 1] = { sub = true, now = #steps == 0, auto = "mail", text = "|cff" .. UI.INK_HEX .. "Mailbox:|r collect the mail" }
             end
             if collect then n = n + 1 end
-            -- what no alt has: the auction house (or farm it), before anything is made from it
-            if #buy > 0 then
-                n = n + 1
-                local mineStep = recipient == me
-                local bags, bank, mail = Holdings(recipient)
-                lines[#lines + 1] = { now = true, gap = true, what = "buy at the auction house", text = StepHead(n, "auction house", mineStep, recipient) }
-                local cost, priced, priceFrom = 0, 0, nil
-                for i, b in ipairs(buy) do
-                    if i > 6 then
-                        lines[#lines + 1] = { sub = true, text = ("and %d more - see Details"):format(#buy - 6) }
-                        break
-                    end
-                    local e = r.items[b.id]
-                    local have = (bags[b.id] or 0) + (bank[b.id] or 0) + (mail[b.id] or 0)
-                    local got = e and e.base and math.max(0, have - e.base) or 0
-                    local price, _, src, age = CostToBuy(b.id, b.n)
-                    if src then priceFrom = FromScan(src, age) end
-                    if price then cost, priced = cost + price, priced + 1 end
-                    lines[#lines + 1] = { sub = true, now = true, item = b.id, text = ItemText(b.id, b.n),
-                        tag = got > 0 and ("|cff" .. UI.GOOD .. "bought %d|r"):format(math.min(got, b.n))
-                            or (price and Money(price)) or "no price yet" }
-                end
-                local api = ShoppingListAPI() ~= nil
-                lines[#lines + 1] = { sub = true, now = true, text = ("|cff" .. UI.INK_HEX .. "Auction house:|r buy %s%s"):format(
-                    #buy == 1 and "it" or "them",
-                    (priced > 0 and ("  |cff" .. UI.MUTED_HEX .. "about %s%s|r"):format(Money(cost), priceFrom and (" (" .. priceFrom .. ")") or "") or "")
-                    .. (api and (mineStep and "  |cff" .. UI.MUTED_HEX .. "(press Shopping list there)|r" or "") or "  |cff" .. UI.MUTED_HEX .. "(or farm it)|r")) }
-            end
+            if not forMe then BuyStep() end
             -- what a vendor sells: nobody is asked for it and it isn't on the auction list
             if #vend > 0 then
                 n = n + 1
@@ -3500,20 +3622,22 @@ local function MiniLines()
             end
             -- last: what the requester makes itself once the materials are in its bags
             if #makes > 0 then
-                local ready = #steps == 0 and #own == 0 and #buy == 0 and #vend == 0
+                local ready = #steps == 0 and #own == 0 and #buy == 0 and #vend == 0 and #await == 0
                 lines[#lines + 1] = { now = ready, gap = true, what = "make it", text = StepHead(n + 1, "make", recipient == me, recipient) }
                 local bags, bank, mail = Holdings(recipient)
                 local nextUp = recipient == me and NextMake(me) or nil
                 for mi, m in ipairs(makes) do
                     local rec = Learn.Recipe(m.id, recipient)
                     local learn = Learn.To(m.id, recipient)
-                    local word = (learn and ("|cff" .. UI.WARN .. Learn.Text(learn) .. "|r"))
+                    local other = Learn.OtherMaker(m.id, recipient)
+                    local word = (other ~= nil and ("|cff" .. UI.BAD .. "%s|r"):format(other and "make on " .. NameOf(other) or "can't make this"))
+                        or (learn and ("|cff" .. UI.WARN .. Learn.Text(learn) .. "|r"))
                         or (nextUp and nextUp.id == m.id and ("|cff%snext: click|r"):format(UI.AccentHex()))
                         or (m.after and ("|cff" .. UI.MUTED_HEX .. "after %s|r"):format(ItemName(m.after)))
                         or (recipient == me and "click to make" or "make")
                     lines[#lines + 1] = { sub = true, now = ready, item = m.id, text = ("%d. %s"):format(mi, ItemText(m.id, m.n)),
                         tag = (m.goal and "|cff" .. UI.ACCENT_HEX .. "the goal|r  " or "") .. word,
-                        make = recipient == me and m or nil,
+                        make = recipient == me and other == nil and m or nil,
                         prog = (m.total or 0) > m.n and { done = m.total - m.n, total = m.total } or nil }
                     -- what it's made from, each with what's on hand (bags, then bank / mail)
                     local crafts = rec and math.ceil(m.n / math.max(1, rec.n or 1)) or 0
@@ -3530,6 +3654,13 @@ local function MiniLines()
                             soh = { need = need, bags = inBags, bank = bank[rid] or 0, mail = mail[rid] or 0, who = recipient } }
                     end
                 end
+                -- and what it was made for: back to who asked
+                if helpsTo then
+                    lines[#lines + 1] = { gap = true, what = "send it", text = StepHead(n + 2, "send to " .. NameOf(helpsTo), recipient == me, recipient) }
+                    for _, m in ipairs(makes) do
+                        lines[#lines + 1] = { sub = true, item = m.id, text = ItemText(m.id, m.n), tag = "once made" }
+                    end
+                end
             end
         end
         MarkCurrent(lines, first)
@@ -3544,6 +3675,7 @@ function FinishRequest(msg, cancelled)
     if not (me and RealmRequests()[me]) then return end
     if not cancelled then Learn.KeepTrade(me, RealmRequests()[me].trade) end
     RealmRequests()[me] = nil
+    Learn.DropHelp(me)      -- (nobody crafts for a plan that is over)
     if msg then JQ.Print(msg) end
     if win and win:IsShown() then win:Refresh() end
     QueueMini()
@@ -4451,13 +4583,41 @@ local function CheaperToMake(id, qty, rec, sure)
     return cost < buy
 end
 
+-- Is having an alt make qty of id worth it? What anyone already holds of its
+-- materials costs nothing (less what this plan counts on: used, usedAlts);
+-- the rest is priced against buying it made.
+function Learn.WouldHelp(id, qty, who, used, usedAlts)
+    if not MakeAllowed(id) then return false end
+    local maker = Learn.OtherMaker(id, who)
+    local rec = maker and MakeRecipe(id, maker)
+    if not (rec and rec.r) then return false end
+    if not JQ.IsEnabled(CHEAP_KEY) then return true end
+    local buy = CostToBuy(id, qty)
+    if not buy then return true end
+    local crafts, cost = math.ceil(qty / math.max(1, rec.n or 1)), 0
+    for rid, q in pairs(rec.r) do
+        if not IsVendor(rid) then
+            local h, a = HaveAndAlts(rid, who)
+            local short = q * crafts - math.max(0, h - (used and used[rid] or 0)) - math.max(0, a - (usedAlts and usedAlts[rid] or 0))
+            if short > 0 then
+                local c = CostToBuy(rid, short)
+                if not c then return true end
+                cost = cost + c
+            end
+        end
+    end
+    return cost < buy
+end
+
 -- opts = { who = the character it's for (this one), preHave / preAlts = {[id] = n}
--- what other plans already count on from its own stock / from the alts }.
+-- what other plans already count on from its own stock / from the alts,
+-- helping = true: it crafts this for an alt (made whatever it costs, and
+-- nobody else is asked to craft for it) }.
 -- Also returns usedHave: what this plan counts on from who's stock (pre included).
 local function Breakdown(list, crafts, opts)
     opts = opts or {}
     local rows, request = {}, {}
-    local tot = { request = 0, vendor = 0, still = 0 }
+    local tot = { request = 0, vendor = 0, still = 0, help = 0 }
     local usedHave, usedAlts = {}, {}
     for id, n in pairs(opts.preHave or {}) do usedHave[id] = n end
     for id, n in pairs(opts.preAlts or {}) do usedAlts[id] = n end
@@ -4483,9 +4643,12 @@ local function Breakdown(list, crafts, opts)
         if fromAlts > 0 then request[id] = (request[id] or 0) + fromAlts end
         local still = short - fromAlts
         if still <= 0 then row.kind = "alts"; return end
+        -- only what this character makes itself: an alt's recipe is no use to it
         local rec = idx[id]
-        if not (rec and rec.r) then
-            -- not read from a profession window yet: smelting is known up front
+        local theirs
+        if rec and not (rec.r and rec.by and rec.by[me]) then rec = nil end
+        if not rec then
+            -- not read from its own profession window: smelting is known up front
             local known, can = MakeRecipe(id, me)
             if known and can then rec = { n = known.n, r = known.r, by = { [me] = true } } end
         end
@@ -4496,6 +4659,7 @@ local function Breakdown(list, crafts, opts)
             learn = Learn.Able(id, me, opts.reach)
             if learn then rec = { n = learn.n, r = learn.r, by = { [me] = true } } end
         end
+        if not rec then theirs = Learn.OtherMaker(id, me) or nil end
         -- what a made material is made from is bought rather than made in its
         -- turn, unless making it is known to be cheaper or what it takes is
         -- already with you or your alts (ore in the bank for the bars)
@@ -4513,19 +4677,26 @@ local function Breakdown(list, crafts, opts)
                 end
             end
         end
-        if rec and rec.r and depth < 3 and not seen[id] and MakeAllowed(id) and deeper and CheaperToMake(id, still, rec) then
+        if rec and rec.r and depth < 3 and not seen[id] and ((opts.helping and depth == 0) or (MakeAllowed(id) and deeper and CheaperToMake(id, still, rec))) then
             local makes = math.ceil(still / (rec.n or 1))
             row.kind, row.make, row.makeQty = "make", makes, still
-            row.maker = rec.by and (rec.by[me] and "you" or next(rec.by)) or nil
+            row.maker = "you"
             row.learn = learn
             seen[id] = true
             for rid, q in pairs(rec.r) do walk(rid, q * makes, depth + 1, seen, true) end
             seen[id] = nil
         else
             -- not seen anywhere yet: still asked for, the plan lists it as short
-            row.kind, row.buyQty = "missing", still
+            -- (theirs: the alt that could make it)
+            row.kind, row.buyQty, row.theirs = "missing", still, theirs
             request[id] = (request[id] or 0) + still
-            tot.still = tot.still + still
+            -- (help: that alt is to make it and send it)
+            if theirs and not opts.helping and Learn.WouldHelp(id, still, me, usedHave, usedAlts) then
+                row.help = theirs
+                tot.help = tot.help + still
+            else
+                tot.still = tot.still + still
+            end
         end
     end
     for _, e in ipairs(list or {}) do walk(e.id, e.per * crafts, 0, {}) end
@@ -4733,8 +4904,10 @@ local function BuildSide(parent)
                 if e.kind == "vendor" then
                     tag = "  |cff" .. UI.MUTED_HEX .. "vendor|r"
                 elseif e.kind == "make" then
-                    tag = ("  |cff" .. UI.ACCENT_HEX .. "make %d%s|r"):format(e.make, (e.maker and e.maker ~= "you") and (" - " .. Alts.Display(e.maker)) or "")
+                    tag = ("  |cff" .. UI.ACCENT_HEX .. "make %d|r"):format(e.make)
                         .. (e.learn and ("  |cff" .. UI.WARN .. Learn.Text(e.learn) .. "|r") or "")
+                elseif e.theirs then
+                    tag = ("  |cff" .. UI.WARN .. "%s %s|r"):format(Alts.Display(e.theirs), e.help and "makes " .. (e.buyQty or 0) or "can make it")
                 end
                 r.name:SetText(iname .. tag)
                 r.note = tag ~= "" and (tag:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("^%s+", "")) or nil
@@ -4758,6 +4931,7 @@ local function BuildSide(parent)
                 parts[#parts + 1] = ("Make %d %s."):format(e.make, (UI.ItemNameQuality(e.id)))
             end
         end
+        if tot.help > 0 then parts[#parts + 1] = ("%d made by an alt."):format(tot.help) end
         if tot.vendor > 0 then parts[#parts + 1] = ("|cff" .. UI.MUTED_HEX .. "Buy %d from a vendor.|r"):format(tot.vendor) end
         if tot.still > 0 then parts[#parts + 1] = ("|cff" .. UI.BAD .. "%d not seen on any alt.|r"):format(tot.still) end
         if not list or #list == 0 then
@@ -5008,20 +5182,8 @@ ev:SetScript("OnEvent", function(_, event, ...)
         if side and side:IsShown() then side:Refresh() end
     elseif event == "MAIL_SEND_SUCCESS" then
         if not job then return end
-        local r = RequestOf(job.to)
-        for id, n in pairs(job.batch or {}) do
-            if r and r.items[id] then r.items[id].sent = (r.items[id].sent or 0) + n end
-        end
-        -- what I've sent, so the plan popout can tick this step off on every character
-        local me = Alts.MyName()
-        if r and me and job.batch and next(job.batch) then
-            r.done = r.done or {}
-            r.done[me] = r.done[me] or {}
-            for id, n in pairs(job.batch) do r.done[me][id] = (r.done[me][id] or 0) + n end
-        end
-        Alts.AddMail(job.to, job.batch or {})
+        Learn.Sent(job.to, job.batch or {})
         job.batch = nil
-        Tidy(job.to)
         C_Timer.After(0.4, SendNext)
     elseif event == "MAIL_FAILED" then
         if job then ClearSendMail(); FinishSend("The mail failed: stopped.") end
@@ -5197,6 +5359,7 @@ local function TakeOut(r, label)
     if r.uses then r.uses[label] = nil end
     if r.vendor then r.vendor[label] = nil end
     if r.trade then r.trade[label] = nil end
+    if r.helper then r.helper[label] = nil end
     for id, m in pairs(r.make or {}) do
         if m.goal == label then
             r.make[id] = nil
@@ -5221,6 +5384,136 @@ local function TakeOut(r, label)
         end
     end
     return again
+end
+
+-------------------------------------------------------------------------------
+--  Crafted by an alt: a plan needs something its character can't make and an
+--  alt can. The alt gets a plan of its own for it (materials sent to it, the
+--  vendor run, the craft), and what it makes is sent on, as anything an alt
+--  holds for a plan is.
+--  r.helper = { [its label there] = { to, label = the plan it's for, id, n } }
+-------------------------------------------------------------------------------
+-- What a character's own plans count on from its own stock: {[id] = n}.
+function Learn.Uses(who)
+    local out, r = {}, RequestOf(who)
+    for _, u in pairs((r and r.uses) or {}) do
+        for id, n in pairs(u) do out[id] = (out[id] or 0) + n end
+    end
+    return out
+end
+
+-- Does who craft something for to (that item, when one is named)?
+function Learn.HelpsWho(who, to, id)
+    local r = RequestOf(who)
+    for _, h in pairs((r and r.helper) or {}) do
+        if h.to == to and (not id or h.id == id) then return true end
+    end
+    return false
+end
+
+-- Who a request crafts for, when that is all it is for (one character); else nil.
+function Learn.HelpsOnly(r)
+    local to
+    for _, label in ipairs((r and r.recipes) or {}) do
+        local h = r.helper and r.helper[label]
+        if not h or (to and to ~= h.to) then return nil end
+        to = h.to
+    end
+    return to
+end
+
+-- What maker needs to make n of id for to. uses = what to's own plans count on.
+function Learn.HelpRows(maker, id, n, uses, label)
+    local preHave, preAlts = PreUsed(maker, label)
+    for rid, k in pairs(uses or {}) do preAlts[rid] = (preAlts[rid] or 0) + k end
+    preHave[id], preAlts[id] = 1e9, 1e9     -- (what there is of it is counted already: these are made)
+    local rows, request, tot, used = Breakdown({ { id = id, per = n } }, 1, { who = maker, preHave = preHave, preAlts = preAlts, helping = true })
+    used[id] = nil
+    return rows, request, tot, used, preHave
+end
+
+-- Have the alt that can make it make n of id for a character's plan. True when planned.
+function Learn.Help(to, id, n, forLabel)
+    local maker = Learn.OtherMaker(id, to)
+    if not maker or (n or 0) <= 0 then return false end
+    local label = ("%s for %s%s"):format(ItemName(id), Alts.Display(to), forLabel and (" (" .. forLabel .. ")") or "")
+    TakeOut(RequestOf(maker), label)
+    local rows, request, _, used, preHave = Learn.HelpRows(maker, id, n, Learn.Uses(to), label)
+    if not (rows[1] and rows[1].kind == "make") then
+        Tidy(maker)
+        return false
+    end
+    PlanOwn(maker, rows, preHave, label)
+    AddRequest(maker, request, label)
+    local r = RequestOf(maker)
+    if not r then return false end
+    r.helped = true
+    r.helper = r.helper or {}
+    r.helper[label] = { to = to, label = forLabel, id = id, n = n }
+    local u = {}
+    for rid, k in pairs(used) do
+        local own = k - (preHave[rid] or 0)
+        if own > 0 then u[rid] = own end
+    end
+    if next(u) then
+        r.uses = r.uses or {}
+        r.uses[label] = u
+    end
+    if next(request) then
+        r.plans = r.plans or {}
+        r.plans[label] = {}
+        for rid, k in pairs(request) do r.plans[label][rid] = k end
+    end
+    return true
+end
+
+-- Nobody crafts for to's plan any more (label: only that part of it).
+function Learn.DropHelp(to, label)
+    for who, r in pairs(RealmRequests()) do
+        local gone = {}
+        for l, h in pairs(r.helper or {}) do
+            if h.to == to and (label == nil or h.label == label) then gone[#gone + 1] = l end
+        end
+        for _, l in ipairs(gone) do TakeOut(r, l) end
+        if #gone > 0 then Tidy(who) end
+    end
+end
+
+-- A mail of batch = {[id] = n} went out to a character: noted on its plan.
+function Learn.Sent(to, batch)
+    local me, r = Alts.MyName(), RequestOf(to)
+    local own = me and RequestOf(me)
+    for id, n in pairs(batch) do
+        local e = r and r.items[id]
+        if e then
+            e.sent = (e.sent or 0) + n
+            -- (it's in the recipient's mail from here on: not something it bought)
+            if e.base then e.base = e.base + n end
+        end
+        -- crafted for it: what has gone out still counts as made
+        local m = own and own.make and own.make[id]
+        if m and Learn.HelpsWho(me, to, id) then m.base = (m.base or 0) - n end
+    end
+    -- what I've sent, so the plan popout can tick this step off on every character
+    if r and me and next(batch) then
+        r.done = r.done or {}
+        r.done[me] = r.done[me] or {}
+        for id, n in pairs(batch) do r.done[me][id] = (r.done[me][id] or 0) + n end
+    end
+    Alts.AddMail(to, batch)
+    Tidy(to)
+end
+
+-- Crafting jobs whose item is no longer needed (all sent, bought, or taken off the plan).
+function Learn.SweepHelp()
+    for who, r in pairs(RealmRequests()) do
+        local gone = {}
+        for l, h in pairs(r.helper or {}) do
+            if not Remaining(h.to)[h.id] then gone[#gone + 1] = l end
+        end
+        for _, l in ipairs(gone) do TakeOut(r, l) end
+        if #gone > 0 then Tidy(who) end
+    end
 end
 
 -- What no alt has, for a character other than this one (its crates aren't known here).
@@ -5255,6 +5548,7 @@ function PlanFor(label, list, crafts, title, goal, who, reach)
     title = title or label
     local whose = who ~= me and (" (for " .. Alts.Display(who) .. ")") or ""
     local again = TakeOut(RequestOf(who), label)
+    Learn.DropHelp(who, label)
     local preHave, preAlts = PreUsed(who, label)
     local rows, request, tot, used = Breakdown(list, crafts or 1, { who = who, preHave = preHave, preAlts = preAlts, reach = reach })
     local own, made = PlanOwn(who, rows, preHave, label)
@@ -5325,6 +5619,15 @@ function PlanFor(label, list, crafts, title, goal, who, reach)
     end
     AddRequest(who, request, label)
     remember()
+    -- what an alt has to make: a plan of its own for each
+    local help, helpN = {}, 0
+    for _, e in ipairs(rows) do
+        if e.help then help[e.id] = (help[e.id] or 0) + (e.buyQty or 0) end
+    end
+    for id, n in pairs(help) do
+        if Learn.Help(who, id, n, label) then helpN = helpN + 1 end
+    end
+    if RequestOf(who) then RequestOf(who).helped = true end
     vendorStep(true)
     if toTrade then Learn.PlanTrade(who, label, list, crafts) end
     local toBuy, order
@@ -5334,7 +5637,8 @@ function PlanFor(label, list, crafts, title, goal, who, reach)
         local parts = {}
         local function count(t) local k = 0; for _ in pairs(t) do k = k + 1 end; return k end
         if own > 0 then parts[#parts + 1] = ("%d from %s own bank or mail"):format(own, who == me and "your" or "its") end
-        if next(request) then parts[#parts + 1] = ("%d from your alts"):format(count(request)) end
+        if count(request) > helpN then parts[#parts + 1] = ("%d from your alts"):format(count(request) - helpN) end
+        if helpN > 0 then parts[#parts + 1] = ("%d for an alt to make and send"):format(helpN) end
         if made > 0 then parts[#parts + 1] = ("%d to make"):format(made) end
         if next(vend) then parts[#parts + 1] = ("%d from a vendor"):format(count(vend)) end
         if #order > 0 then parts[#parts + 1] = ("%d to buy"):format(#order) end
@@ -5350,11 +5654,24 @@ end
 local function Preview(list, crafts, who, label, reach)
     who = who or Alts.MyName()
     local preHave, preAlts = PreUsed(who, label)
-    local rows = Breakdown(list, crafts or 1, { who = who, preHave = preHave, preAlts = preAlts, reach = reach })
+    local rows, _, _, used = Breakdown(list, crafts or 1, { who = who, preHave = preHave, preAlts = preAlts, reach = reach })
     local bags = Holdings(who)
     local p = { bank = 0, alts = 0, make = 0, buy = 0, vendor = 0, cost = 0, unpriced = 0, buyList = {} }
+    -- what an alt is to make: named, and what that takes counted with the rest
+    for i = 1, #rows do
+        local e = rows[i]
+        if e.help then
+            p.help = p.help or {}
+            p.help[#p.help + 1] = ("%s makes %s"):format(Alts.Display(e.help), ItemText(e.id, e.buyQty or 0))
+            for _, s in ipairs((Learn.HelpRows(e.help, e.id, e.buyQty or 0, used))) do
+                if s.kind == "missing" or s.kind == "vendor" then rows[#rows + 1] = s end
+            end
+        end
+    end
     for _, e in ipairs(rows) do
-        if e.kind == "ok" and (bags[e.id] or 0) < e.need then
+        if e.help then
+            -- (said on a line of its own)
+        elseif e.kind == "ok" and (bags[e.id] or 0) < e.need then
             p.bank = p.bank + 1
         elseif e.kind == "alts" then
             p.alts = p.alts + 1
@@ -5369,6 +5686,7 @@ local function Preview(list, crafts, who, label, reach)
         elseif e.kind == "missing" then
             p.buy = p.buy + 1
             p.buyList[#p.buyList + 1] = ItemText(e.id, e.buyQty or 0)
+                .. (e.theirs and (" (%s can make it)"):format(Alts.Display(e.theirs)) or "")
             local c = CostToBuy(e.id, e.buyQty or 0)
             if c then p.cost = p.cost + c else p.unpriced = p.unpriced + 1 end
         end
@@ -5390,6 +5708,7 @@ local function PreviewText(label, p, who)
     end
     local text = ("Plan %s%s?\n\n%s"):format(label, (who and who ~= Alts.MyName()) and (" for " .. Alts.Display(who)) or "",
         #parts > 0 and table.concat(parts, "\n") or "Everything is on hand.")
+    if p.help then text = text .. "\n\n" .. table.concat(p.help, "\n") .. "\n(the plan has you send the materials, and the alt send it back)" end
     if #p.buyList > 0 then
         text = text .. "\n\nTo buy: " .. table.concat(p.buyList, ", ", 1, math.min(#p.buyList, 6))
             .. (#p.buyList > 6 and (" and %d more"):format(#p.buyList - 6) or "")
@@ -5434,7 +5753,12 @@ end
 function CancelPlan(msg)
     local me = Alts.MyName()
     local r = me and RequestOf(me)
-    if r then undo = { who = me, data = Copy(r), at = GetTime() } end
+    if r then
+        undo = { who = me, data = Copy(r), at = GetTime(), helpers = {} }
+        for who, hr in pairs(RealmRequests()) do
+            if who ~= me and Learn.HelpsWho(who, me) then undo.helpers[who] = Copy(hr) end
+        end
+    end
     FinishRequest(msg or "Plan cancelled.", true)
     if r then
         JQ.Print(("Undo cancel on the Plans page brings the plan back for the next %d seconds."):format(UNDO_SECS))
@@ -5449,6 +5773,7 @@ end
 function UndoCancel()
     if not CanUndoCancel() then return false end
     RealmRequests()[undo.who] = undo.data
+    for who, hr in pairs(undo.helpers or {}) do RealmRequests()[who] = hr end
     undo = nil
     JQ.Print("Plan back, as it was.")
     if win and win:IsShown() then win:Refresh() end
@@ -5536,6 +5861,7 @@ function JQ.Requests.CancelFor(label, who)
     local n = 0
     for _, l in ipairs(drop) do
         if TakeOut(r, l) then n = n + 1 end
+        Learn.DropHelp(who, l)
     end
     if n > 0 then
         Tidy(who)
@@ -5701,6 +6027,7 @@ JQ._AltRequest = { Learnable = Learn.Able, Breakdown = Breakdown, ScanRecipes = 
     PullFromBank = PullFromBank, StartSend = StartSend, Rows = Rows, FillableCrates = FillableCrates,
     MailWants = MailWants, BankPulls = BankPulls, AutoRun = AutoRun, MakeNow = MakeNow, MakePrepare = MakePrepare,
     MakeLeft = MakeLeft, GoalLeft = GoalLeft, TidyOwn = TidyOwn, Bought = function(id, n) return Bought(id, n) end,
+    CheckCollected = CheckCollected, Sent = Learn.Sent, Cancel = CancelPlan, Undo = UndoCancel,
     NextMake = function(w) return NextMake(w) end, AHOpened = function() return AHOpened() end, AHClosed = function() return AHClosed() end, MiniLines = function() return MiniLines() end, QuestRows = function() return QuestPlanRows() end,
     Making = function() return making end, StartMaking = StartMaking, CastEvent = CastEvent,
     BarFrame = function() return craftBar end,
