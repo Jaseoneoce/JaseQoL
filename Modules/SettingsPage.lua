@@ -29,7 +29,8 @@ local GROUPS = {
         { "goldTracker", { "goldPanel", "goldRunSay" } },
         "boeGuard", "ahCopperWarn" } },
     { "Alts", "Plans, Send mats, the alt inventory, crates and buff timers", {
-        { "altTracker", { "altTooltip", "altInventory", "bankMail", "altRequest", "requestMini", "requestMiniAttach" } }, "questPlan", "buffTimers" } },
+        { "altTracker", { "altTooltip", "altInventory", "bankMail", "altRequest", "requestMini", "requestMiniAttach" } }, "questPlan",
+        { "buffTimers", { "buffRested" } } } },
     { "Gear", "Wishlist and the Dungeon Journal", { "wishlist", "wishlistTracker", "djOverhaul", "djSkin" } },
     { "Panels", "The small panels and the buttons that open JaseTools", {
         { "handInCounter", { "handInRepBar" } }, "specSwap",

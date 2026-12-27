@@ -2,6 +2,12 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.33.0 - 2026-12-27
+
+### New
+- **Rested XP per character** - the Buffs page (`/jbuff`) has a Rested column: each character's rested XP as it stands now, as a share of a level, worked out from where it logged out. An inn or city gains 5% of a level every 8 hours, anywhere else a quarter of that ("not in inn"), up to 150% of a level. The Legacy perk Well Rested is counted too, at 4% a rank on both the speed and the most it holds. A "+" means the character's rank isn't known yet, so it may have more. Hover a row for the XP, the rank and how long until it is full. Each character shows after its next login. Off switch: Settings > Alts > Rested XP per character.
+- **Stop tracking a character** - right-click a character on the Buffs page, or `/jbuff hide <name>`, to take it off the list. The Not tracked button, or `/jbuff show <name>`, brings it back.
+
 ## v1.32.1 - 2026-12-25
 
 ### Changed

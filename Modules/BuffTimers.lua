@@ -20,17 +20,26 @@
 --  what was left at logout. Until it has seen that once, the page shows the
 --  time as it was at logout; after that it shows the time left now.
 --
+--  The Rested column shows each character's rested XP as it stands now, worked
+--  out from its logout: how much it had, whether it was in an inn or city, and
+--  its ranks in the Legacy perk Well Rested (see "Rested XP" below).
+--
 --  /jbuff                    the Buffs page
 --  /jbuff add <spell ID>     watch a buff
 --  /jbuff remove <spell ID>  stop watching it
 --  /jbuff list               the watch list, in chat
+--  /jbuff hide <name>        stop tracking a character (or right-click its row)
+--  /jbuff show <name>        track it again
 --  /jbuff here               every buff on you now, with its spell ID
 --
 --  JaseQoLDB.buffTimers = { ids = { spell IDs }, names = { [id] = name },
 --      offline = "paused" | "ticking" (nil = not known yet), sort = { key, rev },
---      chars = { ["Name-Realm"] = { name, realm, class, at = time() of the
+--      chars = { ["Name-Realm"] = { name, realm, class, off = true when not
+--          tracked, at = time() of the
 --          reading, out = true once logged out, buffs = { [id] = seconds left;
---          -1 = up with no timer; absent = not up } } } }
+--          -1 = up with no timer; absent = not up }, rest = { xp = rested XP,
+--          max = XP in the level, level, cur = XP into the level, resting,
+--          rank = ranks in Well Rested (nil = not known yet) } } } }
 -------------------------------------------------------------------------------
 local _, JQ = ...
 local UI = JQ.UI
@@ -38,6 +47,7 @@ local KEY = "buffTimers"
 local DEFAULT_IDS = { 22888, 460939 }
 local MAX_IDS = 6          -- columns the page has room for
 local NO_TIMER = -1
+local REST_KEY = "buffRested"
 
 JQ.AddModule({
     key = KEY,
@@ -46,7 +56,15 @@ JQ.AddModule({
     longDescription = "Remembers, for every character, how long was left on the buffs you watch when you logged out, and lists them on the Buffs page (/jbuff) so you can see which alt still has its world buffs. It starts with Rallying Cry of the Dragonslayer (22888) and 460939. Add another on the page or with /jbuff add <spell ID>; right-click a column heading or /jbuff remove <spell ID> stops watching one.",
     default = true,
 })
-JQ.Slash["/jbuff"] = "Buffs: time left on watched buffs, per character"
+JQ.AddModule({
+    key = REST_KEY,
+    label = "Rested XP per character",
+    description = "A Rested column on the Buffs page: each character's rested XP now, worked out from where it logged out.",
+    longDescription = "Adds a Rested column to the Buffs page (/jbuff): each character's rested XP as it stands now, as a share of a level. It counts on from logout: 5% of a level every 8 hours in an inn or city, a quarter of that anywhere else, up to 150% of a level, plus 4% to both for each rank of the Legacy perk Well Rested.",
+    default = true,
+    needs = KEY,
+})
+JQ.Slash["/jbuff"] = "Buffs: time left on watched buffs and rested XP, per character"
 
 local function Plain(v) return not (issecretvalue and issecretvalue(v)) end
 
@@ -234,12 +252,127 @@ local function Me()
     return c
 end
 
+-------------------------------------------------------------------------------
+--  Rested XP
+--
+--  Logged out in an inn or city a character gains 5% of a level per 8 hours,
+--  a quarter of that anywhere else, up to 150% of a level. Each of the 5 ranks
+--  of the Legacy perk Well Rested adds 4% to the rate and to the most it holds.
+--  (Not the sleeping bag's Well-Rested buff, which is a different thing.)
+--
+--  The rank is asked of the game; where it won't say, the rested XP gained
+--  between a logout and the next login tells it.
+-------------------------------------------------------------------------------
+local REST_RATE, REST_AWAY, REST_CAP = 0.05 / (8 * 3600), 0.25, 1.5   -- (the rate is a second)
+local RANK_BONUS, RANK_MAX = 0.04, 5
+local LEGACY_TREE, WELL_RESTED_NODE = 1188, 110301
+local LEARN_XP = 250     -- a rank has to be worth 10 XP or more to be told apart
+
+local function Num(fn, ...)
+    if not fn then return nil end
+    local ok, v = pcall(fn, ...)
+    if ok and Plain(v) and type(v) == "number" then return v end
+end
+
+local function MaxLevel()
+    local v = Num(GetMaxPlayerLevel)
+    return v and v > 0 and v or 60
+end
+
+-- Ranks in Well Rested as the game tells it; nil when it doesn't.
+local function RankNow()
+    local T = C_Traits
+    if not (T and T.GetConfigIDByTreeID and T.GetNodeInfo) then return nil end
+    local config = Num(T.GetConfigIDByTreeID, LEGACY_TREE)
+    if not config or config == 0 then return nil end
+    local ok, node = pcall(T.GetNodeInfo, config, WELL_RESTED_NODE)
+    if not ok or not Plain(node) or type(node) ~= "table" or not Plain(node.ID) or node.ID ~= WELL_RESTED_NODE then return nil end
+    local n = node.ranksPurchased
+    if not Plain(n) or type(n) ~= "number" or n < 0 or n > RANK_MAX then return nil end
+    return n
+end
+
+-- This character's rested XP now; nil while the game doesn't say.
+local function ReadRest()
+    local level, xp, max = Num(UnitLevel, "player"), Num(UnitXP, "player"), Num(UnitXPMax, "player")
+    if not level or level < 1 or not xp or not max then return nil end
+    if max <= 0 and level < MaxLevel() then return nil end
+    if not GetXPExhaustion then return nil end
+    local ok, rested = pcall(GetXPExhaustion)     -- (nil = none)
+    if not ok or not Plain(rested) then return nil end
+    local ok2, resting = pcall(IsResting)
+    if not ok2 or not Plain(resting) then return nil end
+    return { xp = tonumber(rested) or 0, max = max, level = level, cur = xp, resting = resting and true or false }
+end
+
+-- The rank from one logout: what was gained over the plain rate. nil when it
+-- can't tell: XP gained since, too short a stay, stopped at the cap, or no whole
+-- rank (a tent's rest on top).
+local function LearnRank(was, now, away)
+    if was.level ~= now.level or was.cur ~= now.cur or was.max ~= now.max or was.max <= 0 then return nil end
+    local plain = was.max * REST_RATE * (was.resting and 1 or REST_AWAY) * away
+    if plain < LEARN_XP then return nil end
+    local exact = ((now.xp - was.xp) / plain - 1) / RANK_BONUS
+    local n = math.floor(exact + 0.5)
+    if n < 0 or n > RANK_MAX or math.abs(exact - n) > 0.3 then return nil end
+    if now.xp >= was.max * REST_CAP * (1 + RANK_BONUS * n) - 1 then return nil end
+    return n
+end
+
+local function ScanRest(c, now)
+    if not JQ.IsEnabled(REST_KEY) then return end
+    local rest = ReadRest()
+    if not rest then return end
+    local was = type(c.rest) == "table" and c.rest or nil
+    rest.at = now
+    rest.rank = was and was.rank or nil
+    -- (the first reading after a logout: before it replaces the one from then)
+    if was and was.at and c.out then
+        rest.rank = LearnRank(was, rest, now - was.at) or rest.rank
+    end
+    -- the game's own answer wins; a "none" from it doesn't undo a rank worked
+    -- out from the XP itself
+    local told = RankNow()
+    if told and (told > 0 or not rest.rank) then rest.rank = told end
+    c.rest = rest
+end
+
+-- A character's rested XP now: { xp, share (of a level), cap (the most it
+-- holds, as a share), full, rate (share of a level a second), fullIn (seconds),
+-- was (XP at the reading), resting, rank }. nil = not read yet; false = at the
+-- level cap, where there is none.
+local function RestNow(c, isMe)
+    local r = c.rest
+    if type(r) ~= "table" or not r.max then return nil end
+    if r.level >= MaxLevel() or r.max <= 0 then return false end
+    local bonus = 1 + RANK_BONUS * (r.rank or 0)
+    local cap = REST_CAP * bonus
+    local rate = REST_RATE * bonus * (r.resting and 1 or REST_AWAY)
+    local xp = r.xp
+    if not isMe then
+        xp = math.max(xp, math.min(cap * r.max, xp + r.max * rate * math.max(0, time() - (r.at or time()))))
+    elseif not r.resting then
+        rate = 0        -- (playing outside an inn or city gains none)
+    end
+    local full = xp >= cap * r.max - 1
+    return {
+        xp = math.floor(xp + 0.5), share = xp / r.max, cap = cap, full = full, rate = rate,
+        fullIn = not full and rate > 0 and (cap - xp / r.max) / rate or nil,
+        was = r.xp, resting = r.resting, rank = r.rank,
+    }
+end
+
 -- Take a reading. A buff the game won't tell about keeps its last figure,
 -- less the time gone by since.
 local function Scan()
     if not JQ.IsEnabled(KEY) then return end
     local d, c = DB(), Me()
     if not c then return end
+    if c.off then
+        -- not tracked: played since, so its old figures no longer hold
+        c.buffs, c.rest, c.at, c.out = {}, nil, nil, nil
+        return
+    end
     local now = time()
     local gone = c.at and not c.out and math.max(0, now - c.at) or 0
     local buffs = {}
@@ -256,6 +389,7 @@ local function Scan()
         end
         buffs[id] = left
     end
+    ScanRest(c, now)
     c.buffs, c.at, c.out = buffs, now, nil
 end
 
@@ -309,6 +443,24 @@ local function Span(s)
     return ("%ds"):format(s)
 end
 
+-- A long wait: "3d 4h", "5h 10m".
+local function Wait(s)
+    if s >= 86400 then return ("%dd %dh"):format(math.floor(s / 86400), math.floor(s % 86400 / 3600)) end
+    return Span(math.max(60, s))
+end
+
+local function Percent(share) return ("%d%%"):format(math.floor(share * 100 + 0.5)) end
+
+-- The Rested cell. "+" = at least that: its Well Rested rank isn't known yet.
+local function RestText(r)
+    if r == nil then return "|cff" .. UI.MUTED_HEX .. "-|r" end
+    if r == false then return "|cff" .. UI.MUTED_HEX .. "max level|r" end
+    local text = Percent(r.share) .. (r.rank and "" or "+")
+    if r.full then return text .. " full" end
+    if not r.resting then return text .. " " .. UI.Color(UI.WARN, "not in inn") end
+    return text
+end
+
 local function Ago(t)
     local s = math.max(0, time() - (t or time()))
     if s < 90 then return "just now" end
@@ -321,6 +473,7 @@ end
 --  The watch list
 -------------------------------------------------------------------------------
 local win
+local leaving   -- on the way out (a loading screen or a logout): buffs can read as gone, so nothing is read
 
 local function Redraw()
     if win and win:IsShown() then win:Refresh() end
@@ -359,16 +512,61 @@ local function Remove(id)
     return true
 end
 
+-- Characters not tracked: off the page, and not read when you play them.
+local function OffCount()
+    local n = 0
+    for _, c in pairs(DB().chars) do
+        if type(c) == "table" and c.off then n = n + 1 end
+    end
+    return n
+end
+
+local function Track(key, on)
+    local c = DB().chars[key]
+    if type(c) ~= "table" then return end
+    c.off = not on or nil
+    if on and key == CharKey() and IsLoggedIn and IsLoggedIn() then Scan() end
+    JQ.Print(on and ("Buffs: tracking %s again."):format(c.name or key)
+        or ("Buffs: no longer tracking %s. Bring it back with Not tracked on the Buffs page, or /jbuff show %s."):format(c.name or key, c.name or key))
+    Redraw()
+end
+
+-- The character a typed name means, among those tracked (off = false) or not
+-- (off = true): its whole name, name-realm, or the start of just one name.
+-- nil and why.
+local function FindChar(text, off)
+    if text == "" then return nil, "type a character's name after it" end
+    local whole, start = {}, {}
+    for key, c in pairs(DB().chars) do
+        if type(c) == "table" and (c.off or false) == off then
+            local name = (c.name or key):lower()
+            if key:lower() == text then return key end
+            if name == text then whole[#whole + 1] = key end
+            if name:sub(1, #text) == text then start[#start + 1] = key end
+        end
+    end
+    local hits = #whole > 0 and whole or start
+    if #hits == 1 then return hits[1] end
+    if #hits > 1 then
+        table.sort(hits)
+        return nil, "that could be " .. table.concat(hits, ", ") .. ": type more of the name"
+    end
+    return nil, off and "no untracked character by that name" or "no tracked character by that name"
+end
+
 -------------------------------------------------------------------------------
 --  The page
 -------------------------------------------------------------------------------
-local ROW_H, NAME_W, SEEN_W = 24, 150, 90
+local ROW_H, NAME_W, SEEN_W, REST_W = 24, 150, 90, 120
 local IR, IG, IB = UI.RGB(UI.INK)
 local MR, MG, MB = UI.RGB(UI.MUTED)
 
+-- where the first buff column starts
+local function BuffX() return NAME_W + 18 + (JQ.IsEnabled(REST_KEY) and REST_W or 0) end
+
 local function ColW()
     local n = math.max(1, #DB().ids)
-    local room = (win and win.head and win.head:GetWidth() or 0) - NAME_W - SEEN_W - 40
+    local room = (win and win.head and win.head:GetWidth() or 0) - BuffX() - SEEN_W - 22
     if not room or room <= 0 then room = 420 end
     return math.max(60, math.min(130, math.floor(room / n)))
 end
@@ -377,8 +575,9 @@ local function Rows()
     local d = DB()
     local mine = CharKey()
     local rows = {}
+    local off = win and win.showOff or false      -- the ones not tracked, in place of the others
     for key, c in pairs(d.chars) do
-        if type(c) == "table" then
+        if type(c) == "table" and (c.off or false) == off then
             local row = { key = key, c = c, isMe = key == mine, name = c.name or key, left = {}, old = {} }
             local any = false
             for _, id in ipairs(d.ids) do
@@ -386,6 +585,7 @@ local function Rows()
                 if row.left[id] then any = true end
             end
             row.any = any
+            if JQ.IsEnabled(REST_KEY) then row.rest = RestNow(c, row.isMe) end
             rows[#rows + 1] = row
         end
     end
@@ -398,6 +598,7 @@ local function Rows()
     UI.SortBy(rows, d.sort, function(r, key)
         if key == "name" then return r.name end
         if key == "seen" then return r.isMe and time() or (r.c.at or 0) end
+        if key == "rested" then return r.rest and r.rest.share or nil end
         local left = r.left[key]
         if left == NO_TIMER then return 1e9 end
         return left
@@ -442,7 +643,24 @@ local function Build()
     win.box:SetScript("OnEnterPressed", AddFromBox)
     win.hint = UI.Text(win, 10, MR, MG, MB, "LEFT")
     win.hint:SetPoint("LEFT", win.add, "RIGHT", 10, 0)
-    win.hint:SetText("Right-click a buff's heading to stop watching it.")
+    win.hint:SetText("Right-click a buff's heading to stop watching it, or a character to stop tracking it.")
+    -- the characters not tracked (there only while there are some)
+    win.offBtn = UI.Button(win, "Not tracked", 120, 22)
+    win.offBtn:SetPoint("TOPRIGHT", -12, -64)
+    win.offBtn:SetScript("OnClick", function()
+        win.showOff = not win.showOff
+        win.list.offset = 0
+        win:Refresh()
+    end)
+    win.offBtn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText("Characters not tracked", IR, IG, IB)
+        GameTooltip:AddLine(win.showOff and "Click to go back to the tracked ones." or "Click to list them. Right-click one there to track it again.", MR, MG, MB, true)
+        GameTooltip:Show()
+    end)
+    win.offBtn:SetScript("OnLeave", UI.HideTip)
+    win.hint:SetPoint("RIGHT", win.offBtn, "LEFT", -10, 0)
+    if win.hint.SetWordWrap then win.hint:SetWordWrap(false) end
 
     -- column headings: each sorts the list on click
     local head = CreateFrame("Frame", nil, win)
@@ -462,6 +680,9 @@ local function Build()
     win.hSeen = UI.SortHeading(head, "Read", "seen", d.sort, Sorted, "RIGHT")
     win.hSeen:SetPoint("RIGHT", -14, 0)
     win.hSeen:SetWidth(SEEN_W)
+    win.hRest = UI.SortHeading(head, "Rested", "rested", d.sort, Sorted)
+    win.hRest:SetPoint("LEFT", NAME_W + 18, 0)
+    win.hRest:SetWidth(REST_W - 8)
     win.buffHeads = {}
     win.heads = { win.hName, win.hSeen }
 
@@ -479,6 +700,13 @@ local function Build()
     win.list = UI.List(panel, ROW_H, function(L)
         local row = CreateFrame("Button", nil, L)
         UI.Hover(row)
+        row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        row:SetScript("OnClick", function(self, button)
+            local r = self.data
+            if button ~= "RightButton" or not r then return end
+            UI.HideTip()
+            Track(r.key, r.c.off and true or false)
+        end)
         row.name = UI.Text(row, 12)
         row.name:SetPoint("LEFT", 8, 0)
         row.name:SetWidth(NAME_W)
@@ -486,6 +714,10 @@ local function Build()
         row.seen = UI.Text(row, 11, MR, MG, MB, "RIGHT")
         row.seen:SetPoint("RIGHT", -4, 0)
         row.seen:SetWidth(SEEN_W)
+        row.rest = UI.Text(row, 12, IR, IG, IB, "LEFT")
+        row.rest:SetPoint("LEFT", NAME_W + 18, 0)
+        row.rest:SetWidth(REST_W - 8)
+        if row.rest.SetWordWrap then row.rest:SetWordWrap(false) end
         row.cols = {}
         row:SetScript("OnEnter", function(self)
             local r = self.data
@@ -498,7 +730,25 @@ local function Build()
                 if left and r.old[id] then text = text .. " at logout" end
                 GameTooltip:AddDoubleLine(SpellName(id), text, MR, MG, MB, IR, IG, IB)
             end
-            GameTooltip:AddLine(r.isMe and "This character: read as you play." or ("Logged out " .. Ago(r.c.at) .. "."), MR, MG, MB, true)
+            local rest = r.rest
+            if rest then
+                local function Line(label, text) GameTooltip:AddDoubleLine(label, text, MR, MG, MB, IR, IG, IB) end
+                GameTooltip:AddLine(" ")
+                Line("Rested XP", ("%d (%s of a level)"):format(rest.xp, Percent(rest.share)))
+                if not r.isMe then Line("Rested XP at logout", ("%d"):format(rest.was)) end
+                Line(r.isMe and "Now" or "Logged out", rest.resting and "in an inn or city" or "not in an inn or city")
+                if rest.rate > 0 and not rest.full then Line("Gains in 8 hours", ("%.1f%% of a level"):format(rest.rate * 8 * 3600 * 100)) end
+                Line("Most it can hold", Percent(rest.cap) .. " of a level")
+                if rest.full then Line("Full", "yes") elseif rest.fullIn then Line("Full in", Wait(rest.fullIn)) end
+                Line("Well Rested (Legacy)", rest.rank and ("%d/%d"):format(rest.rank, RANK_MAX) or "rank not known yet")
+                if not rest.rank then
+                    GameTooltip:AddLine("Worked out without the perk, so it may have more. JaseTools reads the rank from the game, or from the rested XP gained by a later login.", MR, MG, MB, true)
+                end
+                GameTooltip:AddLine(" ")
+            end
+            local when = r.c.at and ("Logged out " .. Ago(r.c.at) .. ".") or "Nothing read yet: log in on it once."
+            GameTooltip:AddLine(r.isMe and not r.c.off and "This character: read as you play." or when, MR, MG, MB, true)
+            GameTooltip:AddLine(r.c.off and "Not tracked. Right-click to track it again." or "Right-click to stop tracking it.", MR, MG, MB, true)
             GameTooltip:Show()
         end)
         row:SetScript("OnLeave", UI.HideTip)
@@ -506,7 +756,9 @@ local function Build()
     end, function(row, r)
         row.data = r
         row.name:SetText(("|cff%s%s|r"):format(UI.ClassHex(r.c.class), r.name))
-        row.seen:SetText(r.isMe and "now" or Ago(r.c.at))
+        row.seen:SetText(r.isMe and not r.c.off and "now" or r.c.at and Ago(r.c.at) or "-")
+        row.rest:SetShown(JQ.IsEnabled(REST_KEY))
+        row.rest:SetText(RestText(r.rest))
         local ids, w = DB().ids, win.colW or 100
         for i, id in ipairs(ids) do
             local fs = row.cols[i]
@@ -516,7 +768,7 @@ local function Build()
                 row.cols[i] = fs
             end
             fs:ClearAllPoints()
-            fs:SetPoint("LEFT", NAME_W + 18 + (i - 1) * w, 0)
+            fs:SetPoint("LEFT", BuffX() + (i - 1) * w, 0)
             fs:SetWidth(w - 8)
             local left = r.left[id]
             if not left then
@@ -535,11 +787,22 @@ local function Build()
     function win:Refresh()
         if not self:IsShown() then return end
         local ids = DB().ids
+        local offN = OffCount()
+        if offN == 0 then self.showOff = nil end
+        self.offBtn:SetShown(offN > 0)
+        self.offBtn.text:SetText(self.showOff and "Back to tracked" or ("Not tracked (%d)"):format(offN))
+        self.offBtn:SetOn(self.showOff and true or false)
         self.note:SetText(Note())
         self.colW = ColW()
         -- a heading per watched buff (made as they are needed; a heading keeps
         -- its own column number and looks its spell up each time)
         self.heads = { self.hName }
+        local restOn = JQ.IsEnabled(REST_KEY)
+        self.hRest:SetShown(restOn)
+        if restOn then
+            self.hRest:Update()
+            self.heads[2] = self.hRest
+        end
         for i, id in ipairs(ids) do
             local h = self.buffHeads[i]
             if not h or h.key ~= id then
@@ -576,7 +839,7 @@ local function Build()
             h.label = SpellName(id)
             h.icon:SetTexture(SpellIcon(id))
             h:ClearAllPoints()
-            h:SetPoint("LEFT", NAME_W + 18 + 17 + (i - 1) * self.colW, 0)
+            h:SetPoint("LEFT", BuffX() + 17 + (i - 1) * self.colW, 0)
             h:SetWidth(self.colW - 8 - 17)
             h:Show()
             h:Update()
@@ -585,11 +848,11 @@ local function Build()
         for i = #ids + 1, #self.buffHeads do self.buffHeads[i]:Hide() end
         self.heads[#self.heads + 1] = self.hSeen
         local rows = Rows()
-        self.empty:SetShown(#rows == 0 or #ids == 0)
-        if #ids == 0 then
+        self.empty:SetShown(#rows == 0 or (#ids == 0 and not restOn))
+        if #ids == 0 and not restOn then
             self.empty:SetText("No buffs watched. Type a spell ID above and press Watch this buff.")
         elseif #rows == 0 then
-            self.empty:SetText("Nothing read yet.")
+            self.empty:SetText(offN > 0 and "No characters tracked. Press Not tracked to bring one back." or "Nothing read yet.")
         end
         self.list:SetItems(rows, true)
     end
@@ -623,7 +886,6 @@ JQ.Hub.Register({
 -------------------------------------------------------------------------------
 local ev = CreateFrame("Frame")
 local queued
-local leaving   -- on the way out (a loading screen or a logout): buffs can read as gone, so nothing is read
 
 local function ScanSoon()
     if queued then return end
@@ -652,6 +914,8 @@ ev:SetScript("OnEvent", function(_, event, unit)
                     c.buffs[id] = left > 0 and left or nil
                 end
             end
+            -- (offline rest counts from here)
+            if type(c.rest) == "table" then c.rest.at = now end
             c.at, c.out = now, true
         end)
     elseif event == "PLAYER_LEAVING_WORLD" then
@@ -668,7 +932,8 @@ ev:SetScript("OnEvent", function(_, event, unit)
     end
 end)
 
-local EVENTS = { "PLAYER_ENTERING_WORLD", "PLAYER_LEAVING_WORLD", "PLAYER_LOGOUT", "UNIT_AURA", "PLAYER_REGEN_ENABLED" }
+local EVENTS = { "PLAYER_ENTERING_WORLD", "PLAYER_LEAVING_WORLD", "PLAYER_LOGOUT", "UNIT_AURA", "PLAYER_REGEN_ENABLED",
+    "PLAYER_UPDATE_RESTING", "UPDATE_EXHAUSTION", "PLAYER_XP_UPDATE", "PLAYER_LEVEL_UP", "TRAIT_CONFIG_UPDATED" }
 
 local function Enable()
     for _, e in ipairs(EVENTS) do pcall(ev.RegisterEvent, ev, e) end
@@ -683,6 +948,11 @@ end
 JQ.byKey[KEY].onLoad = function(on) if on then Enable() end end
 JQ.byKey[KEY].onEnable = Enable
 JQ.byKey[KEY].onDisable = Disable
+JQ.byKey[REST_KEY].onEnable = function()
+    if JQ.IsEnabled(KEY) then ScanSoon() end
+    Redraw()
+end
+JQ.byKey[REST_KEY].onDisable = Redraw
 
 SLASH_JASEQOLBUFF1 = "/jbuff"
 SlashCmdList.JASEQOLBUFF = function(msg)
@@ -696,6 +966,9 @@ SlashCmdList.JASEQOLBUFF = function(msg)
         else
             JQ.Print("Buffs: " .. why .. ".")
         end
+    elseif cmd == "hide" or cmd == "show" then
+        local key, why = FindChar(arg, cmd == "show")
+        if key then Track(key, cmd == "show") else JQ.Print("Buffs: " .. why .. ".") end
     elseif cmd == "here" then
         -- every buff on you with its spell ID: the number to give /jbuff add
         local out = {}
@@ -713,4 +986,5 @@ SlashCmdList.JASEQOLBUFF = function(msg)
 end
 
 -- for tests
-JQ._BuffTimers = { Scan = Scan, Learn = Learn, Shown = Shown, Rows = Rows, Add = Add, Remove = Remove, Span = Span, NO_TIMER = NO_TIMER }
+JQ._BuffTimers = { Scan = Scan, Learn = Learn, Shown = Shown, Rows = Rows, Add = Add, Remove = Remove, Span = Span, NO_TIMER = NO_TIMER,
+    RestNow = RestNow, LearnRank = LearnRank, RestText = RestText, Track = Track, FindChar = FindChar }
