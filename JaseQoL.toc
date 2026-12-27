@@ -49,6 +49,7 @@ Modules\EscortGuard.lua
 Modules\HandInCounter.lua
 Modules\SpecSwap.lua
 Modules\ChatSetup.lua
+Modules\ClockZones.lua
 Modules\WishlistView.lua
 Data\ExploreSpots.lua
 Modules\ExploreWaypoints.lua

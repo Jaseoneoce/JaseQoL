@@ -48,7 +48,7 @@ local GROUPS = {
         { "autoCombatLog", { "autoLogRaids", "autoLogDungeons", "autoLogNotify" } } } },
     { "Exploring", "Legacy Challenges and the map", {
         { "exploreWaypoints", { "exploreShowZone", "exploreShowAll" } } } },
-    { "Skins", "The Ledger look for other addons", { "mcSkin", "gosSkin" } },
+    { "Skins", "The Ledger look for other addons, and extras for EllesmereUI", { "mcSkin", "gosSkin", "clockZones" } },
 }
 local SLASH = {
     home = "/jt", salesLedger = "/jmarket", altRequest = "/jplan",

@@ -2,6 +2,11 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.34.0 - 2026-12-28
+
+### New
+- **US times in the clock tooltip** - with EllesmereUI installed, hovering its data bar clock, or its minimap calendar or clock tooltip, also shows the current time on the US East coast and in Los Angeles, under Server Time. Daylight saving is worked out, and the day is named when it isn't the same day there. Off switch: Settings > Skins > US times in the clock tooltip.
+
 ## v1.33.1 - 2026-12-27
 
 ### Changed
