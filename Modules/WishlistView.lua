@@ -43,7 +43,7 @@ local ROW_H = 38
 local FIG = (UI.FIGURES_H or 44) + 8    -- the figures across the top: everything under them starts this much lower
 local RESULT_MAX = 200
 
-local IMPORT_HELP = "On Wowhead open the best-in-slot gear guide for your spec (wowhead.com/forever/guide/classes, then your class, spec and BiS Gear). Press Ctrl+A to select the whole page, Ctrl+C to copy, then paste here with Ctrl+V. Each slot's list becomes the guide's items in its order, rated BIS, Great, Good or Option. Where you already have one of a slot's items, the guide's items rated the same or lower are left out unless you have them. Picks of your own that the guide doesn't mention stay underneath."
+local IMPORT_HELP = "On Wowhead open the best-in-slot gear guide for your spec (wowhead.com/forever/guide/classes, then your class, spec and BiS Gear). Press Ctrl+A to select the whole page, Ctrl+C to copy, then paste here with Ctrl+V. The guide replaces this whole wishlist: every slot becomes the guide's items in its order, rated BIS, Great, Good or Option, and picks and ratings of your own are not kept (you are asked first). Where you already have one of a slot's items, everything with its rating or a higher one goes on and the lower rated ones are left out."
 
 -- Where to go: key, heading, width, sorts high-first by default
 local PLACE_COLS = {
@@ -852,20 +852,28 @@ local function ShowImport()
                 local rows, why = W.ParseBis(f.edit:GetText(), W.KnownName)
                 if not rows then f.status:SetText(why) return end
                 local spec = W.Spec()
-                local res = W.ImportBis(rows, spec)
-                local n = res.added + res.updated
-                local skipped = res.skipped or 0
-                if n == 0 and skipped > 0 then
-                    f.status:SetText(("Nothing to import: all %d of the guide's items are rated the same as or lower than what you already have."):format(skipped))
-                    return
-                elseif n == 0 then
-                    f.status:SetText("None of the guide's items could be found by name. Check it is a best-in-slot gear guide you copied.")
+                -- a list with picks on it is wiped: say so, and go on a second click
+                local text, had = f.edit:GetText(), W.Count(spec)
+                if had > 0 and f.armed ~= text then
+                    f.armed = text
+                    f.ok.text:SetText("Replace")
+                    f.status:SetText(("This replaces all %d pick%s on your %s, your own picks and ratings included. Click Replace to go ahead."):format(
+                        had, had == 1 and "" or "s", #W.Specs() > 1 and (spec .. " wishlist") or "wishlist"))
                     return
                 end
-                JQ.Print(("Imported the Wowhead guide onto your %s: %d item%s (%d new)%s%s."):format(
-                    #W.Specs() > 1 and (spec .. " wishlist") or "wishlist", n, n == 1 and "" or "s", res.added,
-                    res.kept > 0 and (", %d of your own pick%s kept"):format(res.kept, res.kept == 1 and "" or "s") or "",
-                    skipped > 0 and (", %d left out (rated the same as or lower than what you already have)"):format(skipped) or ""))
+                f.armed = nil
+                f.ok.text:SetText("Import")
+                local res = W.ImportBis(rows, spec)
+                local n = res.added
+                local skipped = res.skipped or 0
+                if n == 0 then
+                    f.status:SetText("None of the guide's items could be found by name, so your wishlist is as it was. Check it is a best-in-slot gear guide you copied.")
+                    return
+                end
+                JQ.Print(("Imported the Wowhead guide as your %s: %d item%s%s%s."):format(
+                    #W.Specs() > 1 and (spec .. " wishlist") or "wishlist", n, n == 1 and "" or "s",
+                    res.replaced > 0 and (", in place of the %d pick%s that were on it"):format(res.replaced, res.replaced == 1 and "" or "s") or "",
+                    skipped > 0 and (", %d left out (rated lower than what you already have)"):format(skipped) or ""))
                 state.add, state.view = nil, nil
                 win.search:SetText("")
                 win:Refresh()
@@ -884,6 +892,8 @@ local function ShowImport()
     f.title:SetText(("|cff%sWowhead best-in-slot guide|r%s"):format(UI.AccentHex(),
         #W.Specs() > 1 and ("  for your " .. W.Spec() .. " list") or ""))
     f.status:SetText("")
+    f.armed = nil
+    f.ok.text:SetText("Import")
     f.edit:SetText("")
     f:Show()
     f.edit:SetFocus()

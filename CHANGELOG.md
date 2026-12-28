@@ -2,6 +2,18 @@
 
 JaseTools (formerly JaseQoL) is built with AI assistance: written with Claude Code (Anthropic), directed and tested in game by Jase.
 
+## v1.35.0 - 2026-12-29
+
+### New
+- **Outline my character** - a glowing outline around your own character everywhere, using the game's Self Highlight. It also turns up the graphics Outline Mode when that is off, which hides the outline otherwise. Off by default. Switch: Settings > Combat > Outline my character.
+
+### Changed
+- **Wishlist: Wowhead import replaces the list** - importing a best-in-slot guide now replaces the whole wishlist for that spec, your own picks and ratings included. If the list has picks on it you are asked first: the Import button turns into Replace. If none of the guide's items can be found, the list is left as it was.
+- **Wishlist: same-rated items are kept** - where you already have one of a slot's items, the import now adds everything with that rating or a higher one, and leaves out only the lower rated ones.
+
+### Fixed
+- **Wishlist: ranks with a note are read** - guide rows ranked "BiS Offensive", "BiS Defensive", "Offensive Great", "BiS Set", "BIS vs Undead" and the like were skipped by the import. They now come in as BiS, Great, Good or Option.
+
 ## v1.34.0 - 2026-12-28
 
 ### New

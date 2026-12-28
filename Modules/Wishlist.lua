@@ -718,6 +718,33 @@ local RANK_WORD = {
     bis = "BiS", best = "BiS", great = "Great", good = "Good",
     option = "Option", optional = "Option", alternative = "Option", situational = "Option",
 }
+-- A guide can say what a rank is for: "BiS Offensive", "Defensive Great",
+-- "BiS Non-Set", "BIS vs Undead". These are the words that go with a rank.
+local RANK_NOTE = {
+    offensive = true, defensive = true, balanced = true, set = true, ["non-set"] = true, nonset = true,
+    threat = true, mitigation = true, alliance = true, horde = true, pvp = true, pve = true,
+}
+-- A table's rank cell -> its rating, or nil: a rank word alone, or up to four
+-- words with one in them. loose = any other words will do (a cell of a tabbed
+-- row); otherwise they must be ones that go with a rank, or follow "vs" (a line
+-- of its own, which could be anything on the page).
+local function RankCell(cell, loose)
+    cell = (cell or ""):lower()
+    if RANK_WORD[cell] then return RANK_WORD[cell] end
+    local tier, n, vs = nil, 0, false
+    for w in cell:gmatch("%S+") do
+        n = n + 1
+        if n > 4 then return nil end
+        if w ~= "best" and RANK_WORD[w] then
+            tier = tier or RANK_WORD[w]
+        elseif w == "vs" or w == "vs." then
+            vs = true
+        elseif not (loose or vs or RANK_NOTE[w]) then
+            return nil
+        end
+    end
+    return tier
+end
 
 -- "Shoulder Armor" / "Offhands" / "Librams" -> the list it goes on, or nil
 local HEADING_SLOTS = {   -- in this order: "offhand" and "main hand" before "hand"
@@ -804,7 +831,7 @@ function W.ParseBis(text, known)
         local heading = flat:match("^Best in Slot (.-) for ") or flat:match("^Best (.-) for ")
         local cells = {}
         for cell in (raw .. "\t"):gmatch("(.-)\t") do cells[#cells + 1] = Trim(cell) end
-        local tier = RANK_WORD[(cells[1] or ""):lower()]
+        local tier = RankCell(cells[1], #cells >= 2)
         if heading then
             slot = HeadingSlot(heading) or slot
         elseif tier and #cells >= 2 then
@@ -817,8 +844,8 @@ function W.ParseBis(text, known)
         elseif tier then
             -- a cell a line: the item is the next line, its source the one after
             local item, source = lines[i + 1] and Trim(lines[i + 1]), lines[i + 2] and Trim(lines[i + 2])
-            if item and not RANK_WORD[item:lower()] then
-                if source and (RANK_WORD[(source:match("^%S+") or ""):lower()] or source:find("^Best ")) then source = nil end
+            if item and not RankCell(item) then
+                if source and (RankCell(source) or RANK_WORD[(source:match("^%S+") or ""):lower()] or source:find("^Best ")) then source = nil end
                 local list = names(item)
                 if allKnown(list) then
                     put(tier, list, source)
@@ -832,11 +859,31 @@ function W.ParseBis(text, known)
             end
         else
             -- the tabs are gone: "BiS Living Crown Living Crown (Leatherworking)"
-            local word, rest = flat:match("^(%S+) (.+)$")
-            tier = word and RANK_WORD[word:lower()]
+            -- (the rank is the first words: "BiS", "BiS Offensive", "Defensive Great")
+            local words = {}
+            for w in flat:gmatch("%S+") do words[#words + 1] = w end
+            local first     -- how many words in the rank ends: the shortest it can be
+            tier = nil
+            for k = 1, math.min(4, #words - 1) do
+                local w = words[k]:lower()
+                if RANK_WORD[w] and (w ~= "best" or k == 1) then
+                    tier, first = RANK_WORD[w], k
+                    break
+                elseif not RANK_NOTE[w] then
+                    break
+                end
+            end
             -- ("Best in Slot Guides", a link on the page, is not a row rated Best)
             if tier and slot and not flat:find("^[Bb]est [Ii]n [Ss]lot") then
-                local found = fromWords(tier, rest)
+                -- a word after the rank can be its note or the item's first word: the item's first
+                local last = first
+                while last < math.min(4, #words - 1) and RANK_NOTE[words[last + 1]:lower()] do last = last + 1 end
+                local found, rest = false, nil
+                for k = first, last do
+                    rest = table.concat(words, " ", k + 1)
+                    found = fromWords(tier, rest)
+                    if found then break end
+                end
                 local _, count = rest:gsub("%S+", "")
                 -- no name in it: a short line is still shown as not found, a sentence is skipped
                 if not found and count <= 8 then put(tier, { rest }, nil) end
@@ -1127,17 +1174,19 @@ function W.KnownName(name)
     return NameIndex()[lower] ~= nil
 end
 
--- Put a parsed guide (W.ParseBis) on a spec's list. Each slot the guide covers
--- becomes the guide's items in its order, rated; picks of yours it doesn't
--- mention stay, underneath. Returns { added, updated, kept, skipped, missing = { names } }.
+-- Put a parsed guide (W.ParseBis) on a spec's list, in place of everything
+-- that was on it: the list becomes the guide's items in its order, rated, and
+-- picks and ratings of your own are not kept. When nothing in the guide can be
+-- found by name the list is left as it was.
+-- Returns { added, replaced, skipped, missing = { names } }.
 function W.ImportBis(rows, spec)
     spec = spec or W.Spec()
     local lists = W.Lists(spec)
-    local old = {}          -- [id] = the entry it was
+    local old = {}          -- [id] = the entry it was (only its source is read)
+    local res = { added = 0, replaced = 0, skipped = 0, missing = {} }
     for _, list in pairs(lists) do
-        for _, e in ipairs(list) do old[e.id] = e end
+        for _, e in ipairs(list) do old[e.id] = e; res.replaced = res.replaced + 1 end
     end
-    local res = { added = 0, updated = 0, kept = 0, skipped = 0, missing = {} }
     local new, placed, saidMissing = {}, {}, {}
     for _, r in ipairs(rows) do
         for _, name in ipairs(r.names) do
@@ -1165,50 +1214,33 @@ function W.ImportBis(rows, spec)
                 end
                 new[r.slot] = new[r.slot] or {}
                 table.insert(new[r.slot], e)
-                if was then res.updated = res.updated + 1 else res.added = res.added + 1 end
+                res.added = res.added + 1
             end
         end
     end
-    -- a slot you already have a rated pick for: the guide's items with that rating
-    -- or a lower one are not worth chasing, so they are left out unless you have
-    -- them (two rings and two trinkets are worn: there the second best you have
-    -- sets the bar). One that was on your list already stays as it was.
+    if res.added == 0 then res.replaced = 0 return res end
+    -- a slot you already have one of the guide's items for: everything with that
+    -- item's rating or a higher one goes on, and the lower rated ones are left
+    -- out (two rings and two trinkets are worn: there the second best you have
+    -- sets the bar).
     for slot, list in pairs(new) do
         local have = {}
         for _, e in ipairs(list) do
             if W.Owned(e.id) then have[#have + 1] = W.TierOrder(e) end
-        end
-        for _, e in ipairs(lists[slot] or {}) do
-            if not placed[e.id] and W.Owned(e.id) then have[#have + 1] = W.TierOrder(e) end
         end
         table.sort(have)
         local bar = have[WORN[slot] or 1]
         if bar then
             local keep = {}
             for _, e in ipairs(list) do
-                if W.TierOrder(e) < bar or W.Owned(e.id) then
+                if W.TierOrder(e) <= bar or W.Owned(e.id) then
                     keep[#keep + 1] = e
                 else
                     res.skipped = res.skipped + 1
-                    if old[e.id] then
-                        res.updated = res.updated - 1
-                        placed[e.id] = nil
-                    else
-                        res.added = res.added - 1
-                    end
+                    res.added = res.added - 1
                 end
             end
-            new[slot] = #keep > 0 and keep or nil
-        end
-    end
-    -- your own picks the guide doesn't mention: under the guide's, in the slot they were in
-    for slot, list in pairs(lists) do
-        for _, e in ipairs(list) do
-            if not placed[e.id] then
-                new[slot] = new[slot] or {}
-                table.insert(new[slot], e)
-                res.kept = res.kept + 1
-            end
+            new[slot] = keep
         end
     end
     for slot in pairs(lists) do lists[slot] = nil end

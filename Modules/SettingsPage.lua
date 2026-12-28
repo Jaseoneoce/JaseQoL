@@ -43,9 +43,9 @@ local GROUPS = {
     { "Chat", "Chat tabs for new characters", { "chatSetup" } },
     { "Experience", "XP in chat and XP colours", {
         { "xpChat", { "xpBreakdown", "xpMissedRested", "xpMissedFood" } }, "xpLevelColor" } },
-    { "Combat", "HoT and DoT forecast, and the combat log", {
+    { "Combat", "HoT and DoT forecast, the combat log and your character's outline", {
         { "tickForecast", { "tickHots", "tickDots", "tickSkull", "tickUnitFrames", "tickGroupFrames", "tickNameplates" } },
-        { "autoCombatLog", { "autoLogRaids", "autoLogDungeons", "autoLogNotify" } } } },
+        { "autoCombatLog", { "autoLogRaids", "autoLogDungeons", "autoLogNotify" } }, "selfOutline" } },
     { "Exploring", "Legacy Challenges and the map", {
         { "exploreWaypoints", { "exploreShowZone", "exploreShowAll" } } } },
     { "Skins", "The Ledger look for other addons, and extras for EllesmereUI", { "mcSkin", "gosSkin", "clockZones" } },
